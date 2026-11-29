@@ -78,7 +78,7 @@
     dia: null, compJogos: "todas", vistaTabela: "TOTAL",
     ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, busca: "",
     abaJogo: "inteiro", recorte: "lado", ultimos: 5, subClass: "tabela", tempo: 1,
-    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [],
+    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"),
   };
 
   // ------------------------------------------------------------ utilidades
@@ -846,7 +846,8 @@
     }
     const noRadar = compacto === "radar";
     const opc = noRadar ? Object.assign({}, estado.prOpc, { gol: true, alvo: true, fora: true, bloq: true, trave: true, esc: true, cartao: true, sub: false, aviso: false })
-      : compacto ? Object.assign({}, OPC_PADRAO, { alvo: false, fora: false, bloq: false, trave: false, cartao: true, sub: false, modo: estado.prOpc.modo, saldo: estado.prOpc.saldo }) : estado.prOpc;
+      // painel Ao vivo (cards e fixados): também chutes e escanteios, não só gols e cartões
+      : compacto ? Object.assign({}, OPC_PADRAO, { alvo: true, fora: true, bloq: true, trave: true, esc: true, cartao: true, sub: false, modo: estado.prOpc.modo, saldo: estado.prOpc.saldo, tam: estado.prOpc.tam }) : estado.prOpc;
     const n = pr.slots.length, L = 6, W = n * L, H = 100, meio = H / 2;
     const atual = pr.atual == null ? pr.ultimo : pr.atual;
     const prov = p.vv.prov || [];
@@ -909,7 +910,7 @@
     const sel = noRadar ? ".pressao-radar" : compacto ? ".pressao-mini:not(.pressao-radar)" : ".pressao:not(.pressao-mini)";
     const largG = (document.querySelector(sel + " .pressao-area") || {}).offsetWidth
       || (noRadar ? window.innerWidth - 20 : compacto ? 320 : Math.min(window.innerWidth - 40, 760));
-    const maxFil = compacto && !noRadar ? 1 : 4;
+    const maxFil = compacto && !noRadar ? 3 : 4;
     const fil = { h: [], a: [] }, usadas = { h: 0, a: 0 };
     const lista = evs.filter((e) => opc[grupoMarca(e.k)] && e.i < n).sort((a, b) => a.i - b.i || PRIOR[b.k] - PRIOR[a.k]);
     const nomeLado = (l) => nomeTime(l === "h" ? p.h : p.a);
@@ -1461,7 +1462,20 @@
     // com o pré-jogo ligado, o aviso que o pré-jogo confirma sobe um pouco na lista
     const pesoAv = (x) => { const l = avDe.get(x) || []; return l.length ? Math.max(...l.map((a) => AV[a.tipo].prior + (usaPre() && a.apoioPre ? 0.5 : 0))) : 0; };
     const pesoFav = (x) => (favoritos.has(chaveFav(x.code, x.p)) ? 4 : 0) + (favTimes.has(String(x.p.h)) || favTimes.has(String(x.p.a)) ? 2 : 0) + (favLigas.has(x.code) ? 1 : 0);
-    vivos.sort((a, b) => pesoFav(b) - pesoFav(a) || pesoAv(b) - pesoAv(a) || comps.indexOf(a.code) - comps.indexOf(b.code) || (a.p.d < b.p.d ? -1 : 1));
+    // ordem: "tempo" (padrão) = o que está mais perto de acabar primeiro; "avisos" = favoritos e avisos primeiro; "liga"
+    const tempoJogo = (p) => {
+      const v = p.vv || {};
+      if (p.s === "PAUSED") return 45.5;
+      const m = String(v.min || "").match(/(\d+)(?:\+(\d+))?/);
+      if (m) { let t = Number(m[1]) + (m[2] ? Number(m[2]) / 100 : 0); if ((v.per || 1) >= 2 && t < 46) t = 46; return t; }
+      const dec = (Date.now() - Date.parse(p.d)) / 60e3;
+      return Math.max(0, dec > 62 ? dec - 15 : dec);
+    };
+    const ordemPv = ["tempo", "avisos", "liga"].includes(estado.pvOrdem) ? estado.pvOrdem : "tempo";
+    const porComp = (a, b) => comps.indexOf(a.code) - comps.indexOf(b.code);
+    vivos.sort((a, b) => ordemPv === "avisos" ? pesoFav(b) - pesoFav(a) || pesoAv(b) - pesoAv(a) || porComp(a, b) || (a.p.d < b.p.d ? -1 : 1)
+      : ordemPv === "liga" ? porComp(a, b) || tempoJogo(b.p) - tempoJogo(a.p)
+      : tempoJogo(b.p) - tempoJogo(a.p) || pesoAv(b) - pesoAv(a) || porComp(a, b));
     const agora = Date.now();
     const proximos = todos.filter((x) => !aoVivo(x.p) && !encerrada(x.p) && Date.parse(x.p.d) > agora - 15 * 60e3 && Date.parse(x.p.d) < agora + 18 * 3600e3 && x.p.h && x.p.a).slice(0, 8);
     const encerradosHoje = todos.filter((x) => encerrada(x.p) && x.p.vv && x.p.vv.fonte && agora - Date.parse(x.p.d) < 5 * 3600e3);
@@ -1550,7 +1564,8 @@
         <p class="sub nota pvl-nota">Números casa-fora. Fundo colorido: um time com bem mais que o outro (3 ou mais a mais e quase o dobro). AP 10' = ataques perigosos nos últimos 10 minutos (5Dollar). Toque no título de uma coluna para ordenar.</p></div>`;
     };
     const modoPv = estado.pvModo === "lista" ? "lista" : "cards";
-    const trocaModo = `<div class="pv-modo" role="group" aria-label="Como mostrar os jogos">${[["cards", "▦ Cards"], ["lista", "☰ Lista"]].map(([k, rot]) => `<button type="button" class="chip" data-pvmodo="${k}" aria-pressed="${modoPv === k}">${rot}</button>`).join("")}</div>`;
+    const trocaOrdem = `<label class="pv-ordem"><span>Ordem</span><select data-pvordem aria-label="Ordem dos jogos">${[["tempo", "Tempo de jogo"], ["avisos", "Avisos primeiro"], ["liga", "Por liga"]].map(([k, r]) => `<option value="${k}"${ordemPv === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>`;
+    const trocaModo = trocaOrdem + `<div class="pv-modo" role="group" aria-label="Como mostrar os jogos">${[["cards", "▦ Cards"], ["lista", "☰ Lista"]].map(([k, rot]) => `<button type="button" class="chip" data-pvmodo="${k}" aria-pressed="${modoPv === k}">${rot}</button>`).join("")}</div>`;
     const linhaProx = (x) => `<li><button type="button" data-ir="jogo/${x.code}/${x.p.i}"><span class="data">${hora(x.p.d)}</span>${seloComp(x.code)}${h(nomeTime(x.p.h))} × ${h(nomeTime(x.p.a))}</button></li>`;
     const linhaFim = (x) => `<li><button type="button" data-ir="jogo/${x.code}/${x.p.i}"><span class="data">Fim</span>${seloComp(x.code)}${h(nomeTime(x.p.h))} <b>${x.p.fh}×${x.p.fa}</b> ${h(nomeTime(x.p.a))}</button></li>`;
     pintarApp("aovivo", `<section class="painel-vivo">
@@ -3084,6 +3099,7 @@
     if (!t || !t.dataset) return;
     const cfg = estado.cfgAv, ds = t.dataset;
     if (ds.avmostrar) { cfg.mostrar[ds.avmostrar] = t.checked; salvarCfgAv(); return; }
+    if (t.hasAttribute("data-pvordem")) { estado.pvOrdem = t.value; guardar("pv_ordem", estado.pvOrdem); telaPainelVivo(); return; }
     if (t.hasAttribute("data-avpre")) { cfg.pre = t.checked; salvarCfgAv(); render(); return; }
     if (ds.icoutro) {
       // só o 1º "caractere visível" (um emoji pode ter vários códigos)
@@ -3614,6 +3630,7 @@
   // se está à vista, aparece um aviso "Atualizar agora" (e recarrega assim que a tela sair de vista).
   // Dados novos (tabelas e estatísticas): recarrega quando o app ficou 10 min ou mais fora de vista.
   // ---------- novidades da versão: aparece uma vez na primeira entrada depois da atualização (e no selo "beta" do topo)
+  // para a próxima versão: "Painel Ao vivo: o gráfico dos cards mostra chutes e escanteios" e "ordem dos jogos (tempo de jogo, avisos, liga)"
   const NOVIDADES = {
     v: "beta 9.2",
     itens: [

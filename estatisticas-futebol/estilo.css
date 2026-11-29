@@ -1450,3 +1450,9 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .pv-fixos-tit .sub { font-weight: 400; font-size: 12px; }
 .pv-topo .botao-fix { margin-left: 6px; }
 .toasts .toast { width: 340px; max-width: 100%; }
+
+/* ordem dos jogos no painel Ao vivo */
+.pv-ordem { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tinta-2); }
+.pv-ordem select { padding: 5px 8px; border-radius: 999px; border: 1px solid var(--linha); background: var(--superficie); color: var(--tinta); font: 600 12.5px var(--fonte); }
+.pv-cab .pv-ordem + .pv-modo { margin-left: 0; }
+@media (max-width: 640px) { .pv-ordem { margin-left: 0; } .pv-cab .pv-modo { width: auto; } }
