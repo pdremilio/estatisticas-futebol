@@ -78,7 +78,7 @@
     dia: null, compJogos: "todas", vistaTabela: "TOTAL",
     ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, busca: "",
     abaJogo: "inteiro", recorte: "lado", ultimos: 5, subClass: "tabela", tempo: 1,
-    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""),
+    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [],
   };
 
   // ------------------------------------------------------------ utilidades
@@ -1039,6 +1039,37 @@
   // divide os jogadores de linha em fileiras do campinho. Robusto para escalação "estranha" da ESPN (posição vazia,
   // formação que não soma 10, goleiro sem posição): nunca deixa 6+ jogadores espremidos na mesma fileira
   const FORM_PADRAO = { 10: [4, 3, 3], 9: [4, 3, 2], 8: [4, 3, 1], 7: [3, 3, 1] };
+  // posição exata de cada número de "formationPlace" (padrão Opta, o mesmo que a ESPN usa) em cada formação.
+  // A posição da ESPN costuma vir genérica ("M", "F"); com isto o volante não vira zagueiro e o ponta não vira
+  // centroavante. Tabela das formações com numeração Opta (do projeto aberto mplsoccer).
+  const OPTA_FORM = {"442":"GK RB LB RCM RCB LCB RM LCM LCF RCF LM","41212":"GK RB LB CDM RCB LCB RCM CAM LCF RCF LCM","433":"GK RB LB CDM RCB LCB RCM LCM ST RW LW","451":"GK RB LB RCM RCB LCB RM LCM ST CM LM","4411":"GK RB LB RCM RCB LCB RM LCM ST CAM LM","4141":"GK RB LB CDM RCB LCB RM RCM ST LCM LM","4231":"GK RB LB LDM RCB LCB RW RDM ST CAM LW","4321":"GK RB LB CM RCB LCB LCM RCM ST RW LW","532":"GK RB LB LCB CB RCB RCM CDM LCF RCF LCM","541":"GK RB LB LCB CB RCB RM RCM ST LCM LM","352":"GK RWB LWB LCB CB RCB RCM LCM LCF RCF CM","343":"GK RWB LWB LCB CB RCB RCM LCM ST RW LW","31312":"GK RCM LCM LCB CB RCB CDM CM SS RCF LCF","4222":"GK RB LB RCM RCB LCB RW LCM LCF RCF LW","3511":"GK RWB LWB LCB RCB CB RCM LCM ST CAM CDM","3421":"GK RWB LWB LCB CB RCB RDM LDM ST RAM LAM","3412":"GK RWB LWB LCB CB RCB RCM LCM CAM RCF LCF","3142":"GK RM LM CB RCB LCB RCM CDM RCF LCF LCM","31213":"GK RCM LCM LCB CB RCB CAM CDM ST RW LW","4132":"GK RB LB CDM RCB LCB RW CAM RCF LCF LW","424":"GK RB LB RDM RCB LCB RW LDM RCF LCF LW","4312":"GK RB LB CM RCB LCB RCM CAM RCF LCF LCM","3241":"GK RDM LDM LCB CB RCB RAM LAM ST RW LW","3331":"GK RDM LDM LCB CB RCB CAM CDM ST RM LM"};
+  const FUNDO_OPTA = { GK: 0, RB: 1, RCB: 1, CB: 1, LCB: 1, LB: 1, RDM: 2, CDM: 2, LDM: 2, RWB: 2.5, LWB: 2.5, RM: 3, RCM: 3, CM: 3, LCM: 3, LM: 3, RW: 4, RAM: 4, CAM: 4, LAM: 4, LW: 4, SS: 4.5, RCF: 5, ST: 5, LCF: 5 };
+  const LADO_OPTA = (n) => (/^(LB|LWB|LM|LW)$/.test(n) ? 0 : /^L/.test(n) ? 1 : /^(RB|RWB|RM|RW)$/.test(n) ? 4 : /^R/.test(n) ? 3 : 2);
+  function linhasOpta(tit, nums) {
+    const mapa = OPTA_FORM[nums.join("")];
+    if (!mapa || tit.length !== 11) return null;
+    const nomes = mapa.split(" "), vistos = new Set();
+    for (const j of tit) { if (!(j.ordem >= 1 && j.ordem <= 11) || vistos.has(j.ordem)) return null; vistos.add(j.ordem); }
+    const com = tit.map((j) => ({ j, n: nomes[j.ordem - 1] }));
+    // confere com a posição que a ESPN mandou: o nº 1 tem que ser o goleiro, e quem a ESPN diz que é defensor ou
+    // atacante tem que cair perto disso (senão a numeração não é a padrão e fica o jeito antigo)
+    const gk = com.find((x) => x.n === "GK");
+    if (gk && gk.j.pos && PROF(gk.j.pos) !== 0) return null;
+    let conf = 0, bate = 0;
+    for (const x of com) {
+      const pr = PROF(x.j.pos);
+      if (x.n === "GK" || pr === 5 && !/^(F|ST|CF|LF|RF|LW|RW|FW)/i.test(String(x.j.pos))) continue; // posição vazia/desconhecida
+      if (pr !== 1 && pr !== 5 && !/^(F|ST|CF|FW)/i.test(String(x.j.pos))) continue; // meio-campo: não ajuda a conferir
+      conf++;
+      const f = FUNDO_OPTA[x.n];
+      if ((pr === 1 && f <= 2.5) || (pr === 5 && f >= 3)) bate++;
+    }
+    if (conf >= 3 && bate / conf < 0.75) return null;
+    const gol = com.filter((x) => x.n === "GK").map((x) => x.j);
+    const linha = com.filter((x) => x.n !== "GK").sort((a, b) => FUNDO_OPTA[a.n] - FUNDO_OPTA[b.n]);
+    const linhas = fatiar(linha, nums).map((l) => l.sort((a, b) => LADO_OPTA(a.n) - LADO_OPTA(b.n)).map((x) => x.j));
+    return [gol, ...linhas];
+  }
   function fatiar(lista, tamanhos) {
     const out = []; let k = 0;
     tamanhos.forEach((q, i) => { const fim = i === tamanhos.length - 1 ? lista.length : k + q; if (fim > k) out.push(lista.slice(k, fim)); k = fim; });
@@ -1055,6 +1086,8 @@
     const semPos = resto.every((j) => PROF(j.pos) === 5 && LADO(j.pos) === 2);
     const linha = resto.slice().sort((a, b) => (semPos ? 0 : PROF(a.pos) - PROF(b.pos) || LADO(a.pos) - LADO(b.pos)) || a.ordem - b.ordem);
     const nums = String(t.form || "").split("-").map(Number).filter((x) => x > 0 && x < 7);
+    const exata = linhasOpta(tit, nums);
+    if (exata) return exata;
     let linhas;
     if (nums.length >= 2 && nums.reduce((a, b) => a + b, 0) === linha.length) linhas = fatiar(linha, nums);
     else if (!semPos) {
@@ -1303,6 +1336,13 @@
   }
   // fase de captura: o botão dentro do cartão do painel não pode abrir o jogo por baixo
   document.addEventListener("click", (e) => {
+    const fx = e.target.closest && e.target.closest("[data-pvfix]");
+    if (fx) { // fixar/soltar um jogo no topo do painel Ao vivo (modo lista)
+      e.preventDefault(); e.stopPropagation();
+      const k = fx.dataset.pvfix, l = estado.pvFix;
+      estado.pvFix = l.includes(k) ? l.filter((x) => x !== k) : l.concat(k).slice(-12);
+      guardar("pv_fix", estado.pvFix); telaPainelVivo(); return;
+    }
     const r = e.target.closest && e.target.closest("[data-radar]");
     if (r) { e.preventDefault(); e.stopPropagation(); abrirRadar(r.dataset.radar); return; }
     const b = e.target.closest && e.target.closest("[data-janela]");
@@ -1426,6 +1466,8 @@
     const proximos = todos.filter((x) => !aoVivo(x.p) && !encerrada(x.p) && Date.parse(x.p.d) > agora - 15 * 60e3 && Date.parse(x.p.d) < agora + 18 * 3600e3 && x.p.h && x.p.a).slice(0, 8);
     const encerradosHoje = todos.filter((x) => encerrada(x.p) && x.p.vv && x.p.vv.fonte && agora - Date.parse(x.p.d) < 5 * 3600e3);
     const num = (es, k, i) => (es && es[k] && es[k][i] != null ? es[k][i] : "–");
+    const chaveFix = (x) => `${x.code}/${x.p.i}`;
+    const botaoFix = (x) => { const on = estado.pvFix.includes(chaveFix(x)); return `<button type="button" class="botao-fix${on ? " on" : ""}" data-pvfix="${h(chaveFix(x))}" aria-pressed="${on}" title="${on ? "Soltar do topo" : "Fixar no topo com o gráfico"}" aria-label="${on ? "Soltar do topo" : "Fixar no topo com o gráfico"}">${PINO_SVG}</button>`; };
     const card = (x) => {
       const p = x.p, v = p.vv || {}, es = v.es;
       const ultimos = (v.ev || []).slice().reverse().filter((e) => ["gol", "vermelho", "amarelo"].includes(e.t)).slice(0, 2)
@@ -1437,7 +1479,7 @@
           <span><small>Posse</small>${num(es, "posse", 0)}<i>×</i>${num(es, "posse", 1)}</span></div>` : "";
       const fav = favoritos.has(chaveFav(x.code, p));
       return `<article class="painel painel-vivo-card" role="link" tabindex="0" data-ir="jogo/${x.code}/${p.i}">
-        <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${ESTRELA_SVG(12)}</i>` : ""}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
+        <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${ESTRELA_SVG(12)}</i>` : ""}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${modoPv === "lista" ? botaoFix(x) : ""}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
         <div class="pv-placar"><span class="pv-time c">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}</span><span class="pv-gols">${p.fh ?? "–"}<i>x</i>${p.fa ?? "–"}</span><span class="pv-time f">${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span></div>
         ${graficoPressao(p, true) || (temAoVivo(p) ? '<p class="sub pv-carregando">Carregando lances…</p>' : '<p class="sub pv-carregando">Sem dados ao vivo para este jogo.</p>')}
         ${est}${radarLances(p, true)}${ultimos ? `<ul class="pv-ev">${ultimos}</ul>` : ""}
@@ -1487,8 +1529,9 @@
         const fav = favoritos.has(chaveFav(x.code, p));
         const pmCel = d.pm == null ? '<td class="pvl-n vazio">–</td>' : `<td class="pvl-pm" title="Pressão nos últimos 5 min: ${d.pm}% × ${100 - d.pm}%"><span class="pp-barra"><i style="width:${d.pm}%"></i></span><small>${d.pm}-${100 - d.pm}</small></td>`;
         const celulas = cols.slice(1).map((c) => c[0] === "pm" ? pmCel : c[0] === "posse" ? celPar(d.posse, 0, "") : c[0] === "xg" ? celPar(d.xg, 2) : celPar(d[c[0]])).join("");
-        return `<tr data-ir="jogo/${x.code}/${p.i}"${avs.length ? ' class="com-aviso"' : ""}>
-          <td class="pvl-jogo"><span class="pvl-j-min">${min}${avs.map((a) => h(icAv(a.tipo, a))).join("")}</span><span class="pvl-j-t">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}<em>${p.fh ?? "–"}</em></span><span class="pvl-j-t">${escudo(p.a)}<b>${h(nomeTime(p.a))}</b>${marcaVermelho(p, "a")}<em>${p.fa ?? "–"}</em></span></td>
+        const fixo = estado.pvFix.includes(chaveFix(x));
+        return `<tr data-ir="jogo/${x.code}/${p.i}" class="${avs.length ? "com-aviso" : ""}${fixo ? " fixo" : ""}">
+          <td class="pvl-jogo"><span class="pvl-j-min">${botaoFix(x)}${min}${avs.map((a) => h(icAv(a.tipo, a))).join("")}</span><span class="pvl-j-t">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}<em>${p.fh ?? "–"}</em></span><span class="pvl-j-t">${escudo(p.a)}<b>${h(nomeTime(p.a))}</b>${marcaVermelho(p, "a")}<em>${p.fa ?? "–"}</em></span></td>
           <td class="pvl-av">${fav ? `<i class="fav-time">${ESTRELA_SVG(11)}</i>` : ""}${avs.map((a) => `<span title="${h(a.txt || AV[a.tipo].nome || "")}">${h(icAv(a.tipo, a))}</span>`).join("")}</td>
           <td class="pvl-liga" title="${h(nomeComp(x.code))}">${seloComp(x.code)}<span>${h(nomeComp(x.code))}</span></td>
           <td class="pvl-min">${min}</td>
@@ -1497,7 +1540,7 @@
           <td class="pvl-fora"><span>${escudo(p.a)}<b>${h(nomeTime(p.a))}</b>${marcaVermelho(p, "a")}</span></td>
           <td class="pvl-odds" title="${o ? (o.fonte === "bet365" ? "Odds pré-jogo bet365 (casa · fora)" : `Odds pré-jogo, média de ${o.n} casas (casa · fora)`) : "Sem odds pré-jogo"}">${o && o.c ? `${fNum(o.c, 2)}<i>·</i>${fNum(o.f, 2)}` : "–"}</td>
           ${celulas}
-          <td class="pvl-acoes">${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</td></tr>`;
+          <td class="pvl-acoes">${botaoFix(x)}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</td></tr>`;
       };
       return `<div class="painel pvl-caixa"><div class="pvl-rola"><table class="pv-tabela">
         <thead><tr><th scope="col" class="pvl-jogo">Jogo</th><th scope="col" class="pvl-av"><span class="sr">Avisos</span></th><th scope="col" class="pvl-liga">Liga</th><th scope="col" class="pvl-min"><button type="button" data-pvord="min" aria-pressed="${estado.pvOrd === "min"}" title="Ordenar pelo minuto">Min${estado.pvOrd === "min" ? " ▾" : ""}</button></th>
@@ -1513,7 +1556,10 @@
     pintarApp("aovivo", `<section class="painel-vivo">
       ${avisoFonte()}<div class="pv-cab"><h2>Ao vivo agora</h2><span class="sub">${todosVivos.length ? `${todosVivos.length} ${todosVivos.length === 1 ? "jogo" : "jogos"} · atualiza sozinho` : ""}</span>${todosVivos.length ? trocaModo : ""}</div>
       ${chipsPv ? chipsPv.replace(/<\/div>$/, `<a class="chip chip-link" href="#avisos">⚙ Avisos e notificações</a></div>`) : ""}
-      ${vivos.length ? (modoPv === "lista" ? tabelaPv(vivos) : `<div class="pv-grade">${vivos.map(card).join("")}</div>`) : todosVivos.length ? `<div class="painel"><div class="vazio vazio-curto"><strong>Nenhum jogo com esse aviso agora</strong>Os jogos aparecem aqui sozinhos quando o aviso acender.</div></div>` : `<div class="painel"><div class="vazio"><strong>Nenhum jogo rolando agora</strong>Os jogos aparecem aqui assim que a bola rolar, com placar, minuto, gráfico de pressão e estatísticas.</div></div>`}
+      ${vivos.length ? (modoPv === "lista" ? (() => {
+        const fixos = estado.pvFix.map((k) => todosVivos.find((x) => chaveFix(x) === k)).filter(Boolean);
+        return (fixos.length ? `<div class="pv-fixos"><h3 class="pv-fixos-tit">${PINO_SVG} Fixados <span class="sub">${fixos.length} · toque no alfinete para soltar</span></h3><div class="pv-grade">${fixos.map(card).join("")}</div></div>` : "") + tabelaPv(vivos);
+      })() : `<div class="pv-grade">${vivos.map(card).join("")}</div>`) : todosVivos.length ? `<div class="painel"><div class="vazio vazio-curto"><strong>Nenhum jogo com esse aviso agora</strong>Os jogos aparecem aqui sozinhos quando o aviso acender.</div></div>` : `<div class="painel"><div class="vazio"><strong>Nenhum jogo rolando agora</strong>Os jogos aparecem aqui assim que a bola rolar, com placar, minuto, gráfico de pressão e estatísticas.</div></div>`}
       ${proximos.length || encerradosHoje.length ? `<div class="pv-listas">
         ${proximos.length ? `<div class="painel"><div class="painel-cab"><h3>Próximos jogos</h3></div><ul class="lista-simples pv-lista">${proximos.map(linhaProx).join("")}</ul></div>` : ""}
         ${encerradosHoje.length ? `<div class="painel"><div class="painel-cab"><h3>Terminaram há pouco</h3></div><ul class="lista-simples pv-lista">${encerradosHoje.map(linhaFim).join("")}</ul></div>` : ""}
@@ -1955,6 +2001,7 @@
     const vm = vermelhosDe(p), n = vm ? vm[lado === "h" ? 0 : 1] : 0;
     return n > 0 ? `<i class="vm-time" title="${n} ${n === 1 ? "cartão vermelho" : "cartões vermelhos"}" aria-label="${n} ${n === 1 ? "cartão vermelho" : "cartões vermelhos"}">${'<i class="ic vermelho"></i>'.repeat(Math.min(n, 3))}</i>` : "";
   };
+  const PINO_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z" fill="currentColor"/></svg>';
   function linhaJogo(code, p) {
     const fim = encerrada(p), vivo = aoVivo(p);
     const k = chaveFav(code, p), fav = favoritos.has(k);
@@ -3066,16 +3113,38 @@
   const notifBase = new Map();
   const textoPuro = (html) => { const d = document.createElement("div"); d.innerHTML = html; return d.textContent || ""; };
   const notifVistos = (() => { const o = ler("notif_vistos", {}) || {}, lim = Date.now() - 36 * 3600e3; for (const k in o) if (o[k] < lim) delete o[k]; return o; })();
+  // avisos dentro do site (canto da tela): cada um tem um "×" para fechar; com 2 ou mais aparece "Fechar todos";
+  // somem sozinhos em 9 s (o tempo para enquanto o mouse está em cima); no máximo 3 na tela
   let toastsEl = null;
+  const fecharToast = (el) => { if (!el || !el.isConnected) return; el.classList.add("saindo"); setTimeout(() => { el.remove(); arrumarToasts(); }, 180); };
+  function arrumarToasts() {
+    if (!toastsEl) return;
+    const lista = [...toastsEl.querySelectorAll(".toast:not(.saindo)")];
+    let todos = toastsEl.querySelector(".toasts-fechar");
+    if (lista.length >= 2 && !todos) {
+      todos = document.createElement("button");
+      todos.type = "button"; todos.className = "toasts-fechar"; todos.textContent = "Fechar todos";
+      todos.addEventListener("click", () => toastsEl.querySelectorAll(".toast").forEach(fecharToast));
+      toastsEl.prepend(todos);
+    } else if (lista.length < 2 && todos) todos.remove();
+  }
   function toast(n) {
-    if (!toastsEl) { toastsEl = document.createElement("div"); toastsEl.className = "toasts"; toastsEl.setAttribute("aria-live", "polite"); document.body.appendChild(toastsEl); }
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "toast";
-    b.innerHTML = `<b>${h(n.titulo)}</b><span>${h(n.corpo)}</span>`;
-    b.addEventListener("click", () => { if (n.url) location.hash = n.url.replace(/^#/, ""); b.remove(); });
-    toastsEl.appendChild(b);
-    while (toastsEl.children.length > 4) toastsEl.firstChild.remove();
-    setTimeout(() => b.remove(), 9000);
+    if (!toastsEl) {
+      toastsEl = document.createElement("div"); toastsEl.className = "toasts"; toastsEl.setAttribute("aria-live", "polite"); document.body.appendChild(toastsEl);
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") toastsEl.querySelectorAll(".toast").forEach(fecharToast); });
+    }
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.innerHTML = `<button type="button" class="toast-abrir"><b>${h(n.titulo)}</b><span>${h(n.corpo)}</span></button><button type="button" class="toast-x" aria-label="Fechar aviso" title="Fechar">×</button>`;
+    el.querySelector(".toast-abrir").addEventListener("click", () => { if (n.url) location.hash = n.url.replace(/^#/, ""); fecharToast(el); });
+    el.querySelector(".toast-x").addEventListener("click", () => fecharToast(el));
+    let t = setTimeout(() => fecharToast(el), 9000);
+    el.addEventListener("mouseenter", () => clearTimeout(t));
+    el.addEventListener("mouseleave", () => { clearTimeout(t); t = setTimeout(() => fecharToast(el), 4000); });
+    toastsEl.appendChild(el);
+    const vivos = toastsEl.querySelectorAll(".toast:not(.saindo)");
+    for (let k = 0; k < vivos.length - 3; k++) vivos[k].remove();
+    arrumarToasts();
   }
   function notificar(n, forcar) {
     if (!forcar) {
@@ -3546,17 +3615,19 @@
   // Dados novos (tabelas e estatísticas): recarrega quando o app ficou 10 min ou mais fora de vista.
   // ---------- novidades da versão: aparece uma vez na primeira entrada depois da atualização (e no selo "beta" do topo)
   const NOVIDADES = {
-    v: "beta 9.1",
+    v: "beta 9.2",
     itens: [
-      ["☰", "Ao vivo em lista", "no painel Ao vivo, o botão Lista mostra todos os jogos numa tabela: placar, odds pré-jogo, chutes, no gol, escanteios, ataques perigosos (total e últimos 10 min), posse e pressão. Quem domina fica destacado, e dá para ordenar tocando no título da coluna."],
-      ["🛠️", "Correção de bugs", "minutos dos jogadores que às vezes não apareciam nas escalações."],
+      ["📌", "Fixar jogos no modo lista", "no Ao vivo em lista, toque no alfinete de um jogo: ele fica no topo com o gráfico de pressão. Dá para fixar vários; toque de novo para soltar."],
+      ["👕", "Escalações no lugar certo", "o campinho agora usa a posição exata de cada número da formação: volante não aparece mais como zagueiro, nem ponta como centroavante."],
+      ["✕", "Notificações que fecham", "cada aviso no canto da tela tem um × para fechar, e com 2 ou mais aparece \"Fechar todos\" (a tecla Esc também fecha)."],
+      ["🛠️", "Correção de bugs", "gráfico ao vivo que às vezes não aparecia ou pegava o jogo errado em ligas como a Saudi Pro League; números extras do Chile e da Colômbia vindos da segunda divisão."],
     ],
   };
   function mostrarNovidades(forcar) {
     if (MODO_JANELA || document.getElementById("novidades")) return;
     let visto = "";
     try { visto = localStorage.getItem("sb_novidades") || ""; } catch (e) {}
-    if (!forcar && visto === NOVIDADES.v) return;
+    if (!forcar && (visto === NOVIDADES.v || navigator.webdriver)) return; // (navegador automático de teste: não mostra)
     const el = document.createElement("div");
     el.id = "novidades"; el.className = "novidades-fundo";
     el.innerHTML = `<div class="novidades" role="dialog" aria-modal="true" aria-labelledby="nov-tit">
@@ -3669,7 +3740,7 @@
     const t = ler("tema", null); if (t) document.documentElement.dataset.tema = t;
     render();
   }
-  window.App = { _avisos: (p) => avisosDoJogo(p), dados: DADOS, jogoAberto, abaAberta: () => (jogoAberto() ? estado.abaVista : null), recarregarPreferencias, render: () => render(), aoVivoAtualizado };
+  window.App = { _avisos: (p) => avisosDoJogo(p), _toast: (n) => toast(n), dados: DADOS, jogoAberto, abaAberta: () => (jogoAberto() ? estado.abaVista : null), recarregarPreferencias, render: () => render(), aoVivoAtualizado };
   function jogoAberto() {
     if (estado.sel) return { code: estado.sel.code, id: estado.sel.id };
     const m = location.hash.match(/^#jogo\/([^/]+)\/([^/]+)/);

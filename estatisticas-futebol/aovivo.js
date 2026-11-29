@@ -25,14 +25,30 @@
   const DETALHE_VIVO = 10000;
 
   // ---------- nomes parecidos (mesma regra do atualizador de odds)
-  const GENERICOS = new Set(["fc", "afc", "cf", "sc", "ec", "ac", "as", "ss", "club", "clube", "de", "da", "do", "del", "futebol", "football", "calcio", "cd", "ud", "fk", "sv", "sad", "the", "and", "esporte"]);
+  // ("al"/"el" também: na Arábia quase todo time é "Al ...", e isso fazia times diferentes parecerem iguais)
+  const GENERICOS = new Set(["fc", "afc", "cf", "sc", "ec", "ac", "as", "ss", "club", "clube", "de", "da", "do", "del", "futebol", "football", "calcio", "cd", "ud", "fk", "sv", "sad", "the", "and", "esporte", "al", "el", "la", "los", "saudi", "fsc", "sfc"]);
   const tokens = (nome) => new Set(String(nome || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
     .split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !GENERICOS.has(t)));
+  // distância de edição (para grafias diferentes do mesmo nome: Ettifaq/Ittifaq, Qadsiah/Qadisiyah, Taawoun/Taawon)
+  function distancia(a, b) {
+    const m = a.length, n = b.length;
+    let ant = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) cur[j] = Math.min(ant[j] + 1, cur[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      ant = cur;
+    }
+    return ant[n];
+  }
+  const tokIgual = (x, y) => x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))
+    || (Math.min(x.length, y.length) >= 5 && 1 - distancia(x, y) / Math.max(x.length, y.length) >= 0.7);
+  // nota de 0 a 1: metade pelo nome menor coberto, metade pelo maior. "Al Riyadh" bate mais com "Al Riyadh SC"
+  // do que com "Al Hilal Riyadh" (antes os dois davam 100% e o jogo podia pegar o gráfico de outro)
   function parecido(a, b) {
     if (!a.size || !b.size) return 0;
     let hits = 0;
-    for (const x of a) for (const y of b) if (x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))) { hits++; break; }
-    return hits / Math.min(a.size, b.size);
+    for (const x of a) for (const y of b) if (tokIgual(x, y)) { hits++; break; }
+    return (hits / Math.min(a.size, b.size) + Math.min(1, hits / Math.max(a.size, b.size))) / 2;
   }
 
   let dados = null, timer = null, rodando = false, inicioCiclo = 0, geracao = 0;
@@ -1058,22 +1074,29 @@
       cands.push({ code, p, q, th: tokens(nome(p.h)), ta: tokens(nome(p.a)) });
     }
     if (!cands.length) return false;
-    let mudou = false;
+    // todos os pares possíveis com nota; casa do melhor para o pior (cada jogo de cada lado uma vez só)
+    const pares = [];
     for (const g of lista) {
       const e5 = estado5d(g.status_code);
       if (usados.has(g.id) || !e5 || e5.fim) continue;
       const t = g.teams || {}, gh = tokens((t.home || {}).name), ga = tokens((t.away || {}).name), ko = Date.parse(g.kickoff_utc);
-      let melhor = null, nota = 0;
       for (const c of cands) {
         const dif = Math.abs(ko - c.q);
         if (!(dif <= 3 * 3600e3)) continue;
         const sh = parecido(c.th, gh), sa = parecido(c.ta, ga);
-        if (!sh || !sa) continue;
-        const n = sh + sa - dif / 86400e3;
-        if (n > nota) { melhor = c; nota = n; }
+        // um nome não bateu (grafia muito diferente, ex.: Al Diriyah × Al Draih): aceita só se o outro bater
+        // forte e o horário for o mesmo
+        if ((!sh || !sa) && !(Math.max(sh, sa) >= 0.75 && dif <= 15 * 60e3)) continue;
+        pares.push({ g, c, n: sh + sa - dif / 86400e3 });
       }
-      if (!melhor) continue;
-      const { code, p } = melhor;
+    }
+    pares.sort((x, y) => y.n - x.n);
+    let mudou = false;
+    const jaC = new Set();
+    for (const { g, c } of pares) {
+      if (usados.has(g.id) || jaC.has(c)) continue;
+      jaC.add(c);
+      const { code, p } = c;
       if (!p._orig) p._orig = { s: p.s, fh: p.fh, fa: p.fa, hh: p.hh, ha: p.ha };
       const vv = (p.vv = p.vv || {});
       vv.espn = vv.espn || { lg: lgDe(code), id: String(p.i), code };
@@ -1083,7 +1106,6 @@
       p.semEspn = false;
       d5Par.set(chaveJogo(p), g.id);
       usados.add(g.id);
-      cands.splice(cands.indexOf(melhor), 1);
       lerFx5d(p, g.id, g);
       mudou = true;
     }

@@ -55,8 +55,8 @@ LIGAS = {
     "LMX": (["mexico"], ["liga mx"], ["expansion"]),
     "MLS": (["usa", "united states"], ["mls", "major league soccer"], ["next pro"]),
     "ARG": (["argentina"], ["liga profesional", "primera division", "superliga"], ["nacional", "b "]),
-    "CHI": (["chile"], ["primera division", "primera"], ["b "]),
-    "COL": (["colombia"], ["primera a", "liga betplay", "primera"], ["b "]),
+    "CHI": (["chile"], ["primera division", "primera"], ["b ", "primera b"]),
+    "COL": (["colombia"], ["primera a", "liga betplay", "primera"], ["b ", "primera b"]),
     "CL": ([], ["champions league"], ["afc", "caf", "concacaf", "ofc", "elite", "asia"]),
     "UEL": ([], ["europa league"], []),
     "UECL": ([], ["conference league"], []),
@@ -539,6 +539,12 @@ def main():
             print(f"   5Dollar tem {rot}? {'sim: ' + '; '.join(achou[:4]) if achou else 'não achei'}")
         if os.environ.get("D5_TESTE_ODDS"):
             testar_odds(cache)
+        # liga escolhida errada antes (ex.: Chile caiu na "Primera B"): esquece a liga e os jogos dela, escolhe de novo
+        for code, lg in list(cache["ligas"].items()):
+            if code in LIGAS and any(x in sem_acento(lg.get("nome") or "") for x in PROIBIDAS + LIGAS[code][2]):
+                print(f"[{code}] liga errada no cache ({lg.get('nome')}): vou escolher de novo")
+                del cache["ligas"][code]
+                cache["jogos"] = {k: v for k, v in (cache.get("jogos") or {}).items() if v.get("c") != code}
         for code in LIGAS:
             if code not in comps_site or _pedidos[0] >= MAX_PEDIDOS:
                 continue
