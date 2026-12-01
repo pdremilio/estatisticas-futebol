@@ -72,6 +72,13 @@ LIGAS = {
     "SWE": (["sweden"], ["allsvenskan"], []),
     "DEN": (["denmark"], ["superliga", "superligaen"], []),
     "ECU": (["ecuador"], ["ligapro", "liga pro", "serie a"], ["serie b"]),
+    # copas nacionais (aqui "cup"/"copa" deixam de ser proibidas: são o próprio nome da competição)
+    "CDB": (["brazil"], ["copa do brasil", "copa do brazil", "brazil cup"], ["sub-", "sub ", "u20", "feminino", "nordeste", "verde"]),
+    "FAC": (["england"], ["fa cup"], ["women", "youth", "trophy", "vase"]),
+    "EFL": (["england"], ["efl cup", "league cup", "carabao"], ["trophy", "women", "u21"]),
+    "CDR": (["spain"], ["copa del rey", "king's cup", "kings cup"], ["super", "women", "reina", "juvenil"]),
+    "CIT": (["italy"], ["coppa italia", "italy cup", "italian cup"], ["serie c", "serie d", "primavera", "women", "super"]),
+    "DFB": (["germany"], ["dfb pokal", "dfb-pokal", "dfb cup", "german cup", "pokal"], ["women", "frauen", "junioren", "super"]),
 }
 PROIBIDAS = ["women", "woman", "femin", "u17", "u18", "u19", "u20", "u21", "u23", "youth", "reserve", "amateur", "cup", "copa", "qualif", "play-off", "playoff"]
 
@@ -191,8 +198,15 @@ def baixar_ligas(cache):
     return todas
 
 
+def proibidas_de(code):
+    """Palavras que tiram uma liga da escolha. Nas copas, "cup"/"copa" (e "pokal") são liberadas."""
+    _, palavras, proib = LIGAS[code]
+    return [x for x in PROIBIDAS if not any(x in p for p in palavras)] + proib
+
+
 def escolher_liga(code, todas):
-    paises, palavras, proib = LIGAS[code]
+    paises, palavras, _ = LIGAS[code]
+    proib = proibidas_de(code)
     melhor, nota = None, -1
     for l in todas:
         nome, pais = sem_acento(l["nome"]), sem_acento(l["pais"])
@@ -200,7 +214,7 @@ def escolher_liga(code, todas):
             continue
         if not any(p in nome for p in palavras):
             continue
-        if any(x in nome for x in PROIBIDAS + proib):
+        if any(x in nome for x in proib):
             continue
         n = (2 if l["pop"] else 0) - len(nome) / 100
         if n > nota:
@@ -541,7 +555,7 @@ def main():
             testar_odds(cache)
         # liga escolhida errada antes (ex.: Chile caiu na "Primera B"): esquece a liga e os jogos dela, escolhe de novo
         for code, lg in list(cache["ligas"].items()):
-            if code in LIGAS and any(x in sem_acento(lg.get("nome") or "") for x in PROIBIDAS + LIGAS[code][2]):
+            if code in LIGAS and any(x in sem_acento(lg.get("nome") or "") for x in proibidas_de(code)):
                 print(f"[{code}] liga errada no cache ({lg.get('nome')}): vou escolher de novo")
                 del cache["ligas"][code]
                 cache["jogos"] = {k: v for k, v in (cache.get("jogos") or {}).items() if v.get("c") != code}

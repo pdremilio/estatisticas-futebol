@@ -28,12 +28,18 @@ from datetime import datetime, timedelta, timezone
 COMPETICOES = [
     ("BSA", "bra.1", "Brasileirão Série A", "Brasil", 268, "BRA"),
     ("BSB", "bra.2", "Brasileirão Série B", "Brasil", 8814, "BRA"),
+    ("CDB", "bra.copa_do_brazil", "Copa do Brasil", "Brasil", 9067, "BRA"),
     ("PL", "eng.1", "Premier League", "Inglaterra", 47, "ENG"),
     ("ELC", "eng.2", "Championship", "Inglaterra", 48, "ENG"),
+    ("FAC", "eng.fa", "FA Cup", "Inglaterra", 132, "ENG"),
+    ("EFL", "eng.league_cup", "Carabao Cup", "Inglaterra", 133, "ENG"),
     ("PD", "esp.1", "La Liga", "Espanha", 87, "ESP"),
+    ("CDR", "esp.copa_del_rey", "Copa del Rey", "Espanha", 138, "ESP"),
     ("SA", "ita.1", "Serie A", "Itália", 55, "ITA"),
+    ("CIT", "ita.coppa_italia", "Coppa Italia", "Itália", 141, "ITA"),
     ("BL1", "ger.1", "Bundesliga", "Alemanha", 54, "GER"),
     ("BL2", "ger.2", "2. Bundesliga", "Alemanha", 146, "GER"),
+    ("DFB", "ger.dfb_pokal", "DFB-Pokal", "Alemanha", 209, "GER"),
     ("FL1", "fra.1", "Ligue 1", "França", 53, "FRA"),
     ("PPL", "por.1", "Liga Portugal", "Portugal", 61, "POR"),
     ("DED", "ned.1", "Eredivisie", "Holanda", 57, "NED"),
@@ -59,7 +65,10 @@ COMPETICOES = [
     ("DEN", "den.1", "Superliga", "Dinamarca", 46, "DEN"),
     ("ECU", "ecu.1", "LigaPro", "Equador", 246, "ECU"),
 ]
-COPAS = {"CL", "UEL", "UECL", "LIB", "SUL", "UNL", "ACL"}
+COPAS = {"CL", "UEL", "UECL", "LIB", "SUL", "UNL", "ACL", "CDB", "FAC", "EFL", "CDR", "CIT", "DFB"}
+# copas nacionais (só mata-mata): entra só o jogo que tem pelo menos um time de uma liga que o site cobre.
+# Jogo entre dois times de divisões que o site não tem (amadores, 4ª divisão...) fica de fora.
+COPAS_NACIONAIS = {"CDB", "FAC", "EFL", "CDR", "CIT", "DFB"}
 
 ESPN = os.environ.get("ESPN_BASE", "https://site.api.espn.com/apis/site/v2/sports/soccer/")
 ESPN_V2 = os.environ.get("ESPN_V2_BASE", "https://site.api.espn.com/apis/v2/sports/soccer/")
@@ -709,15 +718,27 @@ def main():
     falhas, atualizadas = [], 0
     print(f"Beta 5: {len(pedidas)} competição(ões) · ESPN + FotMob · {len(cache)} jogos já no cache\n")
     todas = []
-    for code, lg, nome, pais, fm_id, fm_pais in COMPETICOES:
+    conhecidos = None
+    # as ligas primeiro, as copas nacionais por último (para já saber quais times o site cobre)
+    for code, lg, nome, pais, fm_id, fm_pais in sorted(COMPETICOES, key=lambda c: c[0] in COPAS_NACIONAIS):
         if code not in pedidas:
             continue
         print(f"[{code}] {nome} ({lg})")
+        antes = set(times)
         partidas, info = baixar_partidas(code, lg, times, agora)
         if not partidas:
             falhas.append(code)
             print("   ESPN não respondeu: mantidos os dados anteriores" if code in competicoes else "   ESPN não respondeu")
             continue
+        if code in COPAS_NACIONAIS:
+            if conhecidos is None:
+                conhecidos = {p[k] for c, comp in competicoes.items() if c not in COPAS for p in comp.get("partidas") or [] for k in ("h", "a")}
+            total = len(partidas)
+            partidas = [p for p in partidas if p["h"] in conhecidos or p["a"] in conhecidos]
+            usados = {p[k] for p in partidas for k in ("h", "a")}
+            for tid in set(times) - antes - usados:   # times que só apareciam nos jogos cortados
+                del times[tid]
+            print(f"   {len(partidas)} de {total} jogos com time de liga que o site cobre")
         comp = {"code": code, "nome": nome, "pais": pais, "espn": lg, "copa": code in COPAS,
                 "emblema": info["emblema"], "temporada": info["temporada"], "partidas": partidas,
                 "atualizado_em": iso_curto(agora)}

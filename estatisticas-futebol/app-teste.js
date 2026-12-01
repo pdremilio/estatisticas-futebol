@@ -26,6 +26,8 @@
     UEL: { nome: "Europa League", pais: "Europa" }, UECL: { nome: "Conference League", pais: "Europa" },
     LIB: { nome: "Libertadores", pais: "América do Sul" }, SUL: { nome: "Sul-Americana", pais: "América do Sul" },
     ACL: { nome: "AFC Champions League", pais: "Ásia" },
+    CDB: { nome: "Copa do Brasil", pais: "Brasil" }, FAC: { nome: "FA Cup", pais: "Inglaterra" }, EFL: { nome: "Carabao Cup", pais: "Inglaterra" },
+    CDR: { nome: "Copa del Rey", pais: "Espanha" }, CIT: { nome: "Coppa Italia", pais: "Itália" }, DFB: { nome: "DFB-Pokal", pais: "Alemanha" },
     UNL: { nome: "Nations League", pais: "Europa" }, SPL: { nome: "Saudi Pro League", pais: "Arábia Saudita" }, BEL: { nome: "Pro League", pais: "Bélgica" },
     SPR: { nome: "Premiership", pais: "Escócia" }, J1: { nome: "J1 League", pais: "Japão" }, NOR: { nome: "Eliteserien", pais: "Noruega" },
     SWE: { nome: "Allsvenskan", pais: "Suécia" }, DEN: { nome: "Superliga", pais: "Dinamarca" }, ECU: { nome: "LigaPro", pais: "Equador" },
@@ -1572,7 +1574,10 @@
       ${avisoFonte()}<div class="pv-cab"><h2>Ao vivo agora</h2><span class="sub">${todosVivos.length ? `${todosVivos.length} ${todosVivos.length === 1 ? "jogo" : "jogos"} · atualiza sozinho` : ""}</span>${todosVivos.length ? trocaModo : ""}</div>
       ${chipsPv ? chipsPv.replace(/<\/div>$/, `<a class="chip chip-link" href="#avisos">⚙ Avisos e notificações</a></div>`) : ""}
       ${vivos.length ? (modoPv === "lista" ? (() => {
-        const fixos = estado.pvFix.map((k) => todosVivos.find((x) => chaveFix(x) === k)).filter(Boolean);
+        // fixados seguem o mesmo filtro e a mesma ordem da lista (ordem escolhida ou coluna tocada)
+        let fixos = vivos.filter((x) => estado.pvFix.includes(chaveFix(x)));
+        const col = COL_PV.find((c) => c[0] === estado.pvOrd);
+        if (col) fixos = fixos.map((x) => [x, col[2](dadosLinha(x))]).sort((a, b) => (b[1] ?? -1) - (a[1] ?? -1)).map((z) => z[0]);
         return (fixos.length ? `<div class="pv-fixos"><h3 class="pv-fixos-tit">${PINO_SVG} Fixados <span class="sub">${fixos.length} · toque no alfinete para soltar</span></h3><div class="pv-grade">${fixos.map(card).join("")}</div></div>` : "") + tabelaPv(vivos);
       })() : `<div class="pv-grade">${vivos.map(card).join("")}</div>`) : todosVivos.length ? `<div class="painel"><div class="vazio vazio-curto"><strong>Nenhum jogo com esse aviso agora</strong>Os jogos aparecem aqui sozinhos quando o aviso acender.</div></div>` : `<div class="painel"><div class="vazio"><strong>Nenhum jogo rolando agora</strong>Os jogos aparecem aqui assim que a bola rolar, com placar, minuto, gráfico de pressão e estatísticas.</div></div>`}
       ${proximos.length || encerradosHoje.length ? `<div class="pv-listas">
@@ -3630,7 +3635,8 @@
   // se está à vista, aparece um aviso "Atualizar agora" (e recarrega assim que a tela sair de vista).
   // Dados novos (tabelas e estatísticas): recarrega quando o app ficou 10 min ou mais fora de vista.
   // ---------- novidades da versão: aparece uma vez na primeira entrada depois da atualização (e no selo "beta" do topo)
-  // para a próxima versão: "Painel Ao vivo: o gráfico dos cards mostra chutes e escanteios" e "ordem dos jogos (tempo de jogo, avisos, liga)"
+  // para a próxima versão: "Painel Ao vivo: o gráfico dos cards mostra chutes e escanteios", "ordem dos jogos (tempo de jogo, avisos, liga)"
+  // e "novas copas: Copa do Brasil, FA Cup, Carabao Cup, Copa del Rey, Coppa Italia e DFB-Pokal"
   const NOVIDADES = {
     v: "beta 9.2",
     itens: [
