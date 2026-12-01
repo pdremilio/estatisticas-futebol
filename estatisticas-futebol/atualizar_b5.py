@@ -567,7 +567,7 @@ def casar_times_fotmob(nomes_fm, ids_espn, times):
     return mapa
 
 
-def baixar_fotmob(fm_id, pais, partidas, times):
+def baixar_fotmob(fm_id, pais, partidas, times, guardar_id=False):
     """xG da temporada por time e número da rodada de cada jogo. Se não casar bem, não usa (melhor sem que errado)."""
     r = buscar(f"{FOTMOB}leagues?id={fm_id}")
     if not r:
@@ -611,7 +611,7 @@ def baixar_fotmob(fm_id, pais, partidas, times):
     for f in fixtures:
         h, a = mapa.get(str((f.get("home") or {}).get("id"))), mapa.get(str((f.get("away") or {}).get("id")))
         rd = f.get("round")
-        if not h or not a or rd is None:
+        if not h or not a or (rd is None and not guardar_id):
             continue
         try:
             quando = iso_para_dt(((f.get("status") or {}).get("utcTime")))
@@ -619,7 +619,9 @@ def baixar_fotmob(fm_id, pais, partidas, times):
             continue
         for p in por_par.get((h, a), []):
             if abs((iso_para_dt(p["d"]) - quando).total_seconds()) <= 36 * 3600:
-                if str(rd).isdigit():
+                if guardar_id and f.get("id"):
+                    p["fm"] = str(f.get("id"))   # nº do jogo na FotMob (gráfico "momentum" no ao vivo, em teste)
+                if rd is not None and str(rd).isdigit():
                     p["r"] = int(rd)
                     rodadas += 1
                 break
@@ -744,7 +746,7 @@ def main():
                 "atualizado_em": iso_curto(agora)}
         comp["classificacao"] = baixar_classificacao(lg, times, code in COPAS)
         comp["artilharia"] = baixar_artilharia(lg, times)
-        fm = baixar_fotmob(fm_id, fm_pais, partidas, times) if fm_id else None
+        fm = baixar_fotmob(fm_id, fm_pais, partidas, times, guardar_id=code in COPAS_NACIONAIS) if fm_id else None
         if fm:
             comp["xg"] = fm["xg"]
             print(f"   FotMob: {fm['casados']} times casados · xG de {len(fm['xg'])} · rodada em {fm['rodadas']} jogos")

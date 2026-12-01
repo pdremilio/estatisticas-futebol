@@ -1428,7 +1428,7 @@
       const rolando = jogosRolando();
       if (WORKER5D && rolando.length) {
         await listaDoWorker();
-        const m = await Promise.all(rolando.map((x) => atualizar5d(x).catch(() => false)).concat([historicoDosVivos().catch(() => false)]));
+        const m = await Promise.all(rolando.map((x) => atualizar5d(x).catch(() => false)).concat([historicoDosVivos().catch(() => false)], rolando.map((x) => atualizarFm(x).catch(() => false))));
         if (m.some(Boolean)) pedirRedesenho();
         // próximo pedido: logo depois da próxima busca do servidor (entre 1 e 10 s)
         espera = lista5WProx ? Math.min(10000, Math.max(1000, lista5WProx - Date.now() + 250)) : 4000;
@@ -1438,6 +1438,20 @@
     rodando5d = false;
     clearTimeout(timer5d);
     timer5d = setTimeout(ciclo5d, espera);
+  }
+
+  // ---------- FotMob "momentum" (EM TESTE): jogo sem a 5Dollar (copas nacionais) que tem o nº do jogo na FotMob.
+  // A cada 30 s pede ao nosso servidor o gráfico de pressão por minuto da FotMob (vem com ~1 min de atraso).
+  const fmEm = new Map();
+  async function atualizarFm(p) {
+    if (!p || !p.fm || !p.vv || p.vv.st !== "in" || d5Par.has(chaveJogo(p))) return false;
+    if (Date.now() - (fmEm.get(p.fm) || 0) < 30000) return false;
+    fmEm.set(p.fm, Date.now());
+    const j = await buscarJSON(`${WORKER5D}/fotmob?id=${encodeURIComponent(p.fm)}`);
+    if (!j) return false;
+    const ant = p.vv.fm;
+    p.vv.fm = { ok: !!j.ok, mom: j.mom || [], erro: j.erro || "", sem: !!j.semMomentum, em: Date.now() };
+    return !ant || JSON.stringify(ant.mom) !== JSON.stringify(p.vv.fm.mom) || ant.ok !== p.vv.fm.ok;
   }
 
   let timer365 = null;

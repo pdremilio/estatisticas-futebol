@@ -411,12 +411,35 @@
     for (const [l, arr] of [["h", h], ["a", a]]) for (const i in soma[l]) arr[i] = Math.round(((arr[i] || 0) + Math.min(soma[l][i], 4)) * 10) / 10;
     return Object.assign({}, pr, { h, a });
   }
+  // FotMob "momentum" (em teste, jogos sem a 5Dollar): valor por minuto de -100 a 100 (positivo = mandante) vira barra
+  function somarFm(pr, fm) {
+    if (!fm || !fm.mom || !fm.mom.length) return pr;
+    const h = pr.h.slice(), a = pr.a.slice();
+    for (const [m, val] of fm.mom) {
+      const k = m <= 45 ? `1:${Math.max(1, Math.round(m))}:0` : m < 46 ? "1:45:1" : m <= 90 ? `2:${Math.round(m)}:0` : `2:90:${Math.round(m - 90)}`;
+      const i = idxPerto(pr, k);
+      if (i == null) continue;
+      const v = Math.min(4, Math.abs(val) / 25);
+      if (val > 0) h[i] = Math.max(h[i] || 0, v); else if (val < 0) a[i] = Math.max(a[i] || 0, v);
+    }
+    return Object.assign({}, pr, { h, a });
+  }
+  // aviso do teste da FotMob: as barras vêm de outra fonte, com atraso
+  function avisoFm(p, curto) {
+    const v = p && p.vv, fm = v && v.fm;
+    if (!fm || (v.d5 && v.d5.da)) return "";
+    const txt = !fm.ok ? "Gráfico em teste: a FotMob não respondeu agora (tento de novo em 30 s)."
+      : fm.sem ? "Gráfico em teste: a FotMob não tem o gráfico deste jogo; as barras vêm só dos lances da ESPN."
+      : curto ? "Gráfico da FotMob (teste) · atraso de ~1 min" : "Gráfico em teste: este jogo não tem a fonte rápida (5Dollar), então as barras vêm do \"momentum\" da FotMob, com atraso de mais ou menos 1 minuto.";
+    return `<p class="aviso-fm">🧪 ${h(txt)}</p>`;
+  }
   // quem alimenta as barras: com a 5Dollar em dia, ataques perigosos/ataques dela; na reserva (365Scores),
   // os ataques e o domínio de passes do 365Scores
   const fonteDe = (vv) => (vv && window.AoVivo && AoVivo.modoDe ? AoVivo.modoDe({ vv }) : "365");
   function valoresPressao(pr0, modo, atk, prov, pas, vv, vivo) {
     const reserva = fonteDe(vv) === "365";
-    const pr = somarD5(somarPasses(somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov), reserva ? pas : null), reserva ? null : vv && vv.d5, false);
+    let pr = somarD5(somarPasses(somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov), reserva ? pas : null), reserva ? null : vv && vv.d5, false);
+    if (vv && vv.fm && !(vv.d5 && vv.d5.da)) pr = somarFm(pr, vv.fm);
     if (modo !== "tendencia") return { h: pr.h, a: pr.a };
     // tendência: cada minuto carrega um pouco dos anteriores (o lance "esfria" aos poucos).
     // vivo = { i, e }: no minuto atual, o que veio de antes esfria segundo a segundo (e = fração do minuto já jogada);
@@ -967,7 +990,7 @@
         <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p></div>`;
     }
     if (compacto) {
-      return `<div class="pressao-avisos">${blocoAlerta(p, true)}</div><div class="pressao pressao-mini"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${marcasAv}</div>${blocoPressao5(p, true)}</div>`;
+      return `<div class="pressao-avisos">${blocoAlerta(p, true)}${avisoFm(p, true)}</div><div class="pressao pressao-mini"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${marcasAv}</div>${blocoPressao5(p, true)}</div>`;
     }
     const simb = TIPOS_MARCA.filter(([k]) => opc[k] && k !== "esc" && k !== "aviso").map(([k]) => {
       const ex = k === "cartao" ? '<i class="mk-ex mk-amarelo"></i><i class="mk-ex mk-vermelho"></i>' : `<i class="mk-ex mk-${k}">${iconeMarca(k)}</i>`;
@@ -986,7 +1009,7 @@
         <p class="sub">"Só o minuto": cada barra mostra só o que aconteceu naquele minuto. "Tendência": cada barra carrega um pouco dos minutos anteriores. "Só o saldo": em cada minuto aparece só o time que dominou (barra = a diferença entre os dois); minuto equilibrado vira um tracinho cinza.</p>
       </div>` : "";
     return `<div class="pressao" data-jogo="${h(String(p.i))}">
-      <div class="pressao-avisos">${blocoAlerta(p)}${avisoReserva(p)}</div>
+      <div class="pressao-avisos">${blocoAlerta(p)}${avisoReserva(p)}${avisoFm(p)}</div>
       <div class="pressao-cab"><h3>Pressão</h3><span class="sub">${subPressao(p)}</span>
         <button type="button" class="pressao-engr" data-prconfig aria-expanded="${!!estado.prConfig}" title="Escolher o que aparece no gráfico">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>Exibir</button></div>
