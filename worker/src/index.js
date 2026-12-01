@@ -250,6 +250,37 @@ export class AoVivo {
   }
 }
 
+// ---------- FotMob "momentum" (EM TESTE): gráfico de pressão por minuto para jogos que a 5Dollar não cobre
+// (copas nacionais). /fotmob?id=<nº do jogo na FotMob> -> { ok, mom: [[minuto, valor], ...], min, em }.
+// valor de -100 a 100 (positivo = mandante). Guarda a resposta 30 s (todos os visitantes usam a mesma busca).
+async function fotmob(url, h) {
+  const id = String(url.searchParams.get("id") || "").replace(/\D/g, "");
+  const resp = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
+  if (!id) return resp({ ok: false, erro: "falta id" }, 400);
+  const cache = caches.default, chave = new Request("https://cache.scanball/fotmob/" + id);
+  const guardado = await cache.match(chave);
+  if (guardado) return new Response(guardado.body, { status: 200, headers: { ...Object.fromEntries(guardado.headers), ...h } });
+  let j = null, erro = "";
+  for (const u of [`https://www.fotmob.com/api/data/matchDetails?matchId=${id}`, `https://www.fotmob.com/api/matchDetails?matchId=${id}`]) {
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+      const r = await fetch(u, { signal: ctl.signal, headers: { "User-Agent": "Mozilla/5.0 (compatible; ScanBall/9)", Accept: "application/json" } });
+      clearTimeout(t);
+      if (r.ok) { j = await r.json(); break; }
+      erro = "FotMob respondeu " + r.status;
+    } catch (e) { erro = "FotMob não respondeu"; }
+  }
+  if (!j) return resp({ ok: false, erro });
+  const c = j.content || {}, m = c.momentum || {};
+  const dados = (m.main && m.main.data) || m.data || [];
+  const mom = dados.filter((x) => x && x.minute != null && x.value != null).map((x) => [Number(x.minute), Math.round(Number(x.value))]);
+  const st = (j.header && j.header.status) || {};
+  const corpo = { ok: true, mom, min: (st.liveTime && st.liveTime.short) || "", fim: !!st.finished, em: Date.now(), semMomentum: !mom.length };
+  const r = resp(corpo);
+  await cache.put(chave, new Response(JSON.stringify(corpo), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=30" } }));
+  return r;
+}
+
 export default {
   async fetch(req, env) {
     const h = cors(req);
@@ -261,6 +292,7 @@ export default {
       // X-Agora: a hora do servidor, para o site calcular quando sai o próximo dado (sem depender do relógio do aparelho)
       return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h, "X-Agora": String(Date.now()) } });
     }
+    if (url.pathname === "/fotmob") return fotmob(url, h);
     return new Response("ScanBall · servidor do ao vivo. Use /ao-vivo.", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", ...h } });
   },
   // despertador (a cada minuto, mesmo sem ninguém no site): mantém o minuto a minuto de todos os jogos salvo
