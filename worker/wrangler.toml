@@ -7,9 +7,18 @@ workers_dev = true
 name = "AOVIVO"
 class_name = "AoVivo"
 
+[[durable_objects.bindings]]
+name = "C365"
+class_name = "Coletor365"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["AoVivo"]
+
+# 365Scores em segundo plano (gráfico do 365Scores desde o 1º minuto)
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Coletor365"]
 
 # despertador: a cada minuto guarda o minuto a minuto dos jogos ao vivo, mesmo sem ninguém no site
 [triggers]
