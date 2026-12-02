@@ -80,7 +80,7 @@
     dia: null, compJogos: "todas", vistaTabela: "TOTAL",
     ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, busca: "",
     abaJogo: "inteiro", recorte: "lado", ultimos: 5, subClass: "tabela", tempo: 1,
-    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"),
+    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"), fonteGraf: ler("fonte_graf", "auto"),
   };
 
   // ------------------------------------------------------------ utilidades
@@ -324,6 +324,7 @@
   const PRIOR = { gol: 9, vermelho: 8, "2amarelo": 8, trave: 7, alvo: 6, amarelo: 5, fora: 4, bloq: 3, sub: 2, esc: 1 };
   const grupoMarca = (k) => (k === "amarelo" || k === "vermelho" || k === "2amarelo" ? "cartao" : k);
   const TAM_MARCA = { p: 6, m: 8, g: 10 }; // tamanho das marcas do gráfico (px): pequeno, médio, grande
+  window.SB_FONTE_GRAF = estado.fonteGraf || "auto";
   const OPC_PADRAO = { tam: "p", gol: true, alvo: true, fora: true, bloq: true, trave: true, esc: false, cartao: true, sub: true, aviso: true, modo: "tendencia", saldo: true, som: false };
   estado.prOpc = Object.assign({}, OPC_PADRAO, ler("pr_opc", {}));
   estado.prConfig = false;
@@ -427,19 +428,21 @@
   // aviso do teste da FotMob: as barras vêm de outra fonte, com atraso
   function avisoFm(p, curto) {
     const v = p && p.vv, fm = v && v.fm;
-    if (!fm || (v.d5 && v.d5.da)) return "";
+    if (fonteDe(v) !== "fm") return "";
+    if (!fm) return `<p class="aviso-fm">🧪 ${h("Gráfico em teste: buscando o gráfico da FotMob…")}</p>`;
     const txt = !fm.ok ? "Gráfico em teste: a FotMob não respondeu agora (tento de novo em 30 s)."
       : fm.sem ? "Gráfico em teste: a FotMob não tem o gráfico deste jogo; as barras vêm só dos lances da ESPN."
-      : curto ? "Gráfico da FotMob (teste) · atraso de ~1 min" : "Gráfico em teste: este jogo não tem a fonte rápida (5Dollar), então as barras vêm do \"momentum\" da FotMob, com atraso de mais ou menos 1 minuto.";
+      : curto ? "Gráfico da FotMob (teste) · atraso de ~1 min"
+      : (estado.fonteGraf === "fm" ? "Gráfico da FotMob (escolhido em Informações técnicas): " : "Gráfico em teste: este jogo não tem a fonte rápida (5Dollar), então ") + "as barras vêm do \"momentum\" da FotMob (o jogo todo, desde o 1º minuto), com atraso de mais ou menos 1 minuto.";
     return `<p class="aviso-fm">🧪 ${h(txt)}</p>`;
   }
   // quem alimenta as barras: com a 5Dollar em dia, ataques perigosos/ataques dela; na reserva (365Scores),
   // os ataques e o domínio de passes do 365Scores
   const fonteDe = (vv) => (vv && window.AoVivo && AoVivo.modoDe ? AoVivo.modoDe({ vv }) : "365");
   function valoresPressao(pr0, modo, atk, prov, pas, vv, vivo) {
-    const reserva = fonteDe(vv) === "365";
-    let pr = somarD5(somarPasses(somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov), reserva ? pas : null), reserva ? null : vv && vv.d5, false);
-    if (vv && vv.fm && !(vv.d5 && vv.d5.da)) pr = somarFm(pr, vv.fm);
+    const fonte = fonteDe(vv), reserva = fonte === "365";
+    let pr = somarD5(somarPasses(somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov), reserva ? pas : null), fonte === "5d" || fonte === "espera" ? vv && vv.d5 : null, false);
+    if (fonte === "fm" && vv && vv.fm) pr = somarFm(pr, vv.fm);
     if (modo !== "tendencia") return { h: pr.h, a: pr.a };
     // tendência: cada minuto carrega um pouco dos anteriores (o lance "esfria" aos poucos).
     // vivo = { i, e }: no minuto atual, o que veio de antes esfria segundo a segundo (e = fração do minuto já jogada);
@@ -825,8 +828,10 @@
     const hora = horaAtualizacao(p);
     const linhas = [];
     const L = (rot, txt) => linhas.push(`<div class="dv-l"><dt>${rot}</dt><dd>${txt}</dd></div>`);
-    const fonte = fonteDe(v);
-    L("Fonte principal", fonte === "5d" ? "5DollarFootballAPI (placar, lances, ataques e ataques perigosos)" : fonte === "espera" ? "esperando a 1ª resposta da 5DollarFootballAPI" : fonte5d() ? "365Scores (reserva: a 5Dollar está sem dados deste jogo)" : "365Scores");
+    const fonte = fonteDe(v), pref = estado.fonteGraf || "auto";
+    L("Fonte do gráfico", `<span class="fg-opcoes" role="group" aria-label="Fonte do gráfico">${[["auto", "Automático"], ["5d", "5Dollar"], ["fm", "FotMob (teste)"], ["365", "365Scores"]].map(([k, r]) => `<button type="button" class="chip" data-fontegraf="${k}" aria-pressed="${pref === k}">${r}</button>`).join("")}</span><br><small>Automático: 5Dollar; sem ela, FotMob. A escolha vale para todos os jogos, neste aparelho.</small>`);
+    if (fonte === "fm") L("FotMob", v.fm ? (v.fm.ok ? (v.fm.sem ? "respondeu, mas não tem o gráfico deste jogo" : `momentum de ${v.fm.mom.length} minutos (o jogo todo) · lido a cada ~30 s`) : h(v.fm.erro || "não respondeu")) : "buscando…");
+    L("Fonte principal", fonte === "fm" ? "FotMob (momentum) + lances da ESPN" : fonte === "5d" ? "5DollarFootballAPI (placar, lances, ataques e ataques perigosos)" : fonte === "espera" ? "esperando a 1ª resposta da 5DollarFootballAPI" : fonte5d() ? "365Scores (reserva: a 5Dollar está sem dados deste jogo)" : "365Scores");
     L("Lances", fonte === "365"
       ? "contadores do 365Scores + narração da ESPN (a cada ~6–10 s)"
       : "contadores e eventos da 5Dollar (a cada ~8 s); a narração da ESPN (a cada ~10 s) completa com os nomes");
@@ -854,13 +859,14 @@
   // o que entra nas barras, conforme a fonte do momento
   function subPressao(p) {
     const v = p.vv || {}, reserva = fonteDe(v) === "365";
-    return [reserva && v.temPas && v.pas ? "domínio (passes)" : "", !reserva && v.d5 && v.d5.da ? "ataques perigosos" : "", reserva && v.temAtk ? "ataques" : "",
+    const fm = fonteDe(v) === "fm";
+    return [fm ? "momentum da FotMob (teste)" : "", reserva && v.temPas && v.pas ? "domínio (passes)" : "", !reserva && !fm && v.d5 && v.d5.da ? "ataques perigosos" : "", reserva && v.temAtk ? "ataques" : "",
       "chutes, escanteios e gols por minuto"].filter(Boolean).join(", ");
   }
   // 5Dollar ligada mas sem dados deste jogo há 2 min: avisa que o 365Scores assumiu
   function avisoReserva(p) {
-    if (!fonte5d() || fonteDe(p.vv) !== "365" || !p.vv || p.vv.st !== "in") return "";
-    return `<div class="aviso-5d" role="status">5Dollar sem dados deste jogo há mais de 2 min: o 365Scores assumiu o gráfico e as estatísticas.</div>`;
+    if (fonteDe(p.vv) !== "365" || !p.vv || p.vv.st !== "in") return "";
+    return `<div class="aviso-5d" role="status">Gráfico do 365Scores (escolhido em Informações técnicas): ataques e passes contados desde que o jogo foi aberto aqui.</div>`;
   }
   const botoesTam = (opc) => [["p", "Pequenos"], ["m", "Médios"], ["g", "Grandes"]].map(([k, rot]) => `<button type="button" class="chip" data-prtam="${k}" aria-pressed="${(opc.tam || "p") === k}">${rot}</button>`).join("");
   function graficoPressao(p, compacto) {
@@ -1024,11 +1030,12 @@
     </div>`;
   }
   document.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord]");
+    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-fontegraf]");
     if (!t) return;
     if (t.hasAttribute("data-pvpre")) { estado.cfgAv.pre = !usaPre(); salvarCfgAv(); aoVivoAtualizado(); return; }
     if (t.hasAttribute("data-radargraf")) { radarGrafico = !radarGrafico; try { localStorage.setItem("sb_radar_graf", radarGrafico ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.dataset.estper) { estado.estPer = t.dataset.estper; aoVivoAtualizado(); return; }
+    if (t.dataset.fontegraf) { estado.fonteGraf = window.SB_FONTE_GRAF = t.dataset.fontegraf; guardar("fonte_graf", estado.fonteGraf); aoVivoAtualizado(); if (window.AoVivo && AoVivo.agora) AoVivo.agora(); return; }
     if (t.dataset.pvmodo) { estado.pvModo = t.dataset.pvmodo; guardar("pv_modo", estado.pvModo); telaPainelVivo(); return; }
     if (t.dataset.pvord != null) { e.stopPropagation(); estado.pvOrd = estado.pvOrd === t.dataset.pvord ? "" : t.dataset.pvord; guardar("pv_ord", estado.pvOrd); telaPainelVivo(); return; }
     if (t.dataset.pvfiltro) { estado.pvFiltro = t.dataset.pvfiltro; guardar("pv_filtro", estado.pvFiltro); telaPainelVivo(); return; }
