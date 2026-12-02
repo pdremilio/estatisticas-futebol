@@ -8,6 +8,7 @@
  *   no máximo a cada INTERVALO ms. Por isso o limite da conta (10 pedidos/min) nunca estoura,
  *   não importa quantas pessoas estejam com o site aberto.
  * - Ninguém olhando = nenhum pedido à 5Dollar.
+ * - Em segundo plano, o "Coletor365" guarda minuto a minuto os ataques e passes do 365Scores (GET /h365).
  */
 const API = "https://api.5dollarfootballapi.com/v1/";
 const INTERVALO = 8000;          // ms entre uma busca e outra, por página (1 página = 7,5 pedidos/min; limite da conta: 10,
@@ -250,69 +251,102 @@ export class AoVivo {
   }
 }
 
-// ---------- FotMob "momentum" (EM TESTE): gráfico de pressão por minuto (o jogo todo, desde o 1º minuto) para
-// jogos sem a 5Dollar ou quando o visitante escolhe a FotMob.
-//   /fotmob?id=<nº do jogo na FotMob>                       -> { ok, mom: [[minuto, valor], ...], min, fim, id }
-//   /fotmob?d=AAAAMMDD&h=<mandante>&a=<visitante>           -> acha o jogo do dia pelos nomes e faz o mesmo
-//   /fotmob?url=/api/...                                    -> teste: status e começo da resposta (só fotmob.com/api)
-// valor de -100 a 100 (positivo = mandante). Respostas guardadas 30 s (todos os visitantes usam a mesma busca).
-const FM = "https://www.fotmob.com";
-const FM_HDR = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Accept: "application/json, text/plain, */*", Referer: "https://www.fotmob.com/" };
-async function fmGet(caminho, ms = 6000) {
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
-  try { const r = await fetch(FM + caminho, { signal: ctl.signal, headers: FM_HDR }); clearTimeout(t); return r; }
-  catch (e) { clearTimeout(t); return null; }
+// ---------- 365Scores em segundo plano: a cada minuto (despertador), uma "foto" dos ataques e passes de cada jogo
+// ao vivo das competições do site. Com ela o site desenha o gráfico do 365Scores desde o 1º minuto, mesmo
+// abrindo o jogo no meio. A API é pública (sem chave). Um pedido pela lista + 1 por jogo (no máximo 40 por minuto).
+//   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f] }, ... } }
+//   /h365?vivos=1                         -> { ok, jogos: [ ...os de cima, só os que estão rolando ] }
+const S365 = "https://webws.365scores.com/web/";
+const Q365 = "appTypeId=5&langId=31&timezoneName=America/Sao_Paulo&userCountryId=21";
+// competições do site no 365Scores (Brasileirão A/B, Copa do Brasil, Inglaterra, Espanha, Itália, Alemanha, França,
+// Portugal, Holanda, México, MLS, Argentina, Chile, Colômbia, Champions, Europa, Conference, Libertadores,
+// Sul-Americana, Champions da Ásia, Liga das Nações, Arábia, Bélgica, Escócia, Japão, Noruega, Suécia, Dinamarca, Equador)
+const COMP365 = new Set([113, 116, 115, 7, 1, 8, 9, 11, 13, 17, 20, 25, 26, 28, 35, 73, 57, 141, 104, 72, 135, 620,
+  572, 573, 7685, 102, 389, 623, 7016, 649, 98, 61, 147, 131, 122, 119, 5062]);
+const MAX365 = 40;          // pedidos de estatística por rodada (o limite de sub-pedidos do Worker grátis é 50)
+const GUARDA365 = 3 * 86400e3; // guarda os jogos por 3 dias
+const per365 = (txt) => (/1.?t da prorroga/i.test(txt) ? 3 : /2.?t da prorroga/i.test(txt) ? 4 : /segundo/i.test(txt) ? 2 : /primeiro/i.test(txt) ? 1 : 0);
+async function json365(caminho) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch(S365 + caminho, { signal: ctl.signal, headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0 (ScanBall)" } });
+    clearTimeout(t);
+    return r.ok ? await r.json() : null;
+  } catch (e) { clearTimeout(t); return null; }
 }
-const fmTok = (s) => new Set(String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
-  .filter((x) => x.length > 2 && !["fc", "afc", "cf", "sc", "club", "the", "1fc", "fsv", "tsg", "vfb", "vfl", "rcd", "real", "ssc", "acf"].includes(x)));
-const fmNota = (a, b) => { let n = 0; for (const x of a) for (const y of b) if (x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))) { n++; break; } return a.size && b.size ? n / Math.min(a.size, b.size) : 0; };
-async function fmAcharJogo(dia, casa, fora) {
-  for (const c of [`/api/data/matches?date=${dia}`, `/api/matches?date=${dia}`]) {
-    const r = await fmGet(c);
-    if (!r || !r.ok) continue;
-    let j; try { j = await r.json(); } catch (e) { continue; }
-    const th = fmTok(casa), ta = fmTok(fora);
-    let melhor = null, nota = 0;
-    for (const lg of j.leagues || []) for (const m of lg.matches || []) {
-      const n = fmNota(th, fmTok((m.home || {}).name)) + fmNota(ta, fmTok((m.away || {}).name));
-      if (n > nota && fmNota(th, fmTok((m.home || {}).name)) > 0 && fmNota(ta, fmTok((m.away || {}).name)) > 0) { nota = n; melhor = m; }
+export class Coletor365 {
+  constructor(state) { this.state = state; this.hist = new Map(); this.vistos = new Map(); this.vivos = []; this.erro = ""; this.em = 0; }
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/c365") { await this.coletar().catch((e) => { this.erro = String(e && e.message || e); }); return new Response("ok"); }
+    const json = (o, seg = 30) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${seg}` } });
+    if (url.searchParams.has("diag")) return json({ em: new Date(this.em).toISOString(), erro: this.erro, vivos: this.vivos.length, naMemoria: this.hist.size }, 0);
+    if (url.searchParams.has("vivos")) {
+      const jogos = [];
+      for (const id of this.vivos) { const h = await this.pegar(id); if (h) jogos.push(h); }
+      return json({ ok: 1, em: new Date(this.em).toISOString(), jogos });
     }
-    if (melhor) return String(melhor.id);
+    const id = Number(url.searchParams.get("id"));
+    if (!(id > 0)) return json({ ok: 0, erro: "use ?id=N ou ?vivos=1" });
+    const h = await this.pegar(id);
+    return json(h ? Object.assign({ ok: 1 }, h) : { ok: 0 });
   }
-  return null;
-}
-async function fotmob(url, h) {
-  const resp = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
-  const teste = url.searchParams.get("url");
-  if (teste) { // só para conferir a FotMob durante o teste
-    if (!/^\/api\/[\w/]+(\?[\w=&%.-]*)?$/.test(teste)) return resp({ ok: false, erro: "url inválida" }, 400);
-    const r = await fmGet(teste);
-    if (!r) return resp({ ok: false, erro: "sem resposta" });
-    const txt = await r.text();
-    return resp({ ok: r.ok, status: r.status, tamanho: txt.length, inicio: txt.slice(0, 1500) });
+  async pegar(id) {
+    if (this.hist.has(id)) return this.hist.get(id);
+    const h = await this.state.storage.get("g:" + id);
+    if (h) this.hist.set(id, h);
+    return h || null;
   }
-  let id = String(url.searchParams.get("id") || "").replace(/\D/g, "");
-  const dia = String(url.searchParams.get("d") || "").replace(/\D/g, ""), casa = url.searchParams.get("h") || "", fora = url.searchParams.get("a") || "";
-  const cache = caches.default;
-  const chave = new Request("https://cache.scanball/fotmob/" + (id || `${dia}/${encodeURIComponent(casa)}/${encodeURIComponent(fora)}`));
-  const guardado = await cache.match(chave);
-  if (guardado) return new Response(guardado.body, { status: 200, headers: { ...Object.fromEntries(guardado.headers), ...h } });
-  if (!id && dia && casa && fora) id = (await fmAcharJogo(dia, casa, fora)) || "";
-  if (!id) return resp({ ok: false, erro: "jogo não encontrado na FotMob" });
-  let j = null, erro = "";
-  for (const c of [`/api/data/matchDetails?matchId=${id}`, `/api/matchDetails?matchId=${id}`]) {
-    const r = await fmGet(c);
-    if (r && r.ok) { try { j = await r.json(); break; } catch (e) { erro = "resposta inválida"; } }
-    else erro = r ? "FotMob respondeu " + r.status : "FotMob não respondeu";
+  async coletar() {
+    const lista = await json365(`games/current/?${Q365}&sports=1`);
+    if (!lista || !Array.isArray(lista.games)) { this.erro = "365Scores não respondeu a lista"; return; }
+    const vivos = lista.games.filter((g) => g.statusGroup === 3 && COMP365.has(g.competitionId));
+    this.vivos = vivos.map((g) => g.id);
+    // quem foi lido há mais tempo vai primeiro (com mais de 40 jogos rolando, cada um é lido a cada 1–2 min)
+    const fila = vivos.filter((g) => per365(g.statusText)).sort((x, y) => (this.vistos.get(x.id) || 0) - (this.vistos.get(y.id) || 0)).slice(0, MAX365);
+    await Promise.all(fila.map((g) => this.lerJogo(g).catch(() => {})));
+    this.em = Date.now(); this.erro = "";
+    // faxina 1 vez por hora: jogos com mais de 3 dias saem do armazenamento
+    if (Date.now() - (this.faxinaEm || 0) > 3600e3) {
+      this.faxinaEm = Date.now();
+      const ind = (await this.state.storage.get("indice")) || [];
+      const fica = ind.filter(([, ko]) => Date.now() - ko < GUARDA365), sai = ind.filter(([, ko]) => Date.now() - ko >= GUARDA365);
+      for (const [id] of sai) { await this.state.storage.delete("g:" + id); this.hist.delete(id); }
+      if (sai.length) await this.state.storage.put("indice", fica);
+    }
+    if (this.hist.size > 200) for (const id of [...this.hist.keys()]) if (!this.vivos.includes(id)) this.hist.delete(id);
   }
-  if (!j) return resp({ ok: false, erro, id });
-  const c = j.content || {}, m = c.momentum || {};
-  const dados = (m.main && m.main.data) || m.data || [];
-  const mom = dados.filter((x) => x && x.minute != null && x.value != null).map((x) => [Number(x.minute), Math.round(Number(x.value))]);
-  const st = (j.header && j.header.status) || {};
-  const corpo = { ok: true, id, mom, min: (st.liveTime && st.liveTime.short) || "", fim: !!st.finished, em: Date.now(), semMomentum: !mom.length };
-  await cache.put(chave, new Response(JSON.stringify(corpo), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=30" } }));
-  return resp(corpo);
+  async lerJogo(g0) {
+    const r = await json365(`game/stats/?${Q365}&games=${g0.id}`);
+    this.vistos.set(g0.id, Date.now());
+    if (!r || !Array.isArray(r.statistics)) return;
+    const g = (r.games || [])[0] || g0, casa = (g.homeCompetitor || {}).id;
+    const per = per365(g.statusText || g0.statusText), disp = String(g.gameTimeDisplay || g0.gameTimeDisplay || "");
+    if (!per || !/\d/.test(disp)) return;
+    const tot = { at: [null, null], pa: [null, null] };
+    for (const x of r.statistics) {
+      const k = x.name === "Ataque" ? "at" : x.name === "Total de passes" ? "pa" : null;
+      if (!k) continue;
+      const v = Number(String(x.value).replace(/[^\d]/g, ""));
+      if (String(x.value).trim() !== "" && !isNaN(v)) tot[k][x.competitorId === casa ? 0 : 1] = v;
+    }
+    const foto = {};
+    for (const k of ["at", "pa"]) if (tot[k][0] != null && tot[k][1] != null) foto[k] = tot[k];
+    if (!foto.at && !foto.pa) return;
+    let h = await this.pegar(g0.id);
+    if (!h) {
+      h = { id: g0.id, h: (g0.homeCompetitor || {}).name, a: (g0.awayCompetitor || {}).name, ko: g0.startTime, comp: g0.competitionId, m: {} };
+      this.hist.set(g0.id, h);
+      const ind = (await this.state.storage.get("indice")) || [];
+      if (!ind.some(([i]) => i === g0.id)) { ind.push([g0.id, Date.parse(g0.startTime) || Date.now()]); await this.state.storage.put("indice", ind); }
+    }
+    const chave = per + "|" + disp.replace(/\s+/g, "");
+    const ant = h.m[chave];
+    if (ant && JSON.stringify(ant) === JSON.stringify(foto)) return;
+    h.m[chave] = foto;
+    h.st = g.statusText || ""; h.em = Date.now();
+    await this.state.storage.put("g:" + g0.id, h);
+  }
 }
 
 export default {
@@ -326,13 +360,20 @@ export default {
       // X-Agora: a hora do servidor, para o site calcular quando sai o próximo dado (sem depender do relógio do aparelho)
       return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h, "X-Agora": String(Date.now()) } });
     }
-    if (url.pathname === "/fotmob") return fotmob(url, h);
-    return new Response("ScanBall · servidor do ao vivo. Use /ao-vivo.", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", ...h } });
+    if (url.pathname === "/h365") {
+      const obj = env.C365.get(env.C365.idFromName("unico"));
+      const r = await obj.fetch("https://interno/h365" + url.search);
+      return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h } });
+    }
+    return new Response("ScanBall · servidor do ao vivo. Use /ao-vivo, /historico ou /h365.", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", ...h } });
   },
   // despertador (a cada minuto, mesmo sem ninguém no site): mantém o minuto a minuto de todos os jogos salvo
   // do começo ao fim. Com visitantes, a busca de 8 em 8 s já está em dia e o despertador não gasta nada a mais.
   async scheduled(evento, env, ctx) {
     const obj = env.AOVIVO.get(env.AOVIVO.idFromName("unico"));
     ctx.waitUntil(obj.fetch("https://interno/ao-vivo?despertador=1").then((r) => r.text()).catch(() => {}));
+    // 365Scores: a foto do minuto de cada jogo das competições do site (gráfico do 365Scores desde o começo)
+    const c365 = env.C365.get(env.C365.idFromName("unico"));
+    ctx.waitUntil(c365.fetch("https://interno/c365").then((r) => r.text()).catch(() => {}));
   },
 };
