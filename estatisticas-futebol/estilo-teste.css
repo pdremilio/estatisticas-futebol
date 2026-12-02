@@ -1462,3 +1462,11 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 
 .fg-opcoes { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .fg-opcoes .chip { padding: 3px 9px; font-size: 12px; }
+
+/* troca da fonte do gráfico só neste jogo (5Dollar × 365Scores, para comparar) */
+.troca-fonte { display: inline-flex; align-self: center; border: 1px solid var(--linha); border-radius: 6px; overflow: hidden; flex: none; }
+.troca-fonte button { height: 22px; padding: 0 8px; border: 0; background: none; color: var(--tinta-2); font: 700 11px var(--fonte); cursor: pointer; }
+.troca-fonte button + button { border-left: 1px solid var(--linha); }
+.troca-fonte button[aria-pressed="true"] { background: var(--tinta); color: var(--superficie); }
+@media (max-width: 640px) { .troca-fonte button { padding: 0 6px; font-size: 10.5px; } .pressao-cab { gap: 8px; } }
+.troca-fonte button:focus-visible { outline: 2px solid var(--tinta); outline-offset: -2px; }

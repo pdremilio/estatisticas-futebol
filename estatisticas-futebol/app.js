@@ -80,7 +80,7 @@
     dia: null, compJogos: "todas", vistaTabela: "TOTAL",
     ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, busca: "",
     abaJogo: "inteiro", recorte: "lado", ultimos: 5, subClass: "tabela", tempo: 1,
-    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"), fonteGraf: ler("fonte_graf", "auto"),
+    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"), fonteGraf: ["auto", "5d", "365"].includes(ler("fonte_graf", "auto")) ? ler("fonte_graf", "auto") : "auto",
   };
 
   // ------------------------------------------------------------ utilidades
@@ -412,37 +412,12 @@
     for (const [l, arr] of [["h", h], ["a", a]]) for (const i in soma[l]) arr[i] = Math.round(((arr[i] || 0) + Math.min(soma[l][i], 4)) * 10) / 10;
     return Object.assign({}, pr, { h, a });
   }
-  // FotMob "momentum" (em teste, jogos sem a 5Dollar): valor por minuto de -100 a 100 (positivo = mandante) vira barra
-  function somarFm(pr, fm) {
-    if (!fm || !fm.mom || !fm.mom.length) return pr;
-    const h = pr.h.slice(), a = pr.a.slice();
-    for (const [m, val] of fm.mom) {
-      const k = m <= 45 ? `1:${Math.max(1, Math.round(m))}:0` : m < 46 ? "1:45:1" : m <= 90 ? `2:${Math.round(m)}:0` : `2:90:${Math.round(m - 90)}`;
-      const i = idxPerto(pr, k);
-      if (i == null) continue;
-      const v = Math.min(4, Math.abs(val) / 25);
-      if (val > 0) h[i] = Math.max(h[i] || 0, v); else if (val < 0) a[i] = Math.max(a[i] || 0, v);
-    }
-    return Object.assign({}, pr, { h, a });
-  }
-  // aviso do teste da FotMob: as barras vêm de outra fonte, com atraso
-  function avisoFm(p, curto) {
-    const v = p && p.vv, fm = v && v.fm;
-    if (fonteDe(v) !== "fm") return "";
-    if (!fm) return `<p class="aviso-fm">🧪 ${h("Gráfico em teste: buscando o gráfico da FotMob…")}</p>`;
-    const txt = !fm.ok ? "Gráfico em teste: a FotMob não respondeu agora (tento de novo em 30 s)."
-      : fm.sem ? "Gráfico em teste: a FotMob não tem o gráfico deste jogo; as barras vêm só dos lances da ESPN."
-      : curto ? "Gráfico da FotMob (teste) · atraso de ~1 min"
-      : (estado.fonteGraf === "fm" ? "Gráfico da FotMob (escolhido em Informações técnicas): " : "Gráfico em teste: este jogo não tem a fonte rápida (5Dollar), então ") + "as barras vêm do \"momentum\" da FotMob (o jogo todo, desde o 1º minuto), com atraso de mais ou menos 1 minuto.";
-    return `<p class="aviso-fm">🧪 ${h(txt)}</p>`;
-  }
   // quem alimenta as barras: com a 5Dollar em dia, ataques perigosos/ataques dela; na reserva (365Scores),
   // os ataques e o domínio de passes do 365Scores
   const fonteDe = (vv) => (vv && window.AoVivo && AoVivo.modoDe ? AoVivo.modoDe({ vv }) : "365");
   function valoresPressao(pr0, modo, atk, prov, pas, vv, vivo) {
     const fonte = fonteDe(vv), reserva = fonte === "365";
-    let pr = somarD5(somarPasses(somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov), reserva ? pas : null), fonte === "5d" || fonte === "espera" ? vv && vv.d5 : null, false);
-    if (fonte === "fm" && vv && vv.fm) pr = somarFm(pr, vv.fm);
+    const pr = somarD5(somarPasses(somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov), reserva ? pas : null), fonte === "5d" || fonte === "espera" ? vv && vv.d5 : null, false);
     if (modo !== "tendencia") return { h: pr.h, a: pr.a };
     // tendência: cada minuto carrega um pouco dos anteriores (o lance "esfria" aos poucos).
     // vivo = { i, e }: no minuto atual, o que veio de antes esfria segundo a segundo (e = fração do minuto já jogada);
@@ -829,15 +804,14 @@
     const linhas = [];
     const L = (rot, txt) => linhas.push(`<div class="dv-l"><dt>${rot}</dt><dd>${txt}</dd></div>`);
     const fonte = fonteDe(v), pref = estado.fonteGraf || "auto";
-    L("Fonte do gráfico", `<span class="fg-opcoes" role="group" aria-label="Fonte do gráfico">${[["auto", "Automático"], ["5d", "5Dollar"], ["fm", "FotMob (teste)"], ["365", "365Scores"]].map(([k, r]) => `<button type="button" class="chip" data-fontegraf="${k}" aria-pressed="${pref === k}">${r}</button>`).join("")}</span><br><small>Automático: 5Dollar; sem ela, FotMob. A escolha vale para todos os jogos, neste aparelho.</small>`);
-    if (fonte === "fm") L("FotMob", v.fm ? (v.fm.ok ? (v.fm.sem ? "respondeu, mas não tem o gráfico deste jogo" : `momentum de ${v.fm.mom.length} minutos (o jogo todo) · lido a cada ~30 s`) : h(v.fm.erro || "não respondeu")) : "buscando…");
-    L("Fonte principal", fonte === "fm" ? "FotMob (momentum) + lances da ESPN" : fonte === "5d" ? "5DollarFootballAPI (placar, lances, ataques e ataques perigosos)" : fonte === "espera" ? "esperando a 1ª resposta da 5DollarFootballAPI" : fonte5d() ? "365Scores (reserva: a 5Dollar está sem dados deste jogo)" : "365Scores");
+    L("Fonte do gráfico", `<span class="fg-opcoes" role="group" aria-label="Fonte do gráfico">${[["auto", "Automático"], ["5d", "5Dollar"], ["365", "365Scores"]].map(([k, r]) => `<button type="button" class="chip" data-fontegraf="${k}" aria-pressed="${pref === k}">${r}</button>`).join("")}</span><br><small>Automático: 5Dollar; sem ela, 365Scores. A escolha vale para todos os jogos, neste aparelho. Para comparar só neste jogo, use os botões em cima do gráfico.</small>`);
+    L("Fonte principal", fonte === "5d" ? "5DollarFootballAPI (placar, lances, ataques e ataques perigosos)" : fonte === "espera" ? "esperando a 1ª resposta da 5DollarFootballAPI" : fonte5d() ? "365Scores (reserva: a 5Dollar está sem dados deste jogo)" : "365Scores");
     L("Lances", fonte === "365"
       ? "contadores do 365Scores + narração da ESPN (a cada ~6–10 s)"
       : "contadores e eventos da 5Dollar (a cada ~8 s); a narração da ESPN (a cada ~10 s) completa com os nomes");
     L("xG", v.es365 && v.es365.xg ? `365Scores (a cada ${fonte === "365" ? "~6" : "~30"} s)` : "—");
     if (fonte === "365") {
-      L("Ataques (365Scores)", v.temAtk && v.atk ? `sim, a cada ~6 s (desde ${horaCurta(v.atk.desde)})` : v.id365 && v.st === "in" ? "esta liga não tem o contador" : "—");
+      L("Ataques (365Scores)", v.temAtk && v.atk ? `sim, a cada ~6 s (desde ${horaCurta(v.atk.desde)})${v.atk.temHist ? " · minutos de antes: servidor do ScanBall (foto a cada minuto)" : ""}` : v.id365 && v.st === "in" ? "esta liga não tem o contador" : "—");
       L("Domínio de passes", v.temPas && v.pas ? "sim: quem trocou mais passes no minuto ganha barra pela diferença (a cada ~6 s)" : "—");
     }
     if (fonte5d()) {
@@ -859,14 +833,25 @@
   // o que entra nas barras, conforme a fonte do momento
   function subPressao(p) {
     const v = p.vv || {}, reserva = fonteDe(v) === "365";
-    const fm = fonteDe(v) === "fm";
-    return [fm ? "momentum da FotMob (teste)" : "", reserva && v.temPas && v.pas ? "domínio (passes)" : "", !reserva && !fm && v.d5 && v.d5.da ? "ataques perigosos" : "", reserva && v.temAtk ? "ataques" : "",
+    return [reserva && v.temPas && v.pas ? "domínio (passes)" : "", !reserva && v.d5 && v.d5.da ? "ataques perigosos" : "", reserva && v.temAtk ? "ataques" : "",
       "chutes, escanteios e gols por minuto"].filter(Boolean).join(", ");
   }
-  // 5Dollar ligada mas sem dados deste jogo há 2 min: avisa que o 365Scores assumiu
+  // gráfico do 365Scores: diz por quê (escolhido ou a 5Dollar não tem o jogo) e desde quando tem os números
   function avisoReserva(p) {
-    if (fonteDe(p.vv) !== "365" || !p.vv || p.vv.st !== "in") return "";
-    return `<div class="aviso-5d" role="status">Gráfico do 365Scores (escolhido em Informações técnicas): ataques e passes contados desde que o jogo foi aberto aqui.</div>`;
+    const v = p.vv;
+    if (fonteDe(v) !== "365" || !v || v.st !== "in") return "";
+    const porque = v.verFonte === "365" ? "escolhido aqui para comparar" : (estado.fonteGraf || "auto") === "365" ? "escolhido em Informações técnicas" : "a 5Dollar não tem este jogo";
+    const desde = v.atk && v.atk.temHist ? "ataques e passes desde o começo do jogo (servidor do ScanBall)" : "ataques e passes contados desde que o jogo foi aberto aqui (o servidor ainda não tem os minutos de antes)";
+    return `<div class="aviso-5d" role="status">Gráfico do 365Scores (${porque}): ${desde}.</div>`;
+  }
+  // trocar a fonte só deste jogo, em cima do gráfico (para comparar a 5Dollar com o 365Scores)
+  const jogosGraf = {};
+  function trocaFonte(p) {
+    const v = p.vv;
+    if (!v || v.st !== "in" || !(v.d5 && v.d5.em)) return "";
+    jogosGraf[p.i] = p;
+    const f = fonteDe(v) === "365" ? "365" : "5d";
+    return `<span class="troca-fonte" role="group" aria-label="Fonte do gráfico deste jogo">${[["5d", "5Dollar"], ["365", "365Scores"]].map(([k, r]) => `<button type="button" data-vergraf="${k}" data-jogo="${h(String(p.i))}" aria-pressed="${f === k}">${r}</button>`).join("")}</span>`;
   }
   const botoesTam = (opc) => [["p", "Pequenos"], ["m", "Médios"], ["g", "Grandes"]].map(([k, rot]) => `<button type="button" class="chip" data-prtam="${k}" aria-pressed="${(opc.tam || "p") === k}">${rot}</button>`).join("");
   function graficoPressao(p, compacto) {
@@ -996,7 +981,7 @@
         <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p></div>`;
     }
     if (compacto) {
-      return `<div class="pressao-avisos">${blocoAlerta(p, true)}${avisoFm(p, true)}</div><div class="pressao pressao-mini"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${marcasAv}</div>${blocoPressao5(p, true)}</div>`;
+      return `<div class="pressao-avisos">${blocoAlerta(p, true)}</div><div class="pressao pressao-mini"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${marcasAv}</div>${blocoPressao5(p, true)}</div>`;
     }
     const simb = TIPOS_MARCA.filter(([k]) => opc[k] && k !== "esc" && k !== "aviso").map(([k]) => {
       const ex = k === "cartao" ? '<i class="mk-ex mk-amarelo"></i><i class="mk-ex mk-vermelho"></i>' : `<i class="mk-ex mk-${k}">${iconeMarca(k)}</i>`;
@@ -1015,8 +1000,8 @@
         <p class="sub">"Só o minuto": cada barra mostra só o que aconteceu naquele minuto. "Tendência": cada barra carrega um pouco dos minutos anteriores. "Só o saldo": em cada minuto aparece só o time que dominou (barra = a diferença entre os dois); minuto equilibrado vira um tracinho cinza.</p>
       </div>` : "";
     return `<div class="pressao" data-jogo="${h(String(p.i))}">
-      <div class="pressao-avisos">${blocoAlerta(p)}${avisoReserva(p)}${avisoFm(p)}</div>
-      <div class="pressao-cab"><h3>Pressão</h3><span class="sub">${subPressao(p)}</span>
+      <div class="pressao-avisos">${blocoAlerta(p)}${avisoReserva(p)}</div>
+      <div class="pressao-cab"><h3>Pressão</h3>${trocaFonte(p)}<span class="sub">${subPressao(p)}</span>
         <button type="button" class="pressao-engr" data-prconfig aria-expanded="${!!estado.prConfig}" title="Escolher o que aparece no gráfico">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>Exibir</button></div>
       ${config}
@@ -1030,11 +1015,16 @@
     </div>`;
   }
   document.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-fontegraf]");
+    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-fontegraf], [data-vergraf]");
     if (!t) return;
     if (t.hasAttribute("data-pvpre")) { estado.cfgAv.pre = !usaPre(); salvarCfgAv(); aoVivoAtualizado(); return; }
     if (t.hasAttribute("data-radargraf")) { radarGrafico = !radarGrafico; try { localStorage.setItem("sb_radar_graf", radarGrafico ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.dataset.estper) { estado.estPer = t.dataset.estper; aoVivoAtualizado(); return; }
+    if (t.dataset.vergraf) {
+      const p = jogosGraf[t.dataset.jogo];
+      if (p && p.vv) { p.vv.verFonte = t.dataset.vergraf; aoVivoAtualizado(); if (window.AoVivo && AoVivo.agora) AoVivo.agora(); }
+      return;
+    }
     if (t.dataset.fontegraf) { estado.fonteGraf = window.SB_FONTE_GRAF = t.dataset.fontegraf; guardar("fonte_graf", estado.fonteGraf); aoVivoAtualizado(); if (window.AoVivo && AoVivo.agora) AoVivo.agora(); return; }
     if (t.dataset.pvmodo) { estado.pvModo = t.dataset.pvmodo; guardar("pv_modo", estado.pvModo); telaPainelVivo(); return; }
     if (t.dataset.pvord != null) { e.stopPropagation(); estado.pvOrd = estado.pvOrd === t.dataset.pvord ? "" : t.dataset.pvord; guardar("pv_ord", estado.pvOrd); telaPainelVivo(); return; }
@@ -3666,7 +3656,8 @@
   // Dados novos (tabelas e estatísticas): recarrega quando o app ficou 10 min ou mais fora de vista.
   // ---------- novidades da versão: aparece uma vez na primeira entrada depois da atualização (e no selo "beta" do topo)
   // para a próxima versão: "Painel Ao vivo: o gráfico dos cards mostra chutes e escanteios", "ordem dos jogos (tempo de jogo, avisos, liga)"
-  // e "novas copas: Copa do Brasil, FA Cup, Carabao Cup, Copa del Rey, Coppa Italia e DFB-Pokal"
+  // e "novas copas: Copa do Brasil, FA Cup, Carabao Cup, Copa del Rey, Coppa Italia e DFB-Pokal" (correção: jogo sem 5Dollar usa o gráfico do 365Scores)
+  // e "gráfico do 365Scores desde o 1º minuto (o servidor conta todos os jogos) + botões 5Dollar/365Scores no gráfico para comparar" (FotMob saiu)
   const NOVIDADES = {
     v: "beta 9.2",
     itens: [

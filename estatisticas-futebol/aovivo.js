@@ -717,6 +717,7 @@
     const s = slotDe(g.gameTimeDisplay || vv.clk, vv.per);
     if (tot && s) {
       const k = chaveSlot(s);
+      if (!atk.iniK) atk.iniK = k; // daqui para trás quem completa é o servidor (365Scores em segundo plano)
       if (atk.ult) { // conta sempre (não só na reserva): quem escolher o 365Scores já acha o jogo desde que abriu
         for (const [i, l] of [[0, "h"], [1, "a"]]) {
           const d = tot[i] - atk.ult[i];
@@ -732,6 +733,7 @@
     if (tp && s) {
       const pas = (vv.pas = vv.pas || lerSessao(gid, "p") || { h: {}, a: {}, ult: null });
       const k = chaveSlot(s);
+      if (!pas.iniK) pas.iniK = k;
       if (pas.ult) {
         for (const [i, l] of [[0, "h"], [1, "a"]]) {
           const d = tp[i] - pas.ult[i];
@@ -743,7 +745,76 @@
     const num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
     const gh = num((g.homeCompetitor || {}).score), ga = num((g.awayCompetitor || {}).score);
     const rapMudou = contarFonte(p, "365", { gol: gh != null && ga != null ? [gh, ga] : null, alvo: es.alvo, chutes: es.chutes, trave: es.trave, esc: es.esc }, s, !reserva);
-    return rapMudou || antes !== JSON.stringify([vv.es365, vv.atk && vv.atk.ult, vv.pas && vv.pas.ult]);
+    const doHist = p === jogoAberto() ? await historico365(p).catch(() => false) : false;
+    return rapMudou || doHist || antes !== JSON.stringify([vv.es365, vv.atk && vv.atk.ult, vv.pas && vv.pas.ult]);
+  }
+  // ---------- 365Scores em segundo plano: o servidor guarda uma foto por minuto (ataques e passes) de todos os jogos
+  // das competições do site. Abriu o jogo no meio? Os minutos de antes vêm de lá; daqui para frente conta aqui (a cada ~6 s).
+  const h365Em = new Map();
+  async function historico365(p) {
+    const gid = p.vv && p.vv.id365;
+    if (!WORKER5D || !gid || Date.now() - (h365Em.get(gid) || 0) < 60000) return false;
+    h365Em.set(gid, Date.now());
+    const j = await buscarJSON(`${WORKER5D}/h365?id=${gid}`);
+    return aplicarHist365(p, j);
+  }
+  const ordemK = (k) => { const [pe, b, ad] = String(k).split(":").map(Number); return pe * 1000 + b + (ad || 0); };
+  // fotos acumuladas -> quanto entrou em cada minuto (a diferença de uma foto para a anterior)
+  function fotos365(m) {
+    const lista = [];
+    for (const ch in m || {}) {
+      const [pe, disp] = ch.split("|"), sl = slotDe(disp, Number(pe));
+      if (sl) lista.push({ k: chaveSlot(sl), o: ordemK(chaveSlot(sl)), f: m[ch] });
+    }
+    lista.sort((x, y) => x.o - y.o);
+    const out = { at: { h: {}, a: {} }, pa: { h: {}, a: {} } };
+    for (const q of ["at", "pa"]) {
+      let ant = null;
+      for (const x of lista) {
+        const v = x.f[q];
+        if (!v) continue;
+        // 1ª foto: só vale do zero se for do comecinho do jogo (o servidor pode ter começado a olhar no meio)
+        const base = ant || (x.o <= 1003 ? [0, 0] : null);
+        if (base) [0, 1].forEach((i) => { const d = v[i] - base[i]; if (d > 0 && d < (q === "at" ? 40 : 200)) out[q][i ? "a" : "h"][x.k] = (out[q][i ? "a" : "h"][x.k] || 0) + d; });
+        ant = v;
+      }
+    }
+    return out;
+  }
+  // só entram os minutos que este navegador não contou: antes de começar a contar aqui e os buracos (aba parada)
+  function aplicarHist365(p, j) {
+    const vv = p && p.vv;
+    if (!vv || !j || !j.m) return false;
+    const m = fotos365(j.m);
+    let mudou = false;
+    for (const [q, nome] of [["at", "atk"], ["pa", "pas"]]) {
+      const alvo = vv[nome];
+      if (!alvo) continue;
+      alvo.hist = alvo.hist || {};
+      const ini = alvo.iniK ? ordemK(alvo.iniK) : 1e9;
+      const local = (k) => !alvo.hist[k] && (alvo.h[k] != null || alvo.a[k] != null);
+      const vizinho = (k) => { const o = ordemK(k); return Object.keys(alvo.h).concat(Object.keys(alvo.a)).some((x) => !alvo.hist[x] && Math.abs(ordemK(x) - o) <= 1 && x !== k); };
+      for (const l of ["h", "a"]) for (const k in m[q][l]) {
+        const o = ordemK(k);
+        if (local(k) || (o >= ini && vizinho(k))) continue;
+        if (alvo[l][k] !== m[q][l][k]) { alvo[l][k] = m[q][l][k]; alvo.hist[k] = 1; mudou = true; }
+      }
+      if (mudou) { alvo.temHist = true; if (q === "at") vv.temAtk = true; else vv.temPas = true; }
+    }
+    if (mudou) vv.h365 = { n: Object.keys(j.m).length, em: Date.now() };
+    return mudou;
+  }
+  // painel "Ao vivo": as fotos de todos os jogos rolando num pedido só (1 vez por minuto)
+  let h365VivosEm = 0;
+  async function historico365Vivos(lista) {
+    if (!WORKER5D || Date.now() - h365VivosEm < 60000) return false;
+    h365VivosEm = Date.now();
+    const j = await buscarJSON(`${WORKER5D}/h365?vivos=1`);
+    if (!j || !Array.isArray(j.jogos)) return false;
+    const porId = new Map(j.jogos.map((x) => [x.id, x]));
+    let mudou = false;
+    for (const p of lista) if (p.vv && porId.has(p.vv.id365) && aplicarHist365(p, porId.get(p.vv.id365))) mudou = true;
+    return mudou;
   }
 
   // ---------- lances rápidos: os CONTADORES do 365Scores (chutes, chutes no gol, trave, escanteios, placar)
@@ -996,20 +1067,21 @@
   // quem manda no ao vivo deste jogo: "5d" (5Dollar em dia), "365" (reserva: 5Dollar sem dados há 2 min,
   // ou sem 5Dollar ligada) ou "espera" (acabou de abrir, esperando a 1ª resposta da 5Dollar)
   const RESERVA_MS = 120000;
-  // fonte do gráfico: "5d" (5Dollar), "fm" (FotMob momentum, em teste), "365" (365Scores) ou "espera".
-  // O visitante pode escolher em "Informações técnicas" (window.SB_FONTE_GRAF); no automático vale a 5Dollar e,
-  // sem ela, a FotMob (o 365Scores só entra se for escolhido; no resto ele fica só com o xG)
+  // fonte do gráfico: "5d" (5Dollar), "365" (365Scores) ou "espera".
+  // O visitante pode escolher em "Informações técnicas" (window.SB_FONTE_GRAF, vale para todos os jogos) ou trocar
+  // só neste jogo no próprio gráfico (vv.verFonte, para comparar). No automático vale a 5Dollar e, sem ela, o 365Scores.
   function modoDe(p) {
     const vv = p && p.vv;
-    if (vv && (vv.passado || vv.st === "post")) return vv.d5 && vv.d5.at ? "5d" : vv.fm && vv.fm.mom && vv.fm.mom.length ? "fm" : "365";
+    if (vv && (vv.passado || vv.st === "post")) return vv.d5 && vv.d5.at ? "5d" : "365";
+    if (vv && vv.verFonte === "365") return "365";
+    if (vv && vv.verFonte === "5d" && vv.d5 && vv.d5.em) return "5d";
     const pref = window.SB_FONTE_GRAF || "auto";
     if (pref === "365") return "365";
-    if (pref === "fm") return "fm";
     if (pref === "5d") return vv && vv.d5 && vv.d5.em ? "5d" : "espera";
     const m = modoAuto(p);
-    // jogo que nem está na lista ao vivo da 5Dollar: não adianta esperar 2 min, a FotMob entra já
-    if (m === "espera" && vv && vv.d5 && vv.d5.semJogo) return "fm";
-    return m === "365" ? "fm" : m;
+    // jogo que nem está na lista ao vivo da 5Dollar (ex.: copas): não adianta esperar 2 min, o 365Scores entra já
+    if (m === "espera" && vv && vv.d5 && vv.d5.semJogo) return "365";
+    return m;
   }
   function modoAuto(p) {
     const vv = p && p.vv;
@@ -1443,7 +1515,6 @@
       if (WORKER5D && rolando.length) {
         await listaDoWorker();
         const m = await Promise.all(rolando.map((x) => atualizar5d(x).catch(() => false)).concat([historicoDosVivos().catch(() => false)]));
-        m.push(...(await Promise.all(rolando.map((x) => atualizarFm(x).catch(() => false))))); // (a FotMob pode entrar agora que a 5Dollar respondeu)
         if (m.some(Boolean)) pedirRedesenho();
         // próximo pedido: logo depois da próxima busca do servidor (entre 1 e 10 s)
         espera = lista5WProx ? Math.min(10000, Math.max(1000, lista5WProx - Date.now() + 250)) : 4000;
@@ -1453,26 +1524,6 @@
     rodando5d = false;
     clearTimeout(timer5d);
     timer5d = setTimeout(ciclo5d, espera);
-  }
-
-  // ---------- FotMob "momentum" (EM TESTE): jogo sem a 5Dollar (copas nacionais) que tem o nº do jogo na FotMob.
-  // A cada 30 s pede ao nosso servidor o gráfico de pressão por minuto da FotMob (vem com ~1 min de atraso).
-  const fmEm = new Map();
-  async function atualizarFm(p) {
-    if (!p || !p.vv || p.vv.st !== "in" || modoDe(p) !== "fm") return false;
-    const ch = chaveJogo(p);
-    if (Date.now() - (fmEm.get(ch) || 0) < 30000) return false;
-    fmEm.set(ch, Date.now());
-    // com o nº do jogo na FotMob (o robô guarda nas copas) vai direto; sem ele, o servidor acha o jogo pelos nomes
-    const T = dados.times || {}, nm = (id) => (T[id] || {}).n || (T[id] || {}).c || "";
-    const dia = new Date(p.d).toISOString().slice(0, 10).replace(/-/g, "");
-    const q = p.fm || p.vv.fmId ? `id=${encodeURIComponent(p.fm || p.vv.fmId)}` : `d=${dia}&h=${encodeURIComponent(nm(p.h))}&a=${encodeURIComponent(nm(p.a))}`;
-    const j = await buscarJSON(`${WORKER5D}/fotmob?${q}`);
-    if (!j) { p.vv.fm = Object.assign({}, p.vv.fm, { ok: false, erro: "nosso servidor não respondeu", em: Date.now() }); return true; }
-    if (j.id) p.vv.fmId = j.id;
-    const ant = p.vv.fm;
-    p.vv.fm = { ok: !!j.ok, mom: j.mom || [], erro: j.erro || "", sem: !!j.semMomentum, em: Date.now() };
-    return !ant || JSON.stringify(ant.mom) !== JSON.stringify(p.vv.fm.mom) || ant.ok !== p.vv.fm.ok;
   }
 
   let timer365 = null;
@@ -1505,7 +1556,8 @@
     const res = await Promise.all(lista.map((p) => atualizarDetalhe(p, forcar && !ultimoDetalhe.has(p.vv.espn.code + ":" + p.vv.espn.id))));
     // painel: ataques do 365Scores de todos os jogos rolando (no ritmo do painel, a cada 20 s)
     const r365 = await Promise.all(lista.filter((p) => p.vv.st === "in").map((p) => Promise.all([atualizar365(p, true).catch(() => false), WORKER5D ? atualizar5d(p).catch(() => false) : false]).then((x) => x.some(Boolean))));
-    return res.some(Boolean) || r365.some(Boolean);
+    const h365 = await historico365Vivos(lista.filter((p) => p.vv.st === "in")).catch(() => false);
+    return res.some(Boolean) || r365.some(Boolean) || h365;
   }
 
   function agendar(ms) { clearTimeout(timer); timer = setTimeout(ciclo, ms); }
