@@ -250,35 +250,69 @@ export class AoVivo {
   }
 }
 
-// ---------- FotMob "momentum" (EM TESTE): gráfico de pressão por minuto para jogos que a 5Dollar não cobre
-// (copas nacionais). /fotmob?id=<nº do jogo na FotMob> -> { ok, mom: [[minuto, valor], ...], min, em }.
-// valor de -100 a 100 (positivo = mandante). Guarda a resposta 30 s (todos os visitantes usam a mesma busca).
+// ---------- FotMob "momentum" (EM TESTE): gráfico de pressão por minuto (o jogo todo, desde o 1º minuto) para
+// jogos sem a 5Dollar ou quando o visitante escolhe a FotMob.
+//   /fotmob?id=<nº do jogo na FotMob>                       -> { ok, mom: [[minuto, valor], ...], min, fim, id }
+//   /fotmob?d=AAAAMMDD&h=<mandante>&a=<visitante>           -> acha o jogo do dia pelos nomes e faz o mesmo
+//   /fotmob?url=/api/...                                    -> teste: status e começo da resposta (só fotmob.com/api)
+// valor de -100 a 100 (positivo = mandante). Respostas guardadas 30 s (todos os visitantes usam a mesma busca).
+const FM = "https://www.fotmob.com";
+const FM_HDR = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", Accept: "application/json, text/plain, */*", Referer: "https://www.fotmob.com/" };
+async function fmGet(caminho, ms = 6000) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try { const r = await fetch(FM + caminho, { signal: ctl.signal, headers: FM_HDR }); clearTimeout(t); return r; }
+  catch (e) { clearTimeout(t); return null; }
+}
+const fmTok = (s) => new Set(String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+  .filter((x) => x.length > 2 && !["fc", "afc", "cf", "sc", "club", "the", "1fc", "fsv", "tsg", "vfb", "vfl", "rcd", "real", "ssc", "acf"].includes(x)));
+const fmNota = (a, b) => { let n = 0; for (const x of a) for (const y of b) if (x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))) { n++; break; } return a.size && b.size ? n / Math.min(a.size, b.size) : 0; };
+async function fmAcharJogo(dia, casa, fora) {
+  for (const c of [`/api/data/matches?date=${dia}`, `/api/matches?date=${dia}`]) {
+    const r = await fmGet(c);
+    if (!r || !r.ok) continue;
+    let j; try { j = await r.json(); } catch (e) { continue; }
+    const th = fmTok(casa), ta = fmTok(fora);
+    let melhor = null, nota = 0;
+    for (const lg of j.leagues || []) for (const m of lg.matches || []) {
+      const n = fmNota(th, fmTok((m.home || {}).name)) + fmNota(ta, fmTok((m.away || {}).name));
+      if (n > nota && fmNota(th, fmTok((m.home || {}).name)) > 0 && fmNota(ta, fmTok((m.away || {}).name)) > 0) { nota = n; melhor = m; }
+    }
+    if (melhor) return String(melhor.id);
+  }
+  return null;
+}
 async function fotmob(url, h) {
-  const id = String(url.searchParams.get("id") || "").replace(/\D/g, "");
   const resp = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
-  if (!id) return resp({ ok: false, erro: "falta id" }, 400);
-  const cache = caches.default, chave = new Request("https://cache.scanball/fotmob/" + id);
+  const teste = url.searchParams.get("url");
+  if (teste) { // só para conferir a FotMob durante o teste
+    if (!/^\/api\/[\w/]+(\?[\w=&%.-]*)?$/.test(teste)) return resp({ ok: false, erro: "url inválida" }, 400);
+    const r = await fmGet(teste);
+    if (!r) return resp({ ok: false, erro: "sem resposta" });
+    const txt = await r.text();
+    return resp({ ok: r.ok, status: r.status, tamanho: txt.length, inicio: txt.slice(0, 1500) });
+  }
+  let id = String(url.searchParams.get("id") || "").replace(/\D/g, "");
+  const dia = String(url.searchParams.get("d") || "").replace(/\D/g, ""), casa = url.searchParams.get("h") || "", fora = url.searchParams.get("a") || "";
+  const cache = caches.default;
+  const chave = new Request("https://cache.scanball/fotmob/" + (id || `${dia}/${encodeURIComponent(casa)}/${encodeURIComponent(fora)}`));
   const guardado = await cache.match(chave);
   if (guardado) return new Response(guardado.body, { status: 200, headers: { ...Object.fromEntries(guardado.headers), ...h } });
+  if (!id && dia && casa && fora) id = (await fmAcharJogo(dia, casa, fora)) || "";
+  if (!id) return resp({ ok: false, erro: "jogo não encontrado na FotMob" });
   let j = null, erro = "";
-  for (const u of [`https://www.fotmob.com/api/data/matchDetails?matchId=${id}`, `https://www.fotmob.com/api/matchDetails?matchId=${id}`]) {
-    try {
-      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
-      const r = await fetch(u, { signal: ctl.signal, headers: { "User-Agent": "Mozilla/5.0 (compatible; ScanBall/9)", Accept: "application/json" } });
-      clearTimeout(t);
-      if (r.ok) { j = await r.json(); break; }
-      erro = "FotMob respondeu " + r.status;
-    } catch (e) { erro = "FotMob não respondeu"; }
+  for (const c of [`/api/data/matchDetails?matchId=${id}`, `/api/matchDetails?matchId=${id}`]) {
+    const r = await fmGet(c);
+    if (r && r.ok) { try { j = await r.json(); break; } catch (e) { erro = "resposta inválida"; } }
+    else erro = r ? "FotMob respondeu " + r.status : "FotMob não respondeu";
   }
-  if (!j) return resp({ ok: false, erro });
+  if (!j) return resp({ ok: false, erro, id });
   const c = j.content || {}, m = c.momentum || {};
   const dados = (m.main && m.main.data) || m.data || [];
   const mom = dados.filter((x) => x && x.minute != null && x.value != null).map((x) => [Number(x.minute), Math.round(Number(x.value))]);
   const st = (j.header && j.header.status) || {};
-  const corpo = { ok: true, mom, min: (st.liveTime && st.liveTime.short) || "", fim: !!st.finished, em: Date.now(), semMomentum: !mom.length };
-  const r = resp(corpo);
+  const corpo = { ok: true, id, mom, min: (st.liveTime && st.liveTime.short) || "", fim: !!st.finished, em: Date.now(), semMomentum: !mom.length };
   await cache.put(chave, new Response(JSON.stringify(corpo), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=30" } }));
-  return r;
+  return resp(corpo);
 }
 
 export default {
