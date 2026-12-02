@@ -717,7 +717,7 @@
     const s = slotDe(g.gameTimeDisplay || vv.clk, vv.per);
     if (tot && s) {
       const k = chaveSlot(s);
-      if (atk.ult && reserva) {
+      if (atk.ult) { // conta sempre (não só na reserva): quem escolher o 365Scores já acha o jogo desde que abriu
         for (const [i, l] of [[0, "h"], [1, "a"]]) {
           const d = tot[i] - atk.ult[i];
           if (d > 0 && d < 20) atk[l][k] = (atk[l][k] || 0) + d;
@@ -732,7 +732,7 @@
     if (tp && s) {
       const pas = (vv.pas = vv.pas || lerSessao(gid, "p") || { h: {}, a: {}, ult: null });
       const k = chaveSlot(s);
-      if (pas.ult && reserva) {
+      if (pas.ult) {
         for (const [i, l] of [[0, "h"], [1, "a"]]) {
           const d = tp[i] - pas.ult[i];
           if (d > 0 && d < 120) pas[l][k] = (pas[l][k] || 0) + d;
@@ -996,9 +996,23 @@
   // quem manda no ao vivo deste jogo: "5d" (5Dollar em dia), "365" (reserva: 5Dollar sem dados há 2 min,
   // ou sem 5Dollar ligada) ou "espera" (acabou de abrir, esperando a 1ª resposta da 5Dollar)
   const RESERVA_MS = 120000;
+  // fonte do gráfico: "5d" (5Dollar), "fm" (FotMob momentum, em teste), "365" (365Scores) ou "espera".
+  // O visitante pode escolher em "Informações técnicas" (window.SB_FONTE_GRAF); no automático vale a 5Dollar e,
+  // sem ela, a FotMob (o 365Scores só entra se for escolhido; no resto ele fica só com o xG)
   function modoDe(p) {
     const vv = p && p.vv;
-    if (vv && (vv.passado || vv.st === "post")) return vv.d5 && vv.d5.at ? "5d" : "365";
+    if (vv && (vv.passado || vv.st === "post")) return vv.d5 && vv.d5.at ? "5d" : vv.fm && vv.fm.mom && vv.fm.mom.length ? "fm" : "365";
+    const pref = window.SB_FONTE_GRAF || "auto";
+    if (pref === "365") return "365";
+    if (pref === "fm") return "fm";
+    if (pref === "5d") return vv && vv.d5 && vv.d5.em ? "5d" : "espera";
+    const m = modoAuto(p);
+    // jogo que nem está na lista ao vivo da 5Dollar: não adianta esperar 2 min, a FotMob entra já
+    if (m === "espera" && vv && vv.d5 && vv.d5.semJogo) return "fm";
+    return m === "365" ? "fm" : m;
+  }
+  function modoAuto(p) {
+    const vv = p && p.vv;
     if (!vv || !fonte5d()) return "365";
     const d = vv.d5, agora = Date.now();
     if (d && d.em && agora - d.em < RESERVA_MS) return "5d";
@@ -1428,7 +1442,8 @@
       const rolando = jogosRolando();
       if (WORKER5D && rolando.length) {
         await listaDoWorker();
-        const m = await Promise.all(rolando.map((x) => atualizar5d(x).catch(() => false)).concat([historicoDosVivos().catch(() => false)], rolando.map((x) => atualizarFm(x).catch(() => false))));
+        const m = await Promise.all(rolando.map((x) => atualizar5d(x).catch(() => false)).concat([historicoDosVivos().catch(() => false)]));
+        m.push(...(await Promise.all(rolando.map((x) => atualizarFm(x).catch(() => false))))); // (a FotMob pode entrar agora que a 5Dollar respondeu)
         if (m.some(Boolean)) pedirRedesenho();
         // próximo pedido: logo depois da próxima busca do servidor (entre 1 e 10 s)
         espera = lista5WProx ? Math.min(10000, Math.max(1000, lista5WProx - Date.now() + 250)) : 4000;
@@ -1444,11 +1459,17 @@
   // A cada 30 s pede ao nosso servidor o gráfico de pressão por minuto da FotMob (vem com ~1 min de atraso).
   const fmEm = new Map();
   async function atualizarFm(p) {
-    if (!p || !p.fm || !p.vv || p.vv.st !== "in" || d5Par.has(chaveJogo(p))) return false;
-    if (Date.now() - (fmEm.get(p.fm) || 0) < 30000) return false;
-    fmEm.set(p.fm, Date.now());
-    const j = await buscarJSON(`${WORKER5D}/fotmob?id=${encodeURIComponent(p.fm)}`);
-    if (!j) return false;
+    if (!p || !p.vv || p.vv.st !== "in" || modoDe(p) !== "fm") return false;
+    const ch = chaveJogo(p);
+    if (Date.now() - (fmEm.get(ch) || 0) < 30000) return false;
+    fmEm.set(ch, Date.now());
+    // com o nº do jogo na FotMob (o robô guarda nas copas) vai direto; sem ele, o servidor acha o jogo pelos nomes
+    const T = dados.times || {}, nm = (id) => (T[id] || {}).n || (T[id] || {}).c || "";
+    const dia = new Date(p.d).toISOString().slice(0, 10).replace(/-/g, "");
+    const q = p.fm || p.vv.fmId ? `id=${encodeURIComponent(p.fm || p.vv.fmId)}` : `d=${dia}&h=${encodeURIComponent(nm(p.h))}&a=${encodeURIComponent(nm(p.a))}`;
+    const j = await buscarJSON(`${WORKER5D}/fotmob?${q}`);
+    if (!j) { p.vv.fm = Object.assign({}, p.vv.fm, { ok: false, erro: "nosso servidor não respondeu", em: Date.now() }); return true; }
+    if (j.id) p.vv.fmId = j.id;
     const ant = p.vv.fm;
     p.vv.fm = { ok: !!j.ok, mom: j.mom || [], erro: j.erro || "", sem: !!j.semMomentum, em: Date.now() };
     return !ant || JSON.stringify(ant.mom) !== JSON.stringify(p.vv.fm.mom) || ant.ok !== p.vv.fm.ok;
