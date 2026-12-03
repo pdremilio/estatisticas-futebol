@@ -854,14 +854,36 @@
     return `<span class="troca-fonte" role="group" aria-label="Fonte do gráfico deste jogo">${[["5d", "5Dollar"], ["365", "365Scores"]].map(([k, r]) => `<button type="button" data-vergraf="${k}" data-jogo="${h(String(p.i))}" aria-pressed="${f === k}">${r}</button>`).join("")}</span>`;
   }
   const botoesTam = (opc) => [["p", "Pequenos"], ["m", "Médios"], ["g", "Grandes"]].map(([k, rot]) => `<button type="button" class="chip" data-prtam="${k}" aria-pressed="${(opc.tam || "p") === k}">${rot}</button>`).join("");
+  // ---------- tamanho fixo do gráfico: as marcas de cada minuto ficam empilhadas em no máximo FIXO_FIL fileiras
+  // (por time). Assim a altura do gráfico nunca muda, mesmo com uma sequência de chutes no mesmo minuto.
+  const FIXO_FIL = 2;
+  let grafFixo = (() => { try { return localStorage.getItem("sb_graf_fixo") !== "0"; } catch (e) { return true; } })();
+  function marcasFixas(lista, n, largG, tamMk, descr, nomeLado) {
+    const grupos = new Map();
+    for (const e of lista) { const k = e.l + e.i; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(e); }
+    const out = [];
+    for (const g of grupos.values()) {
+      const e0 = g[0], x = ((e0.i + 0.5) / n) * largG, w = tamMk + 4;
+      const left = Math.min(Math.max(x, w / 2), largG - w / 2) / largG * 100;
+      const info = g.map(descr).join(" | ") + ` — ${nomeLado(e0.l)}`;
+      // já vem por prioridade (gol primeiro); cabendo, um ícone por fileira; não cabendo, o último vira "+N"
+      const cabe = g.length <= FIXO_FIL ? g.length : FIXO_FIL - 1;
+      for (let j = 0; j < cabe; j++) out.push({ e: g[j], lin: j, left, info });
+      if (g.length > FIXO_FIL) out.push({ e: g[cabe], lin: FIXO_FIL - 1, left, info, mais: g.length - cabe });
+    }
+    return out;
+  }
+  const chaveFixo = () => `<button type="button" class="rsb-chave rsb-fixo" data-graffixo role="switch" aria-checked="${grafFixo}" title="Tamanho fixo: o gráfico não cresce. Minuto com muitos lances vira +N (toque para ver)"><i></i>Tamanho fixo</button>`;
+  const botoesTamRadar = () => `<span class="rsb-tam" role="group" aria-label="Tamanho dos ícones">Ícones ${[["p", "P"], ["m", "M"], ["g", "G"]].map(([k, r]) => `<button type="button" data-prtam="${k}" aria-pressed="${(estado.prOpc.tam || "p") === k}" title="${{ p: "Pequenos", m: "Médios", g: "Grandes" }[k]}">${r}</button>`).join("")}</span>`;
   function graficoPressao(p, compacto) {
     const pr = p.vv && p.vv.pr;
     if (!pr) {
       const msg = p.vv && p.vv.st === "pre" ? "O gráfico de pressão começa quando a bola rolar." : "Gráfico de pressão indisponível para este jogo.";
       return compacto ? "" : `<div class="pressao vazio-p"><p class="sub">${msg}</p></div>`;
     }
-    const noRadar = compacto === "radar";
-    const opc = noRadar ? Object.assign({}, estado.prOpc, { gol: true, alvo: true, fora: true, bloq: true, trave: true, esc: true, cartao: true, sub: false, aviso: false })
+    // "radar" = gráfico do Radar ScanBall; "graf" = janela só do gráfico (os dois com todas as marcas, que dá para tocar)
+    const noGraf = compacto === "graf", noRadar = compacto === "radar" || noGraf;
+    const opc = noRadar ? Object.assign({}, estado.prOpc, { gol: true, alvo: true, fora: true, bloq: true, trave: true, esc: true, cartao: true, sub: false, aviso: noGraf && estado.prOpc.aviso !== false })
       // painel Ao vivo (cards e fixados): também chutes e escanteios, não só gols e cartões
       : compacto ? Object.assign({}, OPC_PADRAO, { alvo: true, fora: true, bloq: true, trave: true, esc: true, cartao: true, sub: false, modo: estado.prOpc.modo, saldo: estado.prOpc.saldo, tam: estado.prOpc.tam }) : estado.prOpc;
     const n = pr.slots.length, L = 6, W = n * L, H = 100, meio = H / 2;
@@ -927,11 +949,14 @@
     const largG = (document.querySelector(sel + " .pressao-area") || {}).offsetWidth
       || (noRadar ? window.innerWidth - 20 : compacto ? 320 : Math.min(window.innerWidth - 40, 760));
     const maxFil = compacto && !noRadar ? 3 : 4;
+    // tamanho fixo: a faixa das marcas não cresce. Cada minuto mostra no máximo FIXO_FIL ícones por time;
+    // passou disso, o último vira "+N" (toque mostra tudo o que aconteceu naquele minuto)
+    const fixo = noRadar ? grafFixo : !compacto && !!opc.fixo;
     const fil = { h: [], a: [] }, usadas = { h: 0, a: 0 };
     const lista = evs.filter((e) => opc[grupoMarca(e.k)] && e.i < n).sort((a, b) => a.i - b.i || PRIOR[b.k] - PRIOR[a.k]);
     const nomeLado = (l) => nomeTime(l === "h" ? p.h : p.a);
     const descr = (x) => `${x.min || pr.slots[x.i].r + "'"} ${x.j ? x.j + " · " : ""}${x.fb ? "chute para fora/bloqueado" : NOME_MARCA[x.k]}${x.x ? " (" + x.x + ")" : ""}`;
-    const marcas = lista.map((e) => {
+    const marcas = fixo ? marcasFixas(lista, n, largG, tamMk, descr, nomeLado) : lista.map((e) => {
       const w = e.k === "gol" ? tamMk + 4 : tamMk, x = ((e.i + 0.5) / n) * largG, F = fil[e.l];
       let lin = -1;
       const pos = x;
@@ -943,10 +968,12 @@
       const info = mesmos.map(descr).join(" | ") + ` — ${nomeLado(e.l)}`;
       return { e, lin, left: Math.min(Math.max(pos, w / 2), largG - w / 2) / largG * 100, info };
     });
-    const LH = tamMk + 3, zona = Math.max(1, usadas.h, usadas.a) * LH + 4;
-    const marcasHtml = marcas.map(({ e, lin, left, info }) => {
-      const y = zona - 2 - (lin + 1) * LH + 1.5 - (e.k === "gol" ? 2 : 0);
-      return `<button type="button" class="mk mk-${e.k} ${e.l === "h" ? "mk-c" : "mk-f"}" style="left:${left.toFixed(2)}%;${e.l === "h" ? "top" : "bottom"}:${y.toFixed(1)}px" data-info="${h(info)}" title="${h(info)}" aria-label="${h(info)}">${iconeMarca(e.k)}</button>`;
+    const LH = tamMk + 3, zona = (fixo ? FIXO_FIL : Math.max(1, usadas.h, usadas.a)) * LH + 4;
+    const marcasHtml = marcas.map(({ e, lin, left, info, mais }) => {
+      const y = zona - 2 - (lin + 1) * LH + 1.5 - (e.k === "gol" && !mais ? 2 : 0);
+      const lado = `${e.l === "h" ? "mk-c" : "mk-f"}" style="left:${left.toFixed(2)}%;${e.l === "h" ? "top" : "bottom"}:${y.toFixed(1)}px" data-info="${h(info)}" title="${h(info)}" aria-label="${h(info)}"`;
+      return mais ? `<button type="button" class="mk mk-mais ${lado}>+${mais}</button>`
+        : `<button type="button" class="mk mk-${e.k} ${lado}>${iconeMarca(e.k)}</button>`;
     }).join("");
     const estiloArea = `style="--mk:${tamMk}px;--zona:${zona}px"`;
 
@@ -977,7 +1004,7 @@
     const svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${faixa}
           <line x1="0" x2="${W}" y1="${meio}" y2="${meio}" class="p-eixo"/>${linhas}${barras}</svg>`;
     if (noRadar) {
-      return `<div class="pressao pressao-mini pressao-radar" data-jogo="${h(String(p.i))}"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
+      return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}" data-jogo="${h(String(p.i))}"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
         <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p></div>`;
     }
     if (compacto) {
@@ -990,7 +1017,7 @@
       + (opc.aviso && marcasAv ? `<span title="${AV.pressao.ic} pressão · ${AV.gol.ic} gol próximo · ${AV.fav.ic} favorito pressionando · ${AV.over.ic} jogo over">${AV.pressao.ic}${AV.gol.ic}${AV.fav.ic}${AV.over.ic} avisos</span>` : "");
     const config = estado.prConfig ? `<div class="pressao-config" role="group" aria-label="O que aparece no gráfico">
         <div class="pc-linha"><span class="sub">Mostrar</span>${TIPOS_MARCA.map(([k, rot]) => `<button type="button" class="chip" data-propc="${k}" aria-pressed="${!!opc[k]}">${rot}</button>`).join("")}</div>
-        <div class="pc-linha"><span class="sub">Ícones</span>${botoesTam(opc)}</div>
+        <div class="pc-linha"><span class="sub">Ícones</span>${botoesTam(opc)}<button type="button" class="chip" data-propc="fixo" aria-pressed="${!!opc.fixo}" title="O gráfico não cresce: minuto com muitos lances vira +N (toque para ver)">Tamanho fixo</button></div>
         <div class="pc-linha"><span class="sub">Barras</span>
           <button type="button" class="chip" data-prmodo="minuto" aria-pressed="${opc.modo !== "tendencia"}">Só o minuto</button>
           <button type="button" class="chip" data-prmodo="tendencia" aria-pressed="${opc.modo === "tendencia"}">Tendência</button>
@@ -1015,9 +1042,10 @@
     </div>`;
   }
   document.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-fontegraf], [data-vergraf]");
+    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-fontegraf], [data-vergraf], [data-graffixo]");
     if (!t) return;
     if (t.hasAttribute("data-pvpre")) { estado.cfgAv.pre = !usaPre(); salvarCfgAv(); aoVivoAtualizado(); return; }
+    if (t.hasAttribute("data-graffixo")) { grafFixo = !grafFixo; try { localStorage.setItem("sb_graf_fixo", grafFixo ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.hasAttribute("data-radargraf")) { radarGrafico = !radarGrafico; try { localStorage.setItem("sb_radar_graf", radarGrafico ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.dataset.estper) { estado.estPer = t.dataset.estper; aoVivoAtualizado(); return; }
     if (t.dataset.vergraf) {
@@ -1347,6 +1375,13 @@
     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>${cls === "so-icone" ? "" : "Janela"}</button>`;
   const RADAR_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".7"/><path d="M12 12 L19 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>';
   const botaoRadar = (code, p, cls = "") => `<button type="button" class="botao-janela botao-radar ${cls}" data-radar="${h(code)}/${h(p.i)}" title="Abrir o Radar ScanBall (beta) deste jogo" aria-label="Abrir o Radar ScanBall deste jogo">${RADAR_SVG}${cls === "so-icone" ? "" : "Radar <small>beta</small>"}</button>`;
+  const GRAF_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M4 12h16" stroke="currentColor" stroke-width="1.4" opacity=".6"/><path d="M5 12V7M8.5 12V9M12 12V5M15.5 12v3M19 12v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+  const botaoGraf = (code, p, cls = "") => `<button type="button" class="botao-janela ${cls}" data-grafjanela="${h(code)}/${h(p.i)}" title="Abrir só o gráfico de pressão numa janela pequena (tamanho fixo)" aria-label="Abrir só o gráfico de pressão numa janela">${GRAF_SVG}${cls.includes("so-icone") ? "" : "Só o gráfico"}</button>`;
+  function abrirGrafico(rota) {
+    const url = location.pathname + "?janela=1&graf=1#jogo/" + rota;
+    const w = window.open(url, "sbg_" + rota.replace(/\W/g, "_"), "popup=yes,width=480,height=230");
+    if (!w) location.href = url;
+  }
   function abrirRadar(rota) {
     const url = location.pathname + "?janela=1&radar=1#jogo/" + rota;
     const w = window.open(url, "sbr_" + rota.replace(/\W/g, "_"), "popup=yes,width=640,height=820");
@@ -1366,6 +1401,8 @@
       estado.pvFix = l.includes(k) ? l.filter((x) => x !== k) : l.concat(k).slice(-12);
       guardar("pv_fix", estado.pvFix); telaPainelVivo(); return;
     }
+    const g = e.target.closest && e.target.closest("[data-grafjanela]");
+    if (g) { e.preventDefault(); e.stopPropagation(); abrirGrafico(g.dataset.grafjanela); return; }
     const r = e.target.closest && e.target.closest("[data-radar]");
     if (r) { e.preventDefault(); e.stopPropagation(); abrirRadar(r.dataset.radar); return; }
     const b = e.target.closest && e.target.closest("[data-janela]");
@@ -1375,20 +1412,22 @@
   }, true);
 
   function abaAoVivo(p, code) {
-    return `<div class="painel-corpo">${avisoFonte()}${code && !MODO_JANELA ? `<div class="vivo-acoes">${botaoRadar(code, p)}${botaoJanela(code, p)}</div>` : ""}${graficoPressao(p)}${blocoAoVivo(p) || '<p class="sub">Estatísticas e lances aparecem quando o jogo começar.</p>'}</div>`;
+    return `<div class="painel-corpo">${avisoFonte()}${code && !MODO_JANELA ? `<div class="vivo-acoes">${botaoRadar(code, p)}${botaoGraf(code, p)}${botaoJanela(code, p)}</div>` : ""}${graficoPressao(p)}${blocoAoVivo(p) || '<p class="sub">Estatísticas e lances aparecem quando o jogo começar.</p>'}</div>`;
   }
 
   // ---------- janela pequena de um jogo (?janela=1#jogo/...): placar, gráfico, radar e estatísticas
   const MODO_JANELA = /[?&]janela=1/.test(location.search);
   const MODO_RADAR = MODO_JANELA && /[?&]radar=1/.test(location.search);
+  const MODO_GRAF = MODO_JANELA && /[?&]graf=1/.test(location.search); // janela só do gráfico de pressão
   if (MODO_JANELA) document.documentElement.classList.add("modo-janela");
-  if (MODO_RADAR) document.documentElement.classList.add("modo-radar");
+  if (MODO_RADAR || MODO_GRAF) document.documentElement.classList.add("modo-radar");
   function telaJanela(code, id) {
     const p = acharPartida(code, id);
     estado.sel = null; estado.abaVista = "aovivo";
     if (!p) { app.innerHTML = `<div class="painel"><div class="vazio"><strong>Jogo não encontrado</strong></div></div>`; return; }
-    document.title = `${MODO_RADAR ? "Radar · " : ""}${nomeTime(p.h)} × ${nomeTime(p.a)} · ScanBall`;
+    document.title = `${MODO_GRAF ? "Gráfico · " : MODO_RADAR ? "Radar · " : ""}${nomeTime(p.h)} × ${nomeTime(p.a)} · ScanBall`;
     const vivo = aoVivo(p), fim = encerrada(p);
+    if (MODO_GRAF) { pintarApp("graf/" + code + "/" + p.i, grafJanela(p, code, vivo, fim)); return; }
     if (MODO_RADAR) { pintarApp("radar/" + code + "/" + p.i, radarScanBall(p, code, vivo, fim)); return; }
     const situacao = vivo ? (p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : p.vv && p.vv.min ? `<span class="vivo-min">${h(p.vv.min)}</span>` : '<span class="vivo">Ao vivo</span>') : fim ? "Encerrado" : `${DIA_CURTO(p.d)} · ${hora(p.d)}`;
     pintarApp("janela/" + code + "/" + p.i, `<section class="janela-jogo">
@@ -1447,7 +1486,7 @@
     return `<section class="rsb${radarGrafico ? "" : " sem-graf"}">
       <div class="rsb-graf">
         <div class="rsb-graf-cab"><button type="button" class="rsb-chave" data-radargraf role="switch" aria-checked="${radarGrafico}"><i></i>Gráfico de pressão</button>
-        ${radarGrafico ? `<span class="rsb-tam" role="group" aria-label="Tamanho dos ícones">Ícones ${[["p", "P"], ["m", "M"], ["g", "G"]].map(([k, r]) => `<button type="button" data-prtam="${k}" aria-pressed="${(estado.prOpc.tam || "p") === k}" title="${{ p: "Pequenos", m: "Médios", g: "Grandes" }[k]}">${r}</button>`).join("")}</span>` : ""}</div>
+        ${radarGrafico ? `<span class="rsb-ctl">${chaveFixo()}${botoesTamRadar()}${botaoGraf(code, p, "so-icone rsb-destacar")}</span>` : ""}</div>
         ${radarGrafico ? graficoPressao(p, "radar") : ""}
       </div>
       <div class="rsb-barra">
@@ -1462,6 +1501,22 @@
       <div class="rsb-rodape"><span class="rsb-sit${vivo ? " vivo" : ""}">${sit}</span>
         <span class="rsb-beta" title="Radar ScanBall em teste: pode ter erros ou atrasos. Números da 5Dollar a cada ~8 s (gols e escanteios ~10 s; chutes 20–40 s); nomes, faltas e substituições da ESPN.">Radar beta · em teste ⓘ</span>
         <a href="${location.pathname}#jogo/${h(code)}/${h(p.i)}" target="_blank" rel="noopener">ScanBall ↗</a></div>
+    </section>`;
+  }
+
+  // ---------- janela só do gráfico de pressão (?janela=1&graf=1): para deixar em cima de outra tela (ex.: o radar
+  // de outro site). Uma linha com o placar e o minuto, o gráfico ocupando o resto e, por padrão, tamanho fixo.
+  function grafJanela(p, code, vivo, fim) {
+    const v = p.vv || {};
+    const sit = vivo ? (p.s === "PAUSED" ? "Intervalo" : v.min ? `${(v.per || 1) >= 2 ? "2ºT" : "1ºT"} ${h(v.min)}` : "Ao vivo") : fim ? "Fim" : `${DIA_CURTO(p.d)} ${hora(p.d)}`;
+    const graf = graficoPressao(p, "graf");
+    return `<section class="rsb gsb">
+      <div class="gsb-cab">
+        <a class="gsb-jogo" href="${location.pathname}#jogo/${h(code)}/${h(p.i)}" target="_blank" rel="noopener" title="Abrir o jogo no ScanBall"><b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}<span class="gsb-placar">${vivo || fim ? `${p.fh ?? "–"}-${p.fa ?? "–"}` : "×"}</span>${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b></a>
+        <span class="gsb-min${vivo ? " vivo" : ""}">${sit}</span>
+        <span class="rsb-ctl">${chaveFixo()}${botoesTamRadar()}</span>
+      </div>
+      ${graf || `<p class="rsb-vazio">${v.st === "pre" || !vivo && !fim ? "O gráfico começa quando a bola rolar." : "Gráfico de pressão indisponível para este jogo."}</p>`}
     </section>`;
   }
 
@@ -3658,6 +3713,7 @@
   // para a próxima versão: "Painel Ao vivo: o gráfico dos cards mostra chutes e escanteios", "ordem dos jogos (tempo de jogo, avisos, liga)"
   // e "novas copas: Copa do Brasil, FA Cup, Carabao Cup, Copa del Rey, Coppa Italia e DFB-Pokal" (correção: jogo sem 5Dollar usa o gráfico do 365Scores)
   // e "gráfico do 365Scores desde o 1º minuto (o servidor conta todos os jogos) + botões 5Dollar/365Scores no gráfico para comparar" (FotMob saiu)
+  // e "janela Só o gráfico (para deixar em cima de outra tela) + opção Tamanho fixo: minuto com muitos lances vira +N"
   const NOVIDADES = {
     v: "beta 9.2",
     itens: [

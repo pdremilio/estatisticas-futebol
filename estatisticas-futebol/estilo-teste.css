@@ -1470,3 +1470,29 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .troca-fonte button[aria-pressed="true"] { background: var(--tinta); color: var(--superficie); }
 @media (max-width: 640px) { .troca-fonte button { padding: 0 6px; font-size: 10.5px; } .pressao-cab { gap: 8px; } }
 .troca-fonte button:focus-visible { outline: 2px solid var(--tinta); outline-offset: -2px; }
+
+/* ---------- tamanho fixo do gráfico: minuto com mais lances do que cabe vira "+N" (toque mostra todos) */
+.pressao .pressao-area .mk.mk-mais { width: auto; min-width: var(--mk, 8px); padding: 0 2px; border-radius: 3px; font: 800 max(8px, calc(var(--mk, 8px) * .95))/var(--mk, 8px) var(--fonte);
+  background: currentColor; letter-spacing: -.02em; }
+.pressao .pressao-area .mk.mk-mais { color: var(--superficie); }
+.pressao .pressao-area .mk.mk-mais.mk-c { background: var(--casa); } .pressao .pressao-area .mk.mk-mais.mk-f { background: var(--fora); }
+.rsb-ctl { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.rsb-fixo { font-size: 11px; font-weight: 600; }
+.rsb-fixo i { width: 22px; height: 12px; } .rsb-fixo i::after { width: 8px; height: 8px; } .rsb-fixo[aria-checked="true"] i::after { transform: translateX(10px); }
+.rsb .rsb-destacar { width: 22px; height: 20px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--linha); border-radius: 4px; background: none; color: var(--tinta-2); cursor: pointer; }
+.rsb .rsb-destacar:hover { color: var(--tinta); }
+
+/* ---------- janela só do gráfico (?graf=1): uma linha de placar e o gráfico ocupando o resto da janela */
+.gsb .gsb-cab { flex: none; display: flex; align-items: center; gap: 8px; padding: 3px 8px; background: var(--superficie); border-bottom: 1px solid var(--linha); font-size: 12px; white-space: nowrap; }
+.gsb-jogo { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px; overflow: hidden; color: var(--tinta); text-decoration: none; }
+.gsb-jogo b { overflow: hidden; text-overflow: ellipsis; }
+.gsb-placar { flex: none; padding: 0 6px; border-radius: 3px; background: var(--cartao); color: #0C1814; font-weight: 800; font-variant-numeric: tabular-nums; }
+.gsb-min { flex: none; color: var(--tinta-2); font-weight: 600; } .gsb-min.vivo { color: var(--casa); }
+.gsb .pressao-graf { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 2px 6px 0; }
+.gsb .pressao-graf .pressao-area { flex: 1 1 auto; height: auto; min-height: 50px; }
+.gsb .pressao-graf .pressao-eixo { flex: none; }
+.gsb .pressao-graf .pressao-info { flex: none; margin: 0 0 2px; font-size: 11px; min-height: 1.25em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--tinta-2); }
+.gsb .pressao-graf .mk.mk-aviso { pointer-events: auto; }
+.gsb > .rsb-vazio { margin: auto; }
+@media (max-width: 400px) { .gsb .rsb-tam { display: none; } }
+@media (max-height: 170px) { .gsb .pressao-graf .pressao-info { display: none; } }
