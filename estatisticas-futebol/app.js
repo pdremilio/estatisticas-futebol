@@ -307,8 +307,8 @@
   const avisoFonte = () => {
     const AV = window.AoVivo;
     if (!(AV && AV.indisponivel && AV.indisponivel())) return "";
-    if (AV.d5EmDia && AV.d5EmDia()) return `<div class="aviso-fonte aviso-leve" role="status">A ESPN está fora do ar agora: os nomes dos jogadores nos lances podem atrasar. Placar, minuto e gráfico seguem normais pela 5Dollar.</div>`;
-    return `<div class="aviso-fonte" role="status"><b>Dados ao vivo temporariamente indisponíveis.</b> A ESPN e a 5Dollar não estão respondendo; tentando de novo a cada 20 s.</div>`;
+    if (AV.d5EmDia && AV.d5EmDia()) return `<div class="aviso-fonte aviso-leve" role="status">A API 3 está fora do ar agora: os nomes dos jogadores nos lances podem atrasar. Placar, minuto e gráfico seguem normais.</div>`;
+    return `<div class="aviso-fonte" role="status"><b>Dados ao vivo temporariamente indisponíveis.</b> As fontes dos dados não estão respondendo; tentando de novo a cada 20 s.</div>`;
   };
   const horaCurta = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const horaAtualizacao = (p) => { const v = p.vv || {}, t = [v.emDet || v.em, v.emPbp].filter(Boolean).sort().pop(); if (!t) return ""; const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
@@ -799,35 +799,21 @@
   // rodapé do gráfico: só a hora; o resto (fontes, medidor, corrida) fica em "Informações técnicas"
   function notaPressao(p) {
     const v = p.vv || {};
-    if (v.passado) return `<p class="sub nota">Jogo encerrado · lances da narração da ESPN${v.d5 ? " + ataques e ataques perigosos registrados pelo servidor do ScanBall durante o jogo" : ""}.</p>`;
+    if (v.passado || v.st === "post") return `<p class="sub nota">Jogo encerrado · gráfico com os lances registrados durante o jogo.</p>`;
     const hora = horaAtualizacao(p);
     const linhas = [];
     const L = (rot, txt) => linhas.push(`<div class="dv-l"><dt>${rot}</dt><dd>${txt}</dd></div>`);
     const fonte = fonteDe(v), pref = estado.fonteGraf || "auto";
-    L("Fonte do gráfico", `<span class="fg-opcoes" role="group" aria-label="Fonte do gráfico">${[["auto", "Automático"], ["5d", "5Dollar"], ["365", "365Scores"]].map(([k, r]) => `<button type="button" class="chip" data-fontegraf="${k}" aria-pressed="${pref === k}">${r}</button>`).join("")}</span><br><small>Automático: 5Dollar; sem ela, 365Scores. A escolha vale para todos os jogos, neste aparelho. Para comparar só neste jogo, use os botões em cima do gráfico.</small>`);
-    L("Fonte principal", fonte === "5d" ? "5DollarFootballAPI (placar, lances, ataques e ataques perigosos)" : fonte === "espera" ? "esperando a 1ª resposta da 5DollarFootballAPI" : fonte5d() ? "365Scores (reserva: a 5Dollar está sem dados deste jogo)" : "365Scores");
-    L("Lances", fonte === "365"
-      ? "contadores do 365Scores + narração da ESPN (a cada ~6–10 s)"
-      : "contadores e eventos da 5Dollar (a cada ~8 s); a narração da ESPN (a cada ~10 s) completa com os nomes");
-    L("xG", v.es365 && v.es365.xg ? `365Scores (a cada ${fonte === "365" ? "~6" : "~30"} s)` : "—");
-    if (fonte === "365") {
-      L("Ataques (365Scores)", v.temAtk && v.atk ? `sim, a cada ~6 s (desde ${horaCurta(v.atk.desde)})${v.atk.temHist ? " · minutos de antes: servidor do ScanBall (foto a cada minuto)" : ""}` : v.id365 && v.st === "in" ? "esta liga não tem o contador" : "—");
-      L("Domínio de passes", v.temPas && v.pas ? "sim: quem trocou mais passes no minuto ganha barra pela diferença (a cada ~6 s)" : "—");
-    }
-    if (fonte5d()) {
+    L("Fonte do gráfico", `<span class="fg-opcoes" role="group" aria-label="Fonte do gráfico">${[["auto", "Automático"], ["5d", "API 1"], ["365", "API 2"]].map(([k, r]) => `<button type="button" class="chip" data-fontegraf="${k}" aria-pressed="${pref === k}">${r}</button>`).join("")}</span><br><small>Automático: API 1; quando ela não tem o jogo, API 2. A escolha vale para todos os jogos, neste aparelho. Para comparar só neste jogo, use os botões em cima do gráfico.</small>`);
+    L("Usando agora", fonte === "5d" ? "API 1 (atualiza a cada ~8 s)" : fonte === "espera" ? "conectando à API 1…" : fonte5d() && (estado.fonteGraf || "auto") !== "365" && v.verFonte !== "365" ? "API 2 (a API 1 não tem este jogo; atualiza a cada ~6 s)" : "API 2 (atualiza a cada ~6 s)");
+    if (fonte === "365" && (v.temAtk || v.id365)) L("Ataques desde", v.atk && v.atk.temHist ? "o começo do jogo" : v.temAtk ? "quando o jogo foi aberto aqui" : "esta liga não tem o contador de ataques");
+    if (fonte5d() && fonte !== "365") {
       const st = (window.AoVivo && AoVivo.d5Status) || {}, d = v.d5;
-      const estado5 = st.msg && st.msg !== "ok" ? h(st.msg) : d && d.semJogo ? "este jogo não está na lista ao vivo deles" : !d ? "conectando…" : "ok, lido a cada ~8 s" + (d.desde ? ` (desde ${horaCurta(d.desde)})` : "");
-      L("5DollarFootballAPI", estado5 + " · pelo servidor do ScanBall (todos os jogos, para todos)");
-      if (d && d.ult && d.ult.da) L("Ataques perigosos", `${d.ult.da[0]} × ${d.ult.da[1]}${d.ult.at ? ` · ataques ${d.ult.at[0]} × ${d.ult.at[1]}` : ""} · último novo ${d.mudDa ? `há ${Math.round((Date.now() - d.mudDa) / 1000)} s` : "ainda não"}`);
-    }
-    if (v.rap) {
-      const c = v.corrida;
-      if (c) L("Corrida dos contadores", `5Dollar primeiro em <b>${c.d5} de ${c.n}</b> · 365Scores em ${c.n - c.d5} · diferença média de ${c.media} s`);
-      const m = v.medRap;
-      if (m) L("Contador × narração", `em ${m.n} ${m.n === 1 ? "lance" : "lances"}, o contador chegou <b>${m.media >= 0 ? `${m.media} s antes` : `${-m.media} s depois`}</b> em média (de ${m.min} a ${m.max} s; ${m.antes} de ${m.n} antes)`);
+      if (st.msg && st.msg !== "ok") L("API 1", "sem resposta agora, tentando de novo");
+      else if (d && d.semJogo) L("API 1", "não tem este jogo");
     }
     return `<div class="pressao-rodape"><span class="sub">${hora ? `Atualizado às ${hora}` : ""}</span>
-      <button type="button" class="pressao-engr" data-prdev aria-expanded="${!!estado.prDev}">Informações técnicas ${estado.prDev ? "▴" : "▾"}</button></div>
+      <button type="button" class="pressao-engr" data-prdev aria-expanded="${!!estado.prDev}">Fonte dos dados ${estado.prDev ? "▴" : "▾"}</button></div>
       ${estado.prDev ? `<dl class="pressao-dev">${linhas.join("")}</dl>` : ""}`;
   }
   // o que entra nas barras, conforme a fonte do momento
@@ -840,9 +826,9 @@
   function avisoReserva(p) {
     const v = p.vv;
     if (fonteDe(v) !== "365" || !v || v.st !== "in") return "";
-    const porque = v.verFonte === "365" ? "escolhido aqui para comparar" : (estado.fonteGraf || "auto") === "365" ? "escolhido em Informações técnicas" : "a 5Dollar não tem este jogo";
-    const desde = v.atk && v.atk.temHist ? "ataques e passes desde o começo do jogo (servidor do ScanBall)" : "ataques e passes contados desde que o jogo foi aberto aqui (o servidor ainda não tem os minutos de antes)";
-    return `<div class="aviso-5d" role="status">Gráfico do 365Scores (${porque}): ${desde}.</div>`;
+    const porque = v.verFonte === "365" ? "escolhido aqui para comparar" : (estado.fonteGraf || "auto") === "365" ? "escolhido em Fonte dos dados" : "a API 1 não tem este jogo";
+    const desde = v.atk && v.atk.temHist ? "ataques e passes desde o começo do jogo" : "ataques e passes contados desde que o jogo foi aberto aqui";
+    return `<div class="aviso-5d" role="status">Gráfico da API 2 (${porque}): ${desde}.</div>`;
   }
   // trocar a fonte só deste jogo, em cima do gráfico (para comparar a 5Dollar com o 365Scores)
   const jogosGraf = {};
@@ -851,7 +837,7 @@
     if (!v || v.st !== "in" || !(v.d5 && v.d5.em)) return "";
     jogosGraf[p.i] = p;
     const f = fonteDe(v) === "365" ? "365" : "5d";
-    return `<span class="troca-fonte" role="group" aria-label="Fonte do gráfico deste jogo">${[["5d", "5Dollar"], ["365", "365Scores"]].map(([k, r]) => `<button type="button" data-vergraf="${k}" data-jogo="${h(String(p.i))}" aria-pressed="${f === k}">${r}</button>`).join("")}</span>`;
+    return `<span class="troca-fonte" role="group" aria-label="Fonte do gráfico deste jogo">${[["5d", "API 1"], ["365", "API 2"]].map(([k, r]) => `<button type="button" data-vergraf="${k}" data-jogo="${h(String(p.i))}" aria-pressed="${f === k}">${r}</button>`).join("")}</span>`;
   }
   const botoesTam = (opc) => [["p", "Pequenos"], ["m", "Médios"], ["g", "Grandes"]].map(([k, rot]) => `<button type="button" class="chip" data-prtam="${k}" aria-pressed="${(opc.tam || "p") === k}">${rot}</button>`).join("");
   // ---------- tamanho fixo do gráfico: as marcas de cada minuto ficam empilhadas em no máximo FIXO_FIL fileiras
@@ -1287,11 +1273,11 @@
       const temElenco = ele && ((ele.h && Object.keys(ele.h.jog).length) || (ele.a && Object.keys(ele.a.jog).length));
       const t5 = p.vv && p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a);
       return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto"><strong>Escalações ainda não divulgadas</strong>Elas costumam sair cerca de 1 hora antes do jogo.${temElenco ? " Enquanto isso, veja os prováveis titulares e o elenco de cada time." : " Carregando os elencos…"}</div>
-        ${temElenco ? `${(() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}) — é uma estimativa, não a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada. Fonte: ESPN.</p>` : ""}</div>`;
+        ${temElenco ? `${(() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}) — é uma estimativa, não a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada.</p>` : ""}</div>`;
     }
     return `<div class="painel-corpo">${avisoFonte()}${campinho(p, e)}
       ${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div>
-      <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu). Fonte: ESPN.</p></div>`;
+      <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu).</p></div>`;
   }
   // ---------- radar: minicampo com onde foi o último lance + faixa dos últimos lances (narração da ESPN)
   const vistoRadar = {}; // jogo -> maior lance já mostrado (pisca só o que chegou agora)
@@ -1368,13 +1354,13 @@
           <div class="radar-times"><span class="c">${h(nomeTime(p.h))} ➜</span><span class="f">⬅ ${h(nomeTime(p.a))}</span></div></div>
         <ul class="radar-lista" aria-live="polite">${itens}</ul>
       </div>
-      <p class="sub nota">Lances da narração da ESPN e do 365Scores (chegam cerca de 1 a 2 min depois). Não inclui ataques perigosos, laterais e posse lance a lance.</p>
+      <p class="sub nota">Lances da narração do jogo (chegam cerca de 1 a 2 min depois). Não inclui ataques perigosos, laterais e posse lance a lance.</p>
     </div>`;
   }
   const botaoJanela = (code, p, cls = "") => `<button type="button" class="botao-janela ${cls}" data-janela="${h(code)}/${h(p.i)}" title="Abrir este jogo numa janela pequena" aria-label="Abrir este jogo numa janela pequena">
     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>${cls === "so-icone" ? "" : "Janela"}</button>`;
   const RADAR_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".7"/><path d="M12 12 L19 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>';
-  const botaoRadar = (code, p, cls = "") => `<button type="button" class="botao-janela botao-radar ${cls}" data-radar="${h(code)}/${h(p.i)}" title="Abrir o Radar ScanBall (beta) deste jogo" aria-label="Abrir o Radar ScanBall deste jogo">${RADAR_SVG}${cls === "so-icone" ? "" : "Radar <small>beta</small>"}</button>`;
+  const botaoRadar = (code, p, cls = "") => `<button type="button" class="botao-janela botao-radar ${cls}" data-radar="${h(code)}/${h(p.i)}" title="Abrir o Radar ScanBall deste jogo" aria-label="Abrir o Radar ScanBall deste jogo">${RADAR_SVG}${cls === "so-icone" ? "" : "Radar"}</button>`;
   const GRAF_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M4 12h16" stroke="currentColor" stroke-width="1.4" opacity=".6"/><path d="M5 12V7M8.5 12V9M12 12V5M15.5 12v3M19 12v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
   const botaoGraf = (code, p, cls = "") => `<button type="button" class="botao-janela ${cls}" data-grafjanela="${h(code)}/${h(p.i)}" title="Abrir só o gráfico de pressão numa janela pequena (tamanho fixo)" aria-label="Abrir só o gráfico de pressão numa janela">${GRAF_SVG}${cls.includes("so-icone") ? "" : "Só o gráfico"}</button>`;
   function abrirGrafico(rota) {
@@ -1434,7 +1420,7 @@
       <div class="pv-topo">${seloComp(code)}<span class="sub">${h(nomeComp(code))}</span><span class="pv-min">${situacao}</span></div>
       <div class="pv-placar"><span class="pv-time c">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}</span><span class="pv-gols">${vivo || fim ? `${p.fh ?? "–"}<i>x</i>${p.fa ?? "–"}` : "<i>×</i>"}</span><span class="pv-time f">${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span></div>
       ${p.hh != null && (vivo || fim) ? `<p class="sub janela-1t">(${p.hh}x${p.ha}) no 1º tempo</p>` : ""}
-      ${temAoVivo(p) ? abaAoVivo(p) : `<div class="painel-corpo"><div class="vazio vazio-curto">${p.semEspn ? "Este jogo não foi encontrado na ESPN." : "Os dados ao vivo aparecem quando o jogo estiver perto de começar."}</div></div>`}
+      ${temAoVivo(p) ? abaAoVivo(p) : `<div class="painel-corpo"><div class="vazio vazio-curto">${p.semEspn ? "Este jogo ainda não tem dados ao vivo." : "Os dados ao vivo aparecem quando o jogo estiver perto de começar."}</div></div>`}
       <p class="janela-rodape"><a href="${location.pathname}#jogo/${h(code)}/${h(p.i)}" target="_blank" rel="noopener">Abrir no ScanBall</a></p>
     </section>`);
   }
@@ -1499,7 +1485,7 @@
         <div class="rsb-stats">${per.chips.replace("est-per", "est-per rsb-abas").replace(">Jogo todo<", ">Total<").replace(">1º tempo<", ">1º tempo<")}${grade ? `<div class="rsb-ests">${grade}</div>` : `<p class="rsb-vazio">${per.vazio || "Estatísticas ainda não disponíveis."}</p>`}</div>
       </div>
       <div class="rsb-rodape"><span class="rsb-sit${vivo ? " vivo" : ""}">${sit}</span>
-        <span class="rsb-beta" title="Radar ScanBall em teste: pode ter erros ou atrasos. Números da 5Dollar a cada ~8 s (gols e escanteios ~10 s; chutes 20–40 s); nomes, faltas e substituições da ESPN.">Radar beta · em teste ⓘ</span>
+        <span class="rsb-beta" title="Números atualizados a cada ~8 s (gols e escanteios ~10 s; chutes 20–40 s); nomes, faltas e substituições chegam pela narração.">Radar ScanBall ⓘ</span>
         <a href="${location.pathname}#jogo/${h(code)}/${h(p.i)}" target="_blank" rel="noopener">ScanBall ↗</a></div>
     </section>`;
   }
@@ -1578,7 +1564,7 @@
     };
     // ---------- modo LISTA: uma linha por jogo, números lado a lado (casa-fora), quem domina fica destacado
     const par = (es, k) => (es && es[k] && es[k][0] != null && es[k][1] != null ? [Number(es[k][0]) || 0, Number(es[k][1]) || 0] : null);
-    const da10 = (p) => { // ataques perigosos nos últimos 10 minutos (contados pela 5Dollar)
+    const da10 = (p) => { // ataques perigosos nos últimos 10 minutos (contados pela API 1)
       const v = p.vv || {}, pr = v.pr, d = v.d5 && v.d5.da;
       if (!pr || !d) return null;
       const atual = pr.atual == null ? pr.ultimo : pr.atual;
@@ -1638,7 +1624,7 @@
           <th scope="col" class="pvl-casa">Casa</th><th scope="col" class="pvl-placar">Placar</th><th scope="col" class="pvl-fora">Fora</th><th scope="col" class="pvl-odds">Odds pré</th>
           ${cols.slice(1).map(cab).join("")}<th scope="col"><span class="sr">Abrir</span></th></tr></thead>
         <tbody>${linhas.map(linha).join("")}</tbody></table></div>
-        <p class="sub nota pvl-nota">Números casa-fora. Fundo colorido: um time com bem mais que o outro (3 ou mais a mais e quase o dobro). AP 10' = ataques perigosos nos últimos 10 minutos (5Dollar). Toque no título de uma coluna para ordenar.</p></div>`;
+        <p class="sub nota pvl-nota">Números casa-fora. Fundo colorido: um time com bem mais que o outro (3 ou mais a mais e quase o dobro). AP 10' = ataques perigosos nos últimos 10 minutos. Toque no título de uma coluna para ordenar.</p></div>`;
     };
     const modoPv = estado.pvModo === "lista" ? "lista" : "cards";
     const trocaOrdem = `<label class="pv-ordem"><span>Ordem</span><select data-pvordem aria-label="Ordem dos jogos">${[["tempo", "Tempo de jogo"], ["avisos", "Avisos primeiro"], ["liga", "Por liga"]].map(([k, r]) => `<option value="${k}"${ordemPv === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>`;
@@ -1659,7 +1645,7 @@
         ${proximos.length ? `<div class="painel"><div class="painel-cab"><h3>Próximos jogos</h3></div><ul class="lista-simples pv-lista">${proximos.map(linhaProx).join("")}</ul></div>` : ""}
         ${encerradosHoje.length ? `<div class="painel"><div class="painel-cab"><h3>Terminaram há pouco</h3></div><ul class="lista-simples pv-lista">${encerradosHoje.map(linhaFim).join("")}</ul></div>` : ""}
       </div>` : ""}
-      <p class="sub nota">Placar, minuto e gráfico: 5Dollar (a cada ~8 s); nomes e narração: ESPN; xG: 365Scores. Avisos: ${AV.pressao.ic} pressão forte · ${AV.gol.ic} gol próximo · ${AV.fav.ic} favorito pressionando com a zebra sem chutar · ${AV.over.ic} jogo over (marcou e continua pressionando, jogo lá e cá ou favorito perdendo e tomando contra-ataque). O gol zera a contagem dos avisos. Toque num jogo para ver tudo.</p>
+      <p class="sub nota">Placar, minuto e gráfico atualizam a cada ~8 s. Avisos: ${AV.pressao.ic} pressão forte · ${AV.gol.ic} gol próximo · ${AV.fav.ic} favorito pressionando com a zebra sem chutar · ${AV.over.ic} jogo over (marcou e continua pressionando, jogo lá e cá ou favorito perdendo e tomando contra-ataque). O gol zera a contagem dos avisos. Toque num jogo para ver tudo.</p>
     </section>`);
   }
   // estatísticas do painel ao vivo por período (Jogo todo / 1º tempo / 2º tempo). Os períodos usam os números
@@ -1686,7 +1672,7 @@
     if (escolha === "todo") return { es: Object.keys(todo).length ? todo : null, chips, nota: "" };
     const c = d.corners || {}, esc1 = c.half_home != null && c.half_away != null ? [Number(c.half_home) || 0, Number(c.half_away) || 0] : null;
     const um = do5(st.first_half, null, esc1);
-    if (escolha === "1") return { es: Object.keys(um).length ? um : null, chips, nota: '<p class="sub nota">1º tempo: números da 5DollarFootballAPI.</p>', vazio: "Sem números do 1º tempo ainda." };
+    if (escolha === "1") return { es: Object.keys(um).length ? um : null, chips, nota: '<p class="sub nota">1º tempo: números registrados até o intervalo.</p>', vazio: "Sem números do 1º tempo ainda." };
     // 2º tempo: jogo todo menos o 1º tempo (só depois do intervalo)
     if (!(v.per >= 2)) return { es: null, chips, nota: "", vazio: "O 2º tempo ainda não começou." };
     const tudo = do5(st, null, par(d.corners)), dois = {};
@@ -1700,7 +1686,7 @@
       const h2 = (tudo.posse[0] * mins - um.posse[0] * 45) / (mins - 45);
       if (isFinite(h2)) { const x = Math.max(0, Math.min(100, Math.round(h2))); dois.posse = [x, 100 - x]; }
     }
-    return { es: Object.keys(dois).length ? dois : null, chips, nota: '<p class="sub nota">2º tempo: jogo todo menos o 1º tempo (5DollarFootballAPI); posse aproximada.</p>', vazio: "Sem números do 2º tempo ainda." };
+    return { es: Object.keys(dois).length ? dois : null, chips, nota: '<p class="sub nota">2º tempo: jogo todo menos o 1º tempo; posse aproximada.</p>', vazio: "Sem números do 2º tempo ainda." };
   }
   function blocoAoVivo(p) {
     const v = p.vv;
@@ -2081,7 +2067,7 @@
 
   const CAB_COLUNAS = `<div class="jogo-v2 cab-colunas" aria-hidden="true"><span></span><span>Horário</span><span class="situacao">Situação</span><span>Jogo</span>
     <span class="chance">Chance de vitória</span><span class="odds">Odd justa*</span>${TEM_ODDS ? '<span class="odds">Odd casas**</span>' : ""}<span class="gols">Placar</span></div>`;
-  const NOTA_ODD = `<p class="nota-odd">*Odd justa = 1 ÷ chance calculada pela projeção do site (<a href="#modelo">como a chance é calculada</a>). Não é a odd das casas de apostas: serve para comparar com ela.${TEM_ODDS ? "<br>**Odd casas = odd da bet365 (5Dollar) ou, nos jogos sem ela, a média das casas de apostas (The Odds API). Em verde quando está acima da odd justa, ou seja, quando há valor segundo a projeção." : ""}</p>`;
+  const NOTA_ODD = `<p class="nota-odd">*Odd justa = 1 ÷ chance calculada pela projeção do site (<a href="#modelo">como a chance é calculada</a>). Não é a odd das casas de apostas: serve para comparar com ela.${TEM_ODDS ? "<br>**Odd casas = odd da bet365 ou, nos jogos sem ela, a média das casas de apostas. Em verde quando está acima da odd justa, ou seja, quando há valor segundo a projeção." : ""}</p>`;
 
   // cartões vermelhos de cada time (5Dollar primeiro; ESPN se a 5Dollar não tiver o jogo)
   function vermelhosDe(p) {
@@ -2109,7 +2095,7 @@
       if (TEM_ODDS) {
         const o = oddsDo(code, p);
         const cel = (odd, prob) => (odd ? `<span class="${temValor(odd, prob) ? "valor" : ""}">${fNum(odd, 2)}</span>` : "<span>–</span>");
-        casas = `<span class="odds casas" title="${o ? (o.fonte === "bet365" ? `bet365 (5Dollar)${o.ab ? ` · abertura ${fNum(o.ab[0], 2)} / ${fNum(o.ab[2], 2)}` : ""}` : `Média de ${o.n} casas · melhor: ${fNum(o.mc, 2)} / ${fNum(o.mf, 2)}`) : "Sem odds das casas para este jogo"}">${o ? cel(o.c, proj.p1) + cel(o.f, proj.p2) : ""}</span>`;
+        casas = `<span class="odds casas" title="${o ? (o.fonte === "bet365" ? `bet365${o.ab ? ` · abertura ${fNum(o.ab[0], 2)} / ${fNum(o.ab[2], 2)}` : ""}` : `Média de ${o.n} casas · melhor: ${fNum(o.mc, 2)} / ${fNum(o.mf, 2)}`) : "Sem odds das casas para este jogo"}">${o ? cel(o.c, proj.p1) + cel(o.f, proj.p2) : ""}</span>`;
       }
     } else if (TEM_ODDS) casas = '<span class="odds casas"></span>';
     const vH = fim && p.fh > p.fa, vA = fim && p.fa > p.fh;
@@ -2308,8 +2294,8 @@
     else {
       const g = graficoPressao(pp, false);
       const semLances = !(pp.vv.pr && pp.vv.pr.ev && pp.vv.pr.ev.some((e) => e.k !== "gol" && e.k !== "amarelo" && e.k !== "vermelho" && e.k !== "sub"));
-      corpo = g ? g + (semLances && !pp.vv.d5 ? `<p class="sub mg-msg">A ESPN não tem a narração deste jogo: o gráfico mostra só gols e cartões.</p>` : "")
-        : `<p class="sub mg-msg">A ESPN não tem os lances deste jogo, então não dá para montar o gráfico.</p>`;
+      corpo = g ? g + (semLances && !pp.vv.d5 ? `<p class="sub mg-msg">Este jogo não tem narração: o gráfico mostra só gols e cartões.</p>` : "")
+        : `<p class="sub mg-msg">Este jogo não tem os lances, então não dá para montar o gráfico.</p>`;
     }
     morfar(m.querySelector(".mg-corpo"), cab + corpo);
   }
@@ -2549,7 +2535,7 @@
     if (!a && !b) return "";
     const por = (x, i) => (x && x[2] ? fNum(x[i] / x[2], 2) : "–");
     const linha = (rot, i, dir) => `<tr><td class="n"></td><td class="p">${por(a, i)}</td><td class="rot">${rot}</td><td class="p">${por(b, i)}</td><td class="n"></td></tr>`;
-    return `<table class="stats-central xg-tab"><tbody><tr class="secao"><td colspan="5">xG na temporada (FotMob)</td></tr>
+    return `<table class="stats-central xg-tab"><tbody><tr class="secao"><td colspan="5">xG na temporada</td></tr>
       ${linha("xG feito por jogo", 0)}${linha("xG sofrido por jogo", 1)}
       <tr><td class="n"></td><td class="p">${a ? fNum(a[0] - a[1], 1) : "–"}</td><td class="rot">Saldo de xG na temporada</td><td class="p">${b ? fNum(b[0] - b[1], 1) : "–"}</td><td class="n"></td></tr>
       <tr><td class="n"></td><td class="p">${a ? fNum(a[3], 1) : "–"}</td><td class="rot">Pontos esperados</td><td class="p">${b ? fNum(b[3], 1) : "–"}</td><td class="n"></td></tr>
@@ -2574,7 +2560,7 @@
       ${linha("Ataques perigosos no 1º tempo", "da1")}${linha("Sofridos no 1º tempo", "da1c")}
       ${linha("Chutes no gol", "ch")}${linha("Chutes para fora", "cf")}
       <tr><td class="n"></td><td class="p">${pos(a)}</td><td class="rot">Posse média</td><td class="p">${pos(b)}</td><td class="n"></td></tr>
-      </tbody></table><p class="sub nota">Fonte: 5DollarFootballAPI. ${h(nomeTime(p.h))} nos jogos em casa (${a ? a[0] : 0}) e ${h(nomeTime(p.a))} nos jogos fora (${b ? b[0] : 0}).</p>`;
+      </tbody></table><p class="sub nota">${h(nomeTime(p.h))} nos jogos em casa (${a ? a[0] : 0}) e ${h(nomeTime(p.a))} nos jogos fora (${b ? b[0] : 0}).</p>`;
   }
 
   // competição em que a ESPN não traz o pré-jogo completo: avisa (o ao vivo continua completo pela 5DollarFootballAPI)
@@ -2619,7 +2605,7 @@
       </div>`;
     if (!temTimes) return cab;
     const incompleto = avisoIncompleto(code);
-    const semPar = p.semEspn && !temAoVivo(p) ? `<div class="aviso-fonte">Este jogo não foi encontrado na ESPN, então ele fica sem narração e escalações.</div>` : "";
+    const semPar = p.semEspn && !temAoVivo(p) ? `<div class="aviso-fonte">Este jogo não tem narração nem escalações disponíveis.</div>` : "";
 
     const comVivo = temAoVivo(p) || encerradoRecente(code, p), comEsc = temAoVivo(p) || podeEscalacoes(code, p);
     const listaAbas = [...ABAS_JOGO, ...(comEsc ? [["escalacoes", "Escalações"]] : []), ...(comVivo ? [["aovivo", vivo ? '<span class="vivo-min">Ao vivo</span>' : "Ao vivo"]] : [])];
@@ -2738,11 +2724,11 @@
             + (o.btts ? lin("Ambas marcam", o.btts[0], null, proj.btts) + lin("Ambas não marcam", o.btts[1], null, 1 - proj.btts) : "");
           return `<div class="tabela-rolagem"><table class="dados odds-tabela"><thead><tr><th class="esq">Mercado</th><th>Chance</th><th>Odd justa</th><th>bet365</th><th>Abertura</th><th title="Odd × chance − 1">Valor</th></tr></thead>
             <tbody>${lin(h(nomeTime(p.h)), o.c, ab[0], proj.p1)}${lin("Empate", o.e, ab[1], proj.px)}${lin(h(nomeTime(p.a)), o.f, ab[2], proj.p2)}${extra}</tbody></table></div>
-            <p class="sub" style="margin:6px 0 0">Odds da bet365 (5Dollar), atualizadas pelo robô do site a cada ~3 h. "Abertura" = a primeira odd publicada. Valor positivo = a odd paga mais do que a chance calculada pelo site sugere.${o.o25 || o.btts ? "" : " Over 2,5 e ambas marcam aparecem no dia do jogo."}</p>`;
+            <p class="sub" style="margin:6px 0 0">Odds da bet365, atualizadas a cada ~3 h. "Abertura" = a primeira odd publicada. Valor positivo = a odd paga mais do que a chance calculada pelo site sugere.${o.o25 || o.btts ? "" : " Over 2,5 e ambas marcam aparecem no dia do jogo."}</p>`;
         }
         return `<div class="tabela-rolagem"><table class="dados odds-tabela"><thead><tr><th class="esq">Resultado</th><th>Chance</th><th>Odd justa</th><th>Média das casas</th><th>Melhor odd</th><th title="Odd média × chance − 1">Valor</th></tr></thead>
           <tbody>${lin(h(nomeTime(p.h)), o.c, o.mc, proj.p1)}${lin("Empate", o.e, o.me, proj.px)}${lin(h(nomeTime(p.a)), o.f, o.mf, proj.p2)}</tbody></table></div>
-          <p class="sub" style="margin:6px 0 0">Odds de ${o.n} casas (The Odds API). Valor positivo = a odd média paga mais do que a chance calculada pelo site sugere.</p>`;
+          <p class="sub" style="margin:6px 0 0">Odds médias de ${o.n} casas. Valor positivo = a odd média paga mais do que a chance calculada pelo site sugere.</p>`;
       })()}
       <div class="mercados">
         ${mercado("Mais de 1,5 gol", proj.ov[1], fim ? tot > 1.5 : null)}
@@ -3315,7 +3301,7 @@
         <li><b>Gols da temporada</b> como mandante e como visitante, comparados com a média da liga.</li>
         <li><b>Forma recente com peso</b>: o último jogo vale mais que o anterior, e assim por diante. Cada gol é ajustado pela força do adversário: marcar num time forte vale mais, sofrer de um time forte pesa menos.</li>
         <li><b>Chutes no gol</b> (quando os jogos têm estatística): mostram quem cria de verdade, com menos "sorte" que os gols.</li>
-        <li><b>xG da temporada</b> (FotMob), nas ligas que têm, só para os próximos jogos.</li>
+        <li><b>xG da temporada</b>, nas ligas que têm, só para os próximos jogos.</li>
         <li><b>Rating Elo</b> (o do Power Ranking), que acumula a força considerando contra quem cada time jogou. Ele puxa o favoritismo para o lado certo quando o time é forte de verdade.</li>
       </ol>
       <p>No início da temporada os números são puxados para a média da liga, para poucos jogos não exagerarem. Há também um ajuste para os placares baixos (0x0, 1x0, 0x1, 1x1), que deixa a chance de empate mais realista.</p>
@@ -3678,7 +3664,7 @@
 
     if (!DADOS || !comps.length) {
       app.innerHTML = `<div class="painel"><div class="vazio"><strong>Não consegui carregar os dados</strong>
-        Confira a internet e recarregue a página. Se continuar, o robô de atualização pode estar publicando uma versão nova: tente de novo em alguns minutos.</div></div>`;
+        Confira a internet e recarregue a página. Se continuar, o site pode estar publicando uma versão nova: tente de novo em alguns minutos.</div></div>`;
       return;
     }
     switch (aba) {
@@ -3709,18 +3695,18 @@
   // O robô publica versao.json a cada atualização. Código novo: se a tela não está à vista, recarrega na hora;
   // se está à vista, aparece um aviso "Atualizar agora" (e recarrega assim que a tela sair de vista).
   // Dados novos (tabelas e estatísticas): recarrega quando o app ficou 10 min ou mais fora de vista.
-  // ---------- novidades da versão: aparece uma vez na primeira entrada depois da atualização (e no selo "beta" do topo)
-  // para a próxima versão: "Painel Ao vivo: o gráfico dos cards mostra chutes e escanteios", "ordem dos jogos (tempo de jogo, avisos, liga)"
-  // e "novas copas: Copa do Brasil, FA Cup, Carabao Cup, Copa del Rey, Coppa Italia e DFB-Pokal" (correção: jogo sem 5Dollar usa o gráfico do 365Scores)
-  // e "gráfico do 365Scores desde o 1º minuto (o servidor conta todos os jogos) + botões 5Dollar/365Scores no gráfico para comparar" (FotMob saiu)
-  // e "janela Só o gráfico (para deixar em cima de outra tela) + opção Tamanho fixo: minuto com muitos lances vira +N"
+  // ---------- novidades da versão: aparece uma vez na primeira entrada depois da atualização (e no selo da versão no topo).
+  // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "beta 9.2",
+    v: "1.0",
+    titulo: "Bem-vindo ao ScanBall 1.0",
     itens: [
-      ["📌", "Fixar jogos no modo lista", "no Ao vivo em lista, toque no alfinete de um jogo: ele fica no topo com o gráfico de pressão. Dá para fixar vários; toque de novo para soltar."],
-      ["👕", "Escalações no lugar certo", "o campinho agora usa a posição exata de cada número da formação: volante não aparece mais como zagueiro, nem ponta como centroavante."],
-      ["✕", "Notificações que fecham", "cada aviso no canto da tela tem um × para fechar, e com 2 ou mais aparece \"Fechar todos\" (a tecla Esc também fecha)."],
-      ["🛠️", "Correção de bugs", "gráfico ao vivo que às vezes não aparecia ou pegava o jogo errado em ligas como a Saudi Pro League; números extras do Chile e da Colômbia vindos da segunda divisão."],
+      ["🎉", "Versão oficial", "o ScanBall saiu do beta: mais rápido, mais estável e com tudo o que foi testado até aqui."],
+      ["📈", "Gráfico de pressão completo", "abriu o jogo no meio? O gráfico já vem desde o 1º minuto. E dá para comparar as duas fontes do gráfico com os botões API 1 e API 2, em cima dele."],
+      ["🪟", "Janela Só o gráfico", "deixe o gráfico de pressão numa janelinha em cima de outra tela. Com \"Tamanho fixo\", ele nunca muda de tamanho: minuto com muitos lances vira +N (toque para ver)."],
+      ["🏆", "Copas nacionais", "Copa do Brasil, Carabao Cup, FA Cup, Copa del Rey, Coppa Italia e DFB-Pokal, com os jogos dos times que o site acompanha."],
+      ["📋", "Painel Ao vivo", "o gráfico dos cards mostra chutes e escanteios, e os jogos podem ser ordenados pelo tempo de jogo, pelos avisos ou pela liga."],
+      ["⚡", "Abre mais rápido", "o site guarda os arquivos no aparelho e só baixa de novo o que mudou."],
     ],
   };
   function mostrarNovidades(forcar) {
@@ -3732,7 +3718,7 @@
     el.id = "novidades"; el.className = "novidades-fundo";
     el.innerHTML = `<div class="novidades" role="dialog" aria-modal="true" aria-labelledby="nov-tit">
       <p class="novidades-selo">ScanBall atualizado</p>
-      <h2 id="nov-tit">O que mudou na ${h(NOVIDADES.v)}</h2>
+      <h2 id="nov-tit">${h(NOVIDADES.titulo || "O que mudou na " + NOVIDADES.v)}</h2>
       <ul>${NOVIDADES.itens.map(([ic, tit, txt]) => `<li><span class="nov-ic" aria-hidden="true">${ic}</span><span><b>${h(tit)}</b> ${h(txt)}</span></li>`).join("")}</ul>
       <button type="button" class="botao-q nov-ok">Entendi</button></div>`;
     const fechar = () => { try { localStorage.setItem("sb_novidades", NOVIDADES.v); } catch (e) {} el.remove(); };

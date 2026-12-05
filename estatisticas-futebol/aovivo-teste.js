@@ -804,6 +804,19 @@
     if (mudou) vv.h365 = { n: Object.keys(j.m).length, em: Date.now() };
     return mudou;
   }
+  // jogo encerrado sem os ataques da API 1 (ex.: copas): o gráfico usa as fotos do 365Scores guardadas pelo servidor,
+  // achadas pelo dia e pelos nomes dos times
+  async function historico365Encerrado(p) {
+    const vv = p.vv;
+    if (!WORKER5D || !vv || (vv.d5 && vv.d5.at) || (vv.atk && vv.atk.temHist)) return false;
+    const T = dados.times || {}, nome = (id) => (T[id] || {}).n || (T[id] || {}).c || "";
+    if (!nome(p.h) || !nome(p.a) || !p.d) return false;
+    const j = await buscarJSON(`${WORKER5D}/h365?d=${encodeURIComponent(p.d)}&h=${encodeURIComponent(nome(p.h))}&a=${encodeURIComponent(nome(p.a))}`);
+    if (!j || !j.ok || !j.m) return false;
+    vv.atk = vv.atk || { h: {}, a: {}, ult: null };
+    vv.pas = vv.pas || { h: {}, a: {}, ult: null };
+    return aplicarHist365(p, j);
+  }
   // painel "Ao vivo": as fotos de todos os jogos rolando num pedido só (1 vez por minuto)
   let h365VivosEm = 0;
   async function historico365Vivos(lista) {
@@ -838,7 +851,7 @@
   // contadores de uma FONTE (365Scores ou 5DollarFootballAPI): quando sobem, viram lance provisório.
   // cur = { gol: placar, alvo: chutes no gol, chutes: total de chutes OU fora: chutes para fora, trave, esc }
   // Se as duas fontes registram o mesmo lance, ele vale uma vez só, e o site anota qual chegou primeiro.
-  const NOME_FONTE = { "365": "365Scores", "5d": "5Dollar" };
+  const NOME_FONTE = { "365": "API 2", "5d": "API 1" };
   function anotarBuraco(rap, de, ate) {
     const v = (x) => x.per * 1000 + x.m;
     rap.buracos = rap.buracos || [];
@@ -1306,8 +1319,9 @@
     const [r, hist] = await Promise.all([lg ? buscarJSON(`${BASE}${lg}/summary?event=${p.i}`) : null, historicoBruto(p).catch(() => null)]);
     if (r) lerDetalhe(r, pp);
     if (hist) aplicarHistorico(pp, hist);
+    const h365 = await historico365Encerrado(pp).catch(() => false);
     pp.vv.st = "post";
-    pp.ok = !!(r || hist);
+    pp.ok = !!(r || hist || h365);
     if (pp.ok) passados.set(k, pp);
     return pp;
   }
@@ -1467,6 +1481,7 @@
       p.vv.st = "post";
       const j = await historicoBruto(p).catch(() => null);
       if (j) aplicarHistorico(p, j);
+      await historico365Encerrado(p).catch(() => false);
       redesenhar();
       return true;
     })();
