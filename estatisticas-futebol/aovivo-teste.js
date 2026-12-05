@@ -380,6 +380,18 @@
   // ---------- narração da ESPN no gráfico e na lista (o 365Scores fica só com o xG e a reserva dos números)
   const resumos = new Map(); // "code:idESPN" -> { com: narração da ESPN, ladoDe }
   const chaveJogo = (p) => p.vv.espn.code + ":" + p.vv.espn.id;
+  // o gráfico (minutos do jogo) não precisa esperar a narração, que é o pedido mais pesado: assim que a API 1 ou a
+  // API 2 responde, monta os minutos vazios e as barras já aparecem; a narração completa os lances quando chegar
+  function garantirGrafico(p) {
+    const vv = p && p.vv;
+    if (!vv || vv.pr || vv.st !== "in" || !vv.espn) return false;
+    const { pr, lances } = montarMisturado(p);
+    if (!pr) return false;
+    vv.pr = pr;
+    if (!vv.lances) vv.lances = lances;
+    recalcularAtual(p);
+    return true;
+  }
   function montarMisturado(p) {
     const res = resumos.get(chaveJogo(p));
     const r = { commentary: (res && res.com) || [] };
@@ -602,12 +614,30 @@
   }
   const painelAberto = () => /^#aovivo/.test(location.hash);
 
-  async function atualizarDetalhe(p, forcar) {
+  // ---------- ESPN no ao vivo: só quando alguém pede (aba Escalações aberta ou o Radar aberto) ou quando as duas
+  // APIs estão fora do ar. O resto do ao vivo (placar, minuto, gráfico, lances, estatísticas, painel) é da API 1 e da API 2.
+  const RADAR_ABERTO = /[?&]radar=1/.test(location.search);
+  function apisNoAr() {
+    const a1 = !!WORKER5D && (!d5Status.msg || /^ok/.test(d5Status.msg));
+    const a2 = !falhou365Em || lista365Em > falhou365Em;
+    return a1 || a2;
+  }
+  const abaDoJogo = () => (window.App && window.App.abaAberta ? window.App.abaAberta() : null);
+  function espnNoVivo(p) {
+    if (!apisNoAr()) return true;
+    if (p !== jogoAberto()) return false;
+    return RADAR_ABERTO || abaDoJogo() === "escalacoes";
+  }
+  async function atualizarDetalhe(p, forcar, minimo) {
     if (!p) return false;
+    if (p.vv && p.vv.st === "in" && !espnNoVivo(p)) return false;
+    // antes do jogo, a narração só serve para as escalações; depois, o jogo aberto pega o resumo final uma vez
+    if (p.vv && p.vv.st === "pre" && apisNoAr() && abaDoJogo() !== "escalacoes") return false;
+    if (p.vv && p.vv.st === "post" && apisNoAr() && p !== jogoAberto()) return false;
     const chave = p.vv.espn.code + ":" + p.vv.espn.id;
     const ultimo = ultimoDetalhe.get(chave) || 0;
     // jogo encerrado: busca mais uma vez para pegar os últimos lances e o resultado final
-    const intervalo = p.vv.st === "in" ? DETALHE_VIVO - 1000 : p.vv.st === "pre" ? DETALHE_PRE : p.vv.st === "post" && !p.vv.detFinal ? 0 : Infinity;
+    const intervalo = Math.max(minimo || 0, p.vv.st === "in" ? DETALHE_VIVO - 1000 : p.vv.st === "pre" ? DETALHE_PRE : p.vv.st === "post" && !p.vv.detFinal ? 0 : Infinity);
     if (!forcar && Date.now() - ultimo < intervalo) return false;
     if (forcar && Date.now() - ultimo < 5000) return false;
     ultimoDetalhe.set(chave, Date.now());
@@ -623,14 +653,49 @@
   // o jogo está aberto (e guarda na sessão, para não perder ao recarregar). Se falhar, fica tudo como antes (ESPN).
   const S365 = "https://webws.365scores.com/web/";
   const Q365 = "appTypeId=5&langId=31&timezoneName=America/Sao_Paulo&userCountryId=21";
-  const CICLO_365 = 6000;
+  const CICLO_365 = 4000;
   let lista365 = null, lista365Em = 0;
   const par365 = new Map(); // "code:idESPN" -> id do jogo no 365Scores (0 = não achou)
-  async function jogos365() {
-    if (lista365 && Date.now() - lista365Em < 90000) return lista365;
+  let falhou365Em = 0;
+  async function jogos365(validade) {
+    if (lista365 && Date.now() - lista365Em < (validade || 90000)) return lista365;
     const r = await buscarJSON(`${S365}games/current/?${Q365}&sports=1`);
-    if (r && r.games) { lista365 = r.games; lista365Em = Date.now(); }
+    if (r && r.games) { lista365 = r.games; lista365Em = Date.now(); } else falhou365Em = Date.now();
     return lista365;
+  }
+  // situação do jogo pelo 365Scores (placar, minuto, intervalo, fim): só nos jogos em que a API 1 não está em dia
+  function aplicarStatus365(p, g) {
+    const vv = p.vv;
+    if (!vv || !g || (vv.d5St && Date.now() - vv.d5St.em < 45000)) return false;
+    const antes = JSON.stringify([p.s, p.fh, p.fa, p.hh, p.ha, p.du, vv.min, vv.st]);
+    const num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
+    const gh = num((g.homeCompetitor || {}).score), ga = num((g.awayCompetitor || {}).score);
+    const txt = String(g.statusText || g.shortStatusText || "");
+    if (g.statusGroup === 4) {
+      if (/adiad/i.test(txt)) { p.s = "POSTPONED"; vv.min = ""; }
+      else if (/cancel|abandon|suspen/i.test(txt)) { p.s = "CANCELLED"; vv.min = ""; }
+      else {
+        p.s = "FINISHED"; vv.st = "post"; vv.min = ""; vv.fim365 = true;
+        if (gh != null && ga != null) { p.fh = gh; p.fa = ga; }
+        if (/pênalti|penalt/i.test(txt)) p.du = "PENALTY_SHOOTOUT"; else if (/prorroga/i.test(txt)) p.du = "EXTRA_TIME";
+      }
+    } else if (g.statusGroup === 3) {
+      vv.st = "in";
+      if (/intervalo/i.test(txt)) {
+        p.s = "PAUSED"; vv.min = "Intervalo"; vv.ht365 = true;
+        if (p.hh == null && gh != null) { p.hh = gh; p.ha = ga; } // placar do 1º tempo
+      } else {
+        p.s = "IN_PLAY";
+        const per = /2.?t da prorroga/i.test(txt) ? 4 : /1.?t da prorroga/i.test(txt) ? 3 : /segundo/i.test(txt) ? 2 : /primeiro/i.test(txt) ? 1 : vv.per || 1;
+        vv.per = per;
+        if (g.gameTimeDisplay) { vv.clk = g.gameTimeDisplay; vv.min = g.gameTimeDisplay; }
+        if (per === 1) { p.hh = null; p.ha = null; }
+      }
+      if (gh != null && ga != null) { p.fh = gh; p.fa = ga; }
+    } else return false;
+    vv.em = new Date().toISOString();
+    if (vv.pr) recalcularAtual(p);
+    return antes !== JSON.stringify([p.s, p.fh, p.fa, p.hh, p.ha, p.du, vv.min, vv.st]);
   }
   async function idDo365(p) {
     const ch = p.vv.espn.code + ":" + p.vv.espn.id;
@@ -705,6 +770,7 @@
       es[k][x.competitorId === idCasa ? 0 : 1] = v;
     }
     const vv = p.vv;
+    const statusMudou = aplicarStatus365(p, g);
     const antes = JSON.stringify([vv.es365, vv.atk && vv.atk.ult, vv.pas && vv.pas.ult]);
     vv.es365 = es;
     vv.id365 = gid;
@@ -745,8 +811,9 @@
     const num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
     const gh = num((g.homeCompetitor || {}).score), ga = num((g.awayCompetitor || {}).score);
     const rapMudou = contarFonte(p, "365", { gol: gh != null && ga != null ? [gh, ga] : null, alvo: es.alvo, chutes: es.chutes, trave: es.trave, esc: es.esc }, s, !reserva);
-    const doHist = p === jogoAberto() ? await historico365(p).catch(() => false) : false;
-    return rapMudou || doHist || antes !== JSON.stringify([vv.es365, vv.atk && vv.atk.ult, vv.pas && vv.pas.ult]);
+    const esq = garantirGrafico(p);
+    if (p === jogoAberto()) historico365(p).then((m) => { if (m) { garantirGrafico(p); pedirRedesenho(); } }).catch(() => {});
+    return statusMudou || rapMudou || esq || antes !== JSON.stringify([vv.es365, vv.atk && vv.atk.ult, vv.pas && vv.pas.ult]);
   }
   // ---------- 365Scores em segundo plano: o servidor guarda uma foto por minuto (ataques e passes) de todos os jogos
   // das competições do site. Abriu o jogo no meio? Os minutos de antes vêm de lá; daqui para frente conta aqui (a cada ~6 s).
@@ -826,7 +893,7 @@
     if (!j || !Array.isArray(j.jogos)) return false;
     const porId = new Map(j.jogos.map((x) => [x.id, x]));
     let mudou = false;
-    for (const p of lista) if (p.vv && porId.has(p.vv.id365) && aplicarHist365(p, porId.get(p.vv.id365))) mudou = true;
+    for (const p of lista) if (p.vv && porId.has(p.vv.id365) && aplicarHist365(p, porId.get(p.vv.id365))) { garantirGrafico(p); mudou = true; }
     return mudou;
   }
 
@@ -1150,17 +1217,20 @@
     }
     if (!fx) return false;
     const mudou = lerFx5d(p, id, fx);
-    const doHist = p === jogoAberto() ? await completarComHistorico(p, p.vv.d5).catch(() => false) : false;
-    return mudou || doHist;
+    vv.em = new Date().toISOString();
+    const esq = garantirGrafico(p);
+    // minutos de antes (servidor): chega por fora e redesenha sozinho, sem atrasar o dado de agora
+    if (p === jogoAberto()) completarComHistorico(p, p.vv.d5).then((m) => { if (m) { garantirGrafico(p); pedirRedesenho(); } }).catch(() => {});
+    return mudou || esq;
   }
   // jogo que a 5Dollar já mostra rolando, mas a ESPN ainda não (atrasou ou está fora do ar): liga o ao vivo
   // dele pela 5Dollar. A ESPN entra depois só com nomes, narração e escalações.
   let ligar5dEm = 0;
   async function ligarPelo5d() {
     if (!WORKER5D || dados.fonte !== "espn" || Date.now() - ligar5dEm < 30000) return false;
-    ligar5dEm = Date.now();
     const lista = await listaDoWorker();
-    if (!lista || !lista.length) return false;
+    if (!lista || !lista.length) return false; // falhou ou vazia: tenta de novo no próximo ciclo
+    ligar5dEm = Date.now();
     const agora = Date.now(), usados = new Set(d5Par.values());
     const T = dados.times || {}, nome = (id) => [(T[id] || {}).n, (T[id] || {}).c, (T[id] || {}).t].join(" ");
     const cands = [];
@@ -1206,6 +1276,64 @@
       d5Par.set(chaveJogo(p), g.id);
       usados.add(g.id);
       lerFx5d(p, g.id, g);
+      mudou = true;
+    }
+    return mudou;
+  }
+  // jogos que a API 1 não tem (ex.: copas): o 365Scores liga o ao vivo e cuida do placar, minuto e fim
+  let ligar365Em = 0;
+  async function ligarPelo365() {
+    const agora = Date.now(), T = dados.times || {}, nome = (id) => [(T[id] || {}).n, (T[id] || {}).c, (T[id] || {}).t].join(" ");
+    const cands = [], vivos365 = [];
+    for (const code of codigos()) for (const p of ((dados.competicoes[code] || {}).partidas || [])) {
+      if (p.vv && p.vv.st === "in" && p.vv.espn) { if (!(p.vv.d5St && agora - p.vv.d5St.em < 45000)) vivos365.push(p); continue; }
+      if ((p.vv && (p.vv.fimEspn || p.vv.d5Fim || p.vv.fim365)) || /FINISHED|POSTPONED|CANCELLED|SUSPENDED/.test(p.s) || !p.h || !p.a || !p.i) continue;
+      const q = Date.parse(p.d);
+      if (!(q - agora < 15 * 60e3 && agora - q < 4 * 3600e3)) continue;
+      cands.push({ code, p, q, th: tokens(nome(p.h)), ta: tokens(nome(p.a)) });
+    }
+    if (!cands.length && !vivos365.length) return false;
+    // espera um pouco a API 1 ligar os jogos dela primeiro (ela é a principal); a lista do 365 vale 45 s
+    if (!vivos365.length && agora - ligar365Em < 30000) return false;
+    ligar365Em = agora;
+    const lista = await jogos365(45000);
+    if (!lista) return false;
+    let mudou = false;
+    // jogos já ligados sem a API 1 em dia: placar, minuto e fim pela lista
+    for (const p of vivos365) {
+      const id = par365.get(chaveJogo(p)), g = id && lista.find((x) => x.id === id);
+      if (g && aplicarStatus365(p, g)) mudou = true;
+    }
+    // todos os pares possíveis com nota; casa do melhor para o pior (cada jogo de cada lado uma vez só)
+    const usados = new Set(par365.values()), pares = [];
+    for (const g of lista) {
+      if (g.statusGroup !== 3 || usados.has(g.id)) continue;
+      const hc = g.homeCompetitor || {}, ac = g.awayCompetitor || {};
+      const gh = tokens(hc.name + " " + (hc.shortName || "") + " " + (hc.symbolicName || "")), ga = tokens(ac.name + " " + (ac.shortName || "") + " " + (ac.symbolicName || ""));
+      for (const c of cands) {
+        const dif = Math.abs(Date.parse(g.startTime) - c.q);
+        if (!(dif <= 3 * 3600e3)) continue;
+        const sh = parecido(c.th, gh), sa = parecido(c.ta, ga);
+        if (sh && sa) pares.push({ g, c, n: sh + sa - dif / 86400e3 });
+      }
+    }
+    pares.sort((x, y) => y.n - x.n);
+    const jaC = new Set();
+    for (const { g: melhor, c } of pares) {
+      if (usados.has(melhor.id) || jaC.has(c)) continue;
+      jaC.add(c);
+      const { code, p } = c;
+      if (!p._orig) p._orig = { s: p.s, fh: p.fh, fa: p.fa, hh: p.hh, ha: p.ha };
+      const vv = (p.vv = p.vv || {});
+      vv.espn = vv.espn || { lg: lgDe(code), id: String(p.i), code };
+      vv.soEsc = false; vv.fim365 = false;
+      vv.tid = vv.tid || { h: String(p.h), a: String(p.a) };
+      vv.fonte = "365";
+      p.semEspn = false;
+      par365.set(chaveJogo(p), melhor.id);
+      usados.add(melhor.id);
+      aplicarStatus365(p, melhor);
+      vv.st = "in";
       mudou = true;
     }
     return mudou;
@@ -1461,7 +1589,7 @@
     let mudou = false;
     for (const p of jogosRolando()) {
       const id = d5Par.get(chaveJogo(p));
-      if (id && porId.has(id) && aplicarHistorico(p, porId.get(id))) mudou = true;
+      if (id && porId.has(id) && aplicarHistorico(p, porId.get(id))) { garantirGrafico(p); mudou = true; }
     }
     return mudou;
   }
@@ -1568,7 +1696,11 @@
       if (!p.vv || !p.vv.espn) continue;
       if (p.vv.st === "in" || (p.vv.st === "post" && !p.vv.pr && naJanela(p, Date.now()))) lista.push(p);
     }
-    const res = await Promise.all(lista.map((p) => atualizarDetalhe(p, forcar && !ultimoDetalhe.has(p.vv.espn.code + ":" + p.vv.espn.id))));
+    // a narração é o pedido mais pesado (centenas de KB por jogo): nos cards, com a API 1 em dia (placar, minuto e
+    // gráfico já vêm dela), basta de minuto em minuto; sem ela, a cada 20 s como antes
+    const aberto = jogoAberto();
+    const comApi1 = (p) => p !== aberto && p.vv.d5 && p.vv.d5.em && Date.now() - p.vv.d5.em < 30000;
+    const res = await Promise.all(lista.map((p) => assimQueChegar(atualizarDetalhe(p, forcar && !ultimoDetalhe.has(p.vv.espn.code + ":" + p.vv.espn.id), comApi1(p) ? 60000 : 0))));
     // painel: ataques do 365Scores de todos os jogos rolando (no ritmo do painel, a cada 20 s)
     const r365 = await Promise.all(lista.filter((p) => p.vv.st === "in").map((p) => Promise.all([atualizar365(p, true).catch(() => false), WORKER5D ? atualizar5d(p).catch(() => false) : false]).then((x) => x.some(Boolean))));
     const h365 = await historico365Vivos(lista.filter((p) => p.vv.st === "in")).catch(() => false);
@@ -1587,24 +1719,37 @@
     try {
       const buscas = buscasAtivas();
       let mudou = false;
-      if (buscas.length) {
-        proximo = CICLO_VIVO;
+      // a API 1 (servidor) e a API 2 ligam os jogos rolando e cuidam do placar; a ESPN só entra se as duas caírem
+      const ligando = ligarPelo5d().then((m) => { if (m) { ciclo5d(); pedirRedesenho(); } return m; }).catch(() => false)
+        .then((m1) => ligarPelo365().then((m2) => {
+          if (m2) {
+            // jogo ligado pela API 2: confirma logo que a API 1 não tem ele e já busca os números (sem esperar o próximo giro)
+            ciclo5d(); pedirRedesenho();
+            const pa = jogoAberto();
+            if (pa && pa.vv && pa.vv.st === "in") atualizar365(pa, true).then((m) => m && pedirRedesenho()).catch(() => {});
+          }
+          return m1 || m2;
+        }).catch(() => m1));
+      if (buscas.length) proximo = CICLO_VIVO;
+      await ligando; // rápido (listas pequenas e guardadas); se as duas APIs falharem, a ESPN entra já neste ciclo
+      if (meu !== geracao) return;
+      if (buscas.length && !apisNoAr()) {
         const placares = await Promise.all(buscas.map(([code, dia]) => buscarJSON(`${BASE}${lgDe(code)}/scoreboard?dates=${dia}`).then((r) => [code, r])));
         if (meu !== geracao) return;
         const ok = placares.some(([, r]) => r);
         falhasSeguidas = ok ? 0 : falhasSeguidas + 1;
         const agoraIndisp = falhasSeguidas >= FALHAS_AVISO;
         if (agoraIndisp !== indisponivel) { indisponivel = agoraIndisp; mudou = true; }
+        const rolavam = jogosRolando().length;
         for (const [code, r] of placares) for (const ev of (r && r.events) || []) if (aplicarPlacar(code, ev)) mudou = true;
         if (marcarSemPar(placares)) mudou = true;
+        if (jogosRolando().length > rolavam) ciclo5d(); // jogo novo rolando: já pede a API 1
       }
-      if (await ligarPelo5d().catch(() => false)) mudou = true;
-      const p = jogoAberto();
-      if (await atualizarDetalhe(p, false)) mudou = true;
-      if (p && (await atualizarElencos(p))) mudou = true;
-      atualizarMinutos(p); // corre por fora (redesenha sozinho quando termina) para não segurar o ciclo
-      if (await atualizarPainel(false)) mudou = true;
       if (meu === geracao && mudou) redesenhar();
+      const p = jogoAberto();
+      atualizarMinutos(p); // corre por fora (redesenha sozinho quando termina) para não segurar o ciclo
+      const elencos = p && (abaDoJogo() === "escalacoes" || !p.vv || p.vv.st !== "in");
+      await Promise.all([assimQueChegar(atualizarDetalhe(p, false)), elencos ? assimQueChegar(atualizarElencos(p)) : false, assimQueChegar(atualizarPainel(false))]);
     } catch (e) {
       // erro inesperado: não derruba a atualização automática
     } finally {
@@ -1621,8 +1766,10 @@
   function acordar() {
     if (document.hidden) return;
     if (oculto) redesenhar();
+    ciclo5d(); // a aba voltou: pega o dado novo do servidor na hora (o mais rápido primeiro)
     if (Date.now() - inicioCiclo > 3000) ciclo();
-    ciclo5d(); // a aba voltou: pega o dado novo do servidor na hora
+    const p = jogoAberto();
+    if (p && p.vv && p.vv.st === "in") atualizar365(p, true).then((m) => m && pedirRedesenho()).catch(() => {});
   }
 
   let pendente = false;
@@ -1653,14 +1800,14 @@
 
   // ao abrir um jogo (ou o painel), busca na hora
   function aoNavegar() {
-    setTimeout(async () => {
+    setTimeout(() => {
       const p = jogoAberto();
-      const a = await atualizarDetalhe(p, true);
-      const b = p ? await atualizarElencos(p) : false;
       if (p) atualizarMinutos(p);
-      const d = p && p.vv.st === "in" ? await atualizar365(p, true).catch(() => false) : false;
-      const c = await atualizarPainel(true);
-      if (a || b || c || d) redesenhar();
+      if (p && p.vv.st === "in") { garantirGrafico(p) && pedirRedesenho(); ciclo5d(); }
+      // cada fonte desenha assim que chega; a narração (mais pesada) não segura as outras
+      const elencos = p && (abaDoJogo() === "escalacoes" || !p.vv || p.vv.st !== "in");
+      [atualizarDetalhe(p, true), elencos ? atualizarElencos(p) : null, p && p.vv.st === "in" ? atualizar365(p, true) : null, atualizarPainel(true)]
+        .filter(Boolean).forEach(assimQueChegar);
     }, 60);
   }
 

@@ -805,7 +805,11 @@
     const L = (rot, txt) => linhas.push(`<div class="dv-l"><dt>${rot}</dt><dd>${txt}</dd></div>`);
     const fonte = fonteDe(v), pref = estado.fonteGraf || "auto";
     L("Fonte do gráfico", `<span class="fg-opcoes" role="group" aria-label="Fonte do gráfico">${[["auto", "Automático"], ["5d", "API 1"], ["365", "API 2"]].map(([k, r]) => `<button type="button" class="chip" data-fontegraf="${k}" aria-pressed="${pref === k}">${r}</button>`).join("")}</span><br><small>Automático: API 1; quando ela não tem o jogo, API 2. A escolha vale para todos os jogos, neste aparelho. Para comparar só neste jogo, use os botões em cima do gráfico.</small>`);
-    L("Usando agora", fonte === "5d" ? "API 1 (atualiza a cada ~8 s)" : fonte === "espera" ? "conectando à API 1…" : fonte5d() && (estado.fonteGraf || "auto") !== "365" && v.verFonte !== "365" ? "API 2 (a API 1 não tem este jogo; atualiza a cada ~6 s)" : "API 2 (atualiza a cada ~6 s)");
+    // de quanto em quanto tempo chega dado novo: a API 1 é lida pelo servidor no ritmo que o plano dela permite
+    // (8 s por página de jogos; com muitos jogos ao vivo são 2 páginas, 16 s); a API 2, direto daqui a cada ~4 s
+    const st5 = (window.AoVivo && AoVivo.d5Status) || {}, seg5 = Math.round((st5.intervalo || 8000) / 1000);
+    const api2 = "API 2 (dado novo a cada ~4 s; os lances costumam chegar nela 20 a 50 s depois da API 1)";
+    L("Usando agora", fonte === "5d" ? `API 1 (dado novo a cada ~${seg5} s${seg5 > 8 ? ", porque há muitos jogos ao vivo agora" : ""})` : fonte === "espera" ? "conectando à API 1…" : fonte5d() && (estado.fonteGraf || "auto") !== "365" && v.verFonte !== "365" ? api2.replace("API 2 (", "API 2 (a API 1 não tem este jogo; ") : api2);
     if (fonte === "365" && (v.temAtk || v.id365)) L("Ataques desde", v.atk && v.atk.temHist ? "o começo do jogo" : v.temAtk ? "quando o jogo foi aberto aqui" : "esta liga não tem o contador de ataques");
     if (fonte5d() && fonte !== "365") {
       const st = (window.AoVivo && AoVivo.d5Status) || {}, d = v.d5;
