@@ -256,6 +256,7 @@ export class AoVivo {
 // abrindo o jogo no meio. A API é pública (sem chave). Um pedido pela lista + 1 por jogo (no máximo 40 por minuto).
 //   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f] }, ... } }
 //   /h365?vivos=1                         -> { ok, jogos: [ ...os de cima, só os que estão rolando ] }
+//   /h365?d=<data ISO>&h=<mandante>&a=<visitante> -> o jogo guardado daquele dia com esses times (jogos encerrados)
 const S365 = "https://webws.365scores.com/web/";
 const Q365 = "appTypeId=5&langId=31&timezoneName=America/Sao_Paulo&userCountryId=21";
 // competições do site no 365Scores (Brasileirão A/B, Copa do Brasil, Inglaterra, Espanha, Itália, Alemanha, França,
@@ -280,7 +281,10 @@ export class Coletor365 {
     const url = new URL(req.url);
     if (url.pathname === "/c365") { await this.coletar().catch((e) => { this.erro = String(e && e.message || e); }); return new Response("ok"); }
     const json = (o, seg = 30) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${seg}` } });
+    // o objeto pode ser reiniciado pela Cloudflare entre um minuto e outro: a lista dos jogos rolando fica guardada
+    if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.em = v.em || 0; } }
     if (url.searchParams.has("diag")) return json({ em: new Date(this.em).toISOString(), erro: this.erro, vivos: this.vivos.length, naMemoria: this.hist.size }, 0);
+    if (url.searchParams.has("d")) return json(await this.porTimes(url.searchParams.get("d"), url.searchParams.get("h"), url.searchParams.get("a")), 300);
     if (url.searchParams.has("vivos")) {
       const jogos = [];
       for (const id of this.vivos) { const h = await this.pegar(id); if (h) jogos.push(h); }
@@ -306,6 +310,7 @@ export class Coletor365 {
     const fila = vivos.filter((g) => per365(g.statusText)).sort((x, y) => (this.vistos.get(x.id) || 0) - (this.vistos.get(y.id) || 0)).slice(0, MAX365);
     await Promise.all(fila.map((g) => this.lerJogo(g).catch(() => {})));
     this.em = Date.now(); this.erro = "";
+    await this.state.storage.put("vivos", { ids: this.vivos, em: this.em });
     // faxina 1 vez por hora: jogos com mais de 3 dias saem do armazenamento
     if (Date.now() - (this.faxinaEm || 0) > 3600e3) {
       this.faxinaEm = Date.now();
@@ -315,6 +320,24 @@ export class Coletor365 {
       if (sai.length) await this.state.storage.put("indice", fica);
     }
     if (this.hist.size > 200) for (const id of [...this.hist.keys()]) if (!this.vivos.includes(id)) this.hist.delete(id);
+  }
+  // jogo encerrado: acha pelo dia e pelos nomes dos times (o site não sabe o número do jogo no 365Scores)
+  async porTimes(d, nh, na) {
+    const quando = Date.parse(d);
+    if (!quando || !nh || !na) return { ok: 0, erro: "use ?d=AAAA-MM-DD&h=mandante&a=visitante" };
+    const tok = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/)
+      .filter((w) => w.length > 2 && !["club", "clube", "esporte", "sport", "futebol", "football", "the", "fc", "cf", "sc", "ac", "afc"].includes(w));
+    const bate = (a, b) => { const A = tok(a), B = tok(b); return A.filter((x) => B.some((y) => x === y || (x.length >= 6 && y.length >= 6 && x.slice(0, 6) === y.slice(0, 6)))).length; };
+    const ind = (await this.state.storage.get("indice")) || [];
+    let melhor = null, nota = 0;
+    for (const [id, ko] of ind) {
+      if (Math.abs(ko - quando) > 3 * 3600e3) continue;
+      const h = await this.pegar(id);
+      if (!h) continue;
+      const sh = bate(nh, h.h), sa = bate(na, h.a);
+      if (sh && sa && sh + sa > nota) { melhor = h; nota = sh + sa; }
+    }
+    return melhor ? Object.assign({ ok: 1 }, melhor) : { ok: 0 };
   }
   async lerJogo(g0) {
     const r = await json365(`game/stats/?${Q365}&games=${g0.id}`);
