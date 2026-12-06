@@ -280,8 +280,8 @@
   const recolhidas = new Set();
   const ROT_STATUS = (p) => (aoVivo(p) ? (p.vv && p.vv.min ? `<span class="vivo-min">${h(p.vv.min)}</span>` : `<span class="vivo">${STATUS[p.s]}</span>`) : STATUS[p.s] || p.s);
 
-  // ---------- ao vivo: estatísticas, lances, pressão e escalações (dados da ESPN, ver aovivo.js)
-  const EST_VIVO = [["posse", "Posse de bola", "%"], ["xg", "Gols esperados (xG)"], ["da", "Ataques perigosos"], ["atk", "Ataques"], ["cp", "Chances perigosas"], ["chutes", "Finalizações"], ["alvo", "No alvo"], ["fora5", "Para fora"], ["trave", "Na trave"],
+  // ---------- ao vivo: estatísticas (API 2 completa + API 1 por cima), lances, pressão e escalações (ver aovivo.js)
+  const EST_VIVO = [["posse", "Posse de bola", "%"], ["xg", "Gols esperados (xG)"], ["da", "Ataques perigosos"], ["atk", "Ataques"], ["cp", "Chances perigosas"], ["chutes", "Finalizações"], ["alvo", "No alvo"], ["fora5", "Para fora"], ["bloq", "Bloqueadas"], ["dentro", "Dentro da área"], ["trave", "Na trave"],
     ["esc", "Escanteios"], ["faltas", "Faltas"], ["amarelos", "Cartões amarelos"], ["vermelhos", "Cartões vermelhos"], ["imped", "Impedimentos"],
     ["defesas", "Defesas do goleiro"], ["passes", "Passes"]];
   const temAoVivo = (p) => !!(p.vv && p.vv.espn && !p.vv.soEsc);
@@ -1286,6 +1286,9 @@
     const e = p.vv && p.vv.esc;
     const ele = p.vv && p.vv.elenco;
     const temporada = ele && (ele.h || ele.a) && (ele.h || ele.a).temporada;
+    if ((!e || (!e.h && !e.a)) && aoVivo(p)) {
+      return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto"><strong>Escalação só antes do jogo</strong>Com a bola rolando, o ScanBall não busca mais escalações (deixa o ao vivo mais leve). As substituições aparecem no Ao vivo, com os nomes.</div></div>`;
+    }
     if (!e || (!e.h && !e.a)) {
       const temElenco = ele && ((ele.h && Object.keys(ele.h.jog).length) || (ele.a && Object.keys(ele.a.jog).length));
       const t5 = p.vv && p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a);
@@ -1296,15 +1299,17 @@
       ${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div>
       <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu).</p></div>`;
   }
-  // ---------- radar: minicampo com onde foi o último lance + faixa dos últimos lances (narração da ESPN)
+  // ---------- último lance (linha do card do painel) e textos do lance a lance
   const vistoRadar = {}; // jogo -> maior lance já mostrado (pisca só o que chegou agora)
+  // qualidade do chute (xG da API 2, chega 1 a 2 min depois do chute)
+  const xgLance = (e) => (e.xg > 0 ? ` <small class="xg-lance" title="Qualidade da chance (xG)">xG ${fNum(e.xg, 2)}</small>` : "");
   function textoLance(p, e) {
     if (e.k === "marco") return h(e.txt);
     const t = h(nomeTime(e.l === "h" ? p.h : p.a)), j = h(e.j || ""), quem = j ? `${j} (${t})` : t;
     switch (e.k) {
-      case "gol": return `<b>GOL! ${t}</b>${j ? ` · ${j}` : ""}${e.own ? " (contra)" : e.pen ? " (pênalti)" : ""}`;
-      case "alvo": return `${e.pen ? "Pênalti defendido" : "Chute no gol, defendido"}: ${quem}`;
-      case "fora": return `${e.pen ? "Pênalti perdido" : e.fb ? "Chute para fora/bloqueado" : "Chute para fora"}: ${quem}`;
+      case "gol": return `<b>GOL! ${t}</b>${j ? ` · ${j}` : ""}${e.own ? " (contra)" : e.pen ? " (pênalti)" : ""}${xgLance(e)}`;
+      case "alvo": return `${e.pen ? "Pênalti defendido" : "Chute no gol, defendido"}: ${quem}${xgLance(e)}`;
+      case "fora": return `${e.pen ? "Pênalti perdido" : e.fb ? "Chute para fora/bloqueado" : "Chute para fora"}: ${quem}${xgLance(e)}`;
       case "bloq": return `Chute bloqueado: ${quem}`;
       case "trave": return `<b>Na trave!</b> ${quem}`;
       case "esc": return `Escanteio · ${t}`;
@@ -1327,52 +1332,16 @@
     setTimeout(() => { vistoRadar[ch] = Math.max(vistoRadar[ch] || 0, maior); }, 0);
     return antes == null ? Infinity : antes;
   }
-  function radarLances(p, compacto) {
-    const lista = (p.vv && p.vv.lances) || [];
-    if (!lista.length) return compacto ? "" : `<div class="radar vazio-p"><p class="sub">${p.vv && p.vv.st === "pre" ? "O radar começa quando a bola rolar." : "Ainda sem lances no radar."}</p></div>`;
-    const visto = novosDoRadar(p);
-    const ult = lista[lista.length - 1];
-    if (compacto) {
-      return `<div class="radar-linha ${ult.seq > visto ? "novo" : ""} ${ult.l === "a" ? "f" : "c"}"><span class="m">${h(ult.min)}</span><span class="ic-l">${ICONE_LANCE[ult.k] || ""}</span><span class="t">${textoLance(p, ult)}</span></div>`;
-    }
-    // posição na tela: mandante ataca para a direita; lances do visitante são espelhados
-    const W = 105, H = 68;
-    const pos = (e, x, y) => (e.ref === "h" ? [x * W / 100, y * H / 100] : [(100 - x) * W / 100, (100 - y) * H / 100]);
-    const comPos = lista.filter((e) => e.x != null && e.y != null).slice(-6);
-    const ultPos = comPos[comPos.length - 1];
-    let marcas = "";
-    comPos.forEach((e, i) => {
-      const [x, y] = pos(e, e.x, e.y), ultimo = e === ultPos, op = ultimo ? 1 : 0.25 + (i / comPos.length) * 0.45;
-      const cls = e.l === "h" ? "c" : "f";
-      if (ultimo && e.x2 != null && e.y2 != null && ["gol", "alvo", "fora", "bloq", "trave"].includes(e.k)) {
-        const [x2, y2] = pos(e, e.x2, e.y2);
-        marcas += `<line class="r-chute ${cls}" x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
-      }
-      marcas += ultimo
-        ? `<circle class="r-onda ${cls}${e.seq > visto ? " novo" : ""}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2"/><circle class="r-ponto ${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${e.k === "gol" ? 2.4 : 1.8}"/>`
-        : `<circle class="r-ponto ${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.1" opacity="${op.toFixed(2)}"/>`;
-    });
-    // último lance no terço final: sombreia a área de ataque daquele time
-    let zona = "";
-    if (ultPos && ["gol", "alvo", "fora", "bloq", "trave", "esc", "falta", "imped"].includes(ultPos.k)) {
-      const ataque = ultPos.ref === ultPos.l ? ultPos.x : 100 - ultPos.x; // do ponto de vista de quem fez o lance
-      if (ataque >= 66) zona = ultPos.l === "h" ? `<rect class="r-zona c" x="${W * 0.66}" y="0" width="${W * 0.34}" height="${H}"/>` : `<rect class="r-zona f" x="0" y="0" width="${W * 0.34}" height="${H}"/>`;
-    }
-    const campo = `<rect class="r-gramado" x="0" y="0" width="${W}" height="${H}"/>${zona}
-      <g class="r-linhas"><rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}"/><line x1="${W / 2}" y1="0.5" x2="${W / 2}" y2="${H - 0.5}"/><circle cx="${W / 2}" cy="${H / 2}" r="9.15"/>
-      <rect x="0.5" y="${H / 2 - 20.15}" width="16.5" height="40.3"/><rect x="${W - 17}" y="${H / 2 - 20.15}" width="16.5" height="40.3"/>
-      <rect x="0.5" y="${H / 2 - 9.15}" width="5.5" height="18.3"/><rect x="${W - 6}" y="${H / 2 - 9.15}" width="5.5" height="18.3"/></g>`;
-    const itens = lista.slice(-7).reverse().map((e, i) => `<li class="${e.seq > visto ? "novo" : ""} ${e.k === "marco" ? "marco" : e.l === "a" ? "f" : "c"}${i === 0 ? " atual" : ""}">
-        <span class="m">${h(e.min)}</span><span class="ic-l">${ICONE_LANCE[e.k] || ""}</span><span class="t">${textoLance(p, e)}</span></li>`).join("");
-    return `<div class="radar">
-      <div class="pressao-cab"><h3>Radar</h3><span class="sub">onde foi o último lance</span></div>
-      <div class="radar-grade">
-        <div class="radar-campo"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Campo com a posição do último lance">${campo}${marcas}</svg>
-          <div class="radar-times"><span class="c">${h(nomeTime(p.h))} ➜</span><span class="f">⬅ ${h(nomeTime(p.a))}</span></div></div>
-        <ul class="radar-lista" aria-live="polite">${itens}</ul>
-      </div>
-      <p class="sub nota">Lances da narração do jogo (chegam cerca de 1 a 2 min depois). Não inclui ataques perigosos, laterais e posse lance a lance.</p>
-    </div>`;
+  // último lance do jogo (linha do card do painel Ao vivo): lances da API 1 (com o xG da API 2) e, em jogo
+  // encerrado ou na emergência, os da narração
+  const ultimoVisto = {};
+  function radarLances(p) {
+    const ult = lancesDoRadar(p).find((e) => e.k !== "atq" && e.k !== "perigo");
+    if (!ult) return "";
+    const ch = p.vv.espn ? p.vv.espn.code + ":" + p.vv.espn.id : String(p.i), chave = (ult.min || "") + ult.k + ult.l + (ult.t || "");
+    const novo = ultimoVisto[ch] != null && ultimoVisto[ch] !== chave;
+    ultimoVisto[ch] = chave;
+    return `<div class="radar-linha ${novo ? "novo" : ""} ${ult.l === "a" ? "f" : "c"}"><span class="m">${h(ult.min || "")}</span><span class="ic-l">${ICONE_LANCE[ult.k] || ""}</span><span class="t">${textoLance(p, ult)}</span></div>`;
   }
   const botaoJanela = (code, p, cls = "") => `<button type="button" class="botao-janela ${cls}" data-janela="${h(code)}/${h(p.i)}" title="Abrir este jogo numa janela pequena" aria-label="Abrir este jogo numa janela pequena">
     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>${cls === "so-icone" ? "" : "Janela"}</button>`;
@@ -1445,12 +1414,13 @@
   // ---------- RADAR SCANBALL (beta), versão 2: compacto e deitado, tipo widget de radar.
   // Gráfico de pressão em cima (com todas as marcas: gols, chutes, bloqueados, escanteios, cartões), barra do placar,
   // lance a lance à esquerda (com "Ataque" e "Ataque perigoso" contados pela 5Dollar) e estatísticas Total/1º/2º à direita.
-  // Tudo com os dados que o site já tem: a 5Dollar a cada ~8 s e a narração da ESPN.
+  // Tudo com os dados que o site já tem: a API 1 (5Dollar, a cada ~8 s) e a API 2 (365Scores: xG de cada chute e
+  // as estatísticas completas). Sem ESPN durante o jogo.
   let radarGrafico = (() => { try { return localStorage.getItem("sb_radar_graf") !== "0"; } catch (e) { return true; } })();
   const minDe = (m) => { const x = String(m || "").match(/(\d+)'?\s*(?:\+\s*(\d+))?/); return x ? Number(x[1]) + (Number(x[2]) || 0) / 100 : 0; };
   function lancesDoRadar(p) {
     const v = p.vv || {};
-    const doContador = (v.prov || []).map((e) => ({ k: e.k, l: e.l, j: e.j || "", j2: e.x ? e.x.replace(/^sai /, "") : "", min: e.min, t: e.t, cont: true, fb: e.fb }));
+    const doContador = (v.prov || []).map((e) => ({ k: e.k, l: e.l, j: e.j || "", j2: e.x ? e.x.replace(/^sai /, "") : "", min: e.min, t: e.t, cont: true, fb: e.fb, xg: e.xg }));
     const ataques = ((v.d5 && v.d5.feed) || []).map((x) => ({ k: x.q === "da" ? "perigo" : "atq", l: x.l, n: x.n, min: x.min, t: x.t, cont: true }));
     const todos = (v.lances || []).map((e, i) => ({ e, ord: minDe(e.min), seq: i + 1 }))
       .concat(doContador.map((e) => ({ e, ord: minDe(e.min), seq: 1e9 + (e.t || 0) / 1e4 })))
@@ -1502,7 +1472,7 @@
         <div class="rsb-stats">${per.chips.replace("est-per", "est-per rsb-abas").replace(">Jogo todo<", ">Total<").replace(">1º tempo<", ">1º tempo<")}${grade ? `<div class="rsb-ests">${grade}</div>` : `<p class="rsb-vazio">${per.vazio || "Estatísticas ainda não disponíveis."}</p>`}</div>
       </div>
       <div class="rsb-rodape"><span class="rsb-sit${vivo ? " vivo" : ""}">${sit}</span>
-        <span class="rsb-beta" title="Números atualizados a cada ~8 s (gols e escanteios ~10 s; chutes 20–40 s); nomes, faltas e substituições chegam pela narração.">Radar ScanBall ⓘ</span>
+        <span class="rsb-beta" title="Lances e números da API 1 a cada ~8 s (gols e escanteios ~10 s; chutes 20–40 s). O xG de cada chute e as estatísticas completas (faltas, defesas, bloqueados) vêm da API 2.">Radar ScanBall ⓘ</span>
         <a href="${location.pathname}#jogo/${h(code)}/${h(p.i)}" target="_blank" rel="noopener">ScanBall ↗</a></div>
     </section>`;
   }
@@ -1578,7 +1548,7 @@
         <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${ESTRELA_SVG(12)}</i>` : ""}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${modoPv === "lista" ? botaoFix(x) : ""}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
         <div class="pv-placar"><span class="pv-time c">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}</span><span class="pv-gols">${p.fh ?? "–"}<i>x</i>${p.fa ?? "–"}</span><span class="pv-time f">${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span></div>
         ${graficoPressao(p, true) || (temAoVivo(p) ? '<p class="sub pv-carregando">Carregando lances…</p>' : '<p class="sub pv-carregando">Sem dados ao vivo para este jogo.</p>')}
-        ${est}${radarLances(p, true)}${ultimos ? `<ul class="pv-ev">${ultimos}</ul>` : ""}
+        ${est}${radarLances(p)}${ultimos ? `<ul class="pv-ev">${ultimos}</ul>` : ""}
       </article>`;
     };
     // ---------- modo LISTA: uma linha por jogo, números lado a lado (casa-fora), quem domina fica destacado
@@ -1683,7 +1653,10 @@
     };
     const com5 = fonte !== "365" && st;
     const cartoes = d && d.cards && d.cards.home && d.cards.away ? { amarelos: [Number(d.cards.home.yellow) || 0, Number(d.cards.away.yellow) || 0], vermelhos: [Number(d.cards.home.red) || 0, Number(d.cards.away.red) || 0] } : {};
-    const todo = Object.assign({}, v.es || {}, fonte === "365" ? v.es365 || {} : {}, com5 ? Object.assign(do5(st, null, par(d.corners)), cartoes) : {});
+    // estatísticas completas: a API 2 (365Scores) é a base; por cima, os números da API 1 (os mesmos do gráfico e da
+    // lista: chutes, escanteios, cartões, posse, ataques). A ESPN só entra em jogo encerrado ou na emergência
+    const espn = v.st !== "in" || (!v.es365 && !(v.d5 && v.d5.em)) ? v.es || {} : {};
+    const todo = Object.assign({}, espn, v.es365 || {}, com5 ? Object.assign(do5(st, null, par(d.corners)), cartoes) : {});
     if (v.es365 && v.es365.xg) todo.xg = v.es365.xg;
     const temTempos = com5 && st.first_half;
     const escolha = temTempos ? estado.estPer || "todo" : "todo";
@@ -1732,7 +1705,7 @@
     // lances que o contador/eventos já registraram e a narração ainda não trouxe: entram iguais aos outros
     // (a narração da ESPN, quando chega, completa com o nome do jogador)
     const minVal = (m) => { const x = String(m || "").match(/(\d+)'?\s*(?:\+\s*(\d+))?/); return x ? Number(x[1]) + (Number(x[2]) || 0) / 100 : 0; };
-    const doContador = (v.prov || []).map((e) => ({ k: e.k, l: e.l, j: e.j || "", j2: e.x ? e.x.replace(/^sai /, "") : "", min: e.min, t: e.t, cont: true, fb: e.fb }));
+    const doContador = (v.prov || []).map((e) => ({ k: e.k, l: e.l, j: e.j || "", j2: e.x ? e.x.replace(/^sai /, "") : "", min: e.min, t: e.t, cont: true, fb: e.fb, xg: e.xg }));
     const todos = (v.lances || []).map((e, i) => ({ e, ord: minVal(e.min), seq: i + 1 })).concat(doContador.map((e) => ({ e, ord: minVal(e.min), seq: 1e9 + (e.t || 0) / 1e4 })));
     todos.sort((a, b) => b.ord - a.ord || b.seq - a.seq);
     const narr = todos.length ? (() => {
@@ -3721,10 +3694,14 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-06-3",
+    v: "2026-12-06-4",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["✅", "Jogo encerrado não fica mais \"no intervalo\"", "se você abre o site depois que o jogo acabou, ele já aparece encerrado e com o placar final, em vez de ficar parado e sem números."],
+      ["⚡", "Ao vivo mais leve", "com a bola rolando, tudo vem das duas fontes ao vivo: placar, minuto, gráfico, lances e substituições de uma, estatísticas completas da outra. Menos internet e bateria."],
+      ["🎯", "xG de cada chute", "no lance a lance e no Radar, cada chute mostra a qualidade da chance (xG) quando ela chega."],
+      ["📊", "Estatísticas mais completas", "agora com chutes bloqueados e chutes dentro da área."],
+      ["✅", "Jogo encerrado não fica mais \"no intervalo\"", "se você abre o site depois que o jogo acabou, ele já aparece encerrado e com o placar final."],
+      ["📋", "Escalações", "a provável aparece antes do jogo e é trocada pela oficial quando sai. Durante o jogo, as substituições ficam no Ao vivo."],
     ],
   };
   function mostrarNovidades(forcar) {

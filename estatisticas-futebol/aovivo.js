@@ -499,7 +499,7 @@
     return { em: Date.now(), jog, temporada: se.displayName || "", ano: se.year, tipo: se.type };
   }
   async function atualizarElencos(p) {
-    if (!p.vv || !p.vv.espn || !p.vv.tid) return false;
+    if (!p.vv || !p.vv.espn || !p.vv.tid || !espnPreJogo(p)) return false;
     const lg = p.vv.espn.lg;
     let mudou = false;
     for (const l of ["h", "a"]) {
@@ -549,7 +549,7 @@
   const minBuscando = new Set();
   async function atualizarMinutos(p) {
     const aba = window.App && window.App.abaAberta && window.App.abaAberta();
-    if (aba !== "escalacoes" || !p || !p.vv || !p.vv.elenco || !p.vv.espn) return false;
+    if (aba !== "escalacoes" || !p || !p.vv || !p.vv.elenco || !p.vv.espn || !espnPreJogo(p)) return false;
     const lg = p.vv.espn.lg;
     let mudou = false;
     for (const l of ["h", "a"]) {
@@ -613,23 +613,28 @@
 
   // ---------- ESPN no ao vivo: só quando alguém pede (aba Escalações aberta ou o Radar aberto) ou quando as duas
   // APIs estão fora do ar. O resto do ao vivo (placar, minuto, gráfico, lances, estatísticas, painel) é da API 1 e da API 2.
-  const RADAR_ABERTO = /[?&]radar=1/.test(location.search);
   function apisNoAr() {
     const a1 = !!WORKER5D && (!d5Status.msg || /^ok/.test(d5Status.msg));
     const a2 = !falhou365Em || lista365Em > falhou365Em;
     return a1 || a2;
   }
   const abaDoJogo = () => (window.App && window.App.abaAberta ? window.App.abaAberta() : null);
-  function espnNoVivo(p) {
-    if (!apisNoAr()) return true;
-    if (p !== jogoAberto()) return false;
-    return RADAR_ABERTO || abaDoJogo() === "escalacoes";
+  // ESPN com a bola rolando: só na emergência (API 1 e API 2 fora do ar ao mesmo tempo). O ao vivo é das duas APIs:
+  // placar, minuto, gráfico, lances, cartões e trocas (API 1) e as estatísticas completas (API 2). Nem o Radar
+  // nem a aba Escalações pedem a ESPN durante o jogo
+  function espnNoVivo() {
+    return !apisNoAr();
   }
+  // escalação oficial já carregada (a ESPN só divulga a oficial; antes dela, o site mostra a provável)
+  const temEscalacao = (p) => !!(p && p.vv && p.vv.esc && ((p.vv.esc.h && p.vv.esc.h.jog && p.vv.esc.h.jog.length) || (p.vv.esc.a && p.vv.esc.a.jog && p.vv.esc.a.jog.length)));
+  // pré-jogo: elencos e minutos da temporada (ESPN). Com a bola rolando, só na emergência
+  const espnPreJogo = (p) => !(p && p.vv && p.vv.st === "in") || !apisNoAr();
   async function atualizarDetalhe(p, forcar, minimo) {
     if (!p) return false;
     if (p.vv && p.vv.st === "in" && !espnNoVivo(p)) return false;
-    // antes do jogo, a narração só serve para as escalações; depois, o jogo aberto pega o resumo final uma vez
-    if (p.vv && p.vv.st === "pre" && apisNoAr() && abaDoJogo() !== "escalacoes") return false;
+    // antes do jogo, o resumo da ESPN só serve para as escalações: busca com a aba Escalações aberta e para quando
+    // a oficial sai. Depois do fim, o jogo aberto pega o resumo final uma vez
+    if (p.vv && p.vv.st === "pre" && apisNoAr() && (abaDoJogo() !== "escalacoes" || temEscalacao(p))) return false;
     if (p.vv && p.vv.st === "post" && apisNoAr() && p !== jogoAberto()) return false;
     const chave = p.vv.espn.code + ":" + p.vv.espn.id;
     const ultimo = ultimoDetalhe.get(chave) || 0;
@@ -719,7 +724,8 @@
   const num365 = (v) => { const m = String(v == null ? "" : v).replace(",", ".").match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
   const EST_365 = { "Gols esperados (xG)": "xg", "Ataque": "atk", "Chances perigosas criadas": "cp", "Posse de Bola": "posse", "Total de chutes": "chutes",
     "Chutes no gol": "alvo", "Escanteios": "esc", "Trave": "trave", "Faltas": "faltas", "Cartões amarelos": "amarelos", "Cartões vermelhos": "vermelhos",
-    "Impedimentos": "imped", "Defesas do goleiro": "defesas", "Total de passes": "passes" };
+    "Impedimentos": "imped", "Defesas do goleiro": "defesas", "Total de passes": "passes",
+    "Chutes bloqueados": "bloq", "Chutes dentro da área": "dentro" };
   function chaveSessao(gid, tipo) { return "sb365" + (tipo || "") + "_" + gid; }
   function lerSessao(gid, tipo) { try { return JSON.parse(sessionStorage.getItem(chaveSessao(gid, tipo)) || "null"); } catch (e) { return null; } }
   // cópia na aba (para recarregar sem perder o jogo). Grava no máximo a cada 20 s por jogo, e o que não é
@@ -811,7 +817,7 @@
     let xgMudou = false;
     if (xgT && s) {
       if (!vv.xgIniK) vv.xgIniK = chaveSlot(s); // daqui para trás quem completa é o servidor
-      if (vv.xgUlt) [0, 1].forEach((i) => { const d = Math.round((xgT[i] - vv.xgUlt[i]) * 100) / 100; if (d > 0 && somarXgVivo(vv, i ? "a" : "h", d, s)) xgMudou = true; });
+      if (vv.xgUlt) [0, 1].forEach((i) => { const d = Math.round((xgT[i] - vv.xgUlt[i]) * 100) / 100; if (d > 0 && somarXgVivo(vv, i ? "a" : "h", d, s, p)) xgMudou = true; });
       vv.xgUlt = xgT;
     }
     const num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
@@ -899,11 +905,11 @@
     }
     return melhor;
   }
-  function somarXgVivo(vv, l, dxg, sl) {
+  function somarXgVivo(vv, l, dxg, sl, p) {
     if (!(dxg > 0) || dxg > 3 || !sl) return false;
     const xg = (vv.xgVivo = vv.xgVivo || { h: {}, a: {} });
     const chute = chuteDoXg(vv, l, minutoDe(sl), true);
-    if (chute) chute.xgOk = true;
+    if (chute) { chute.xgOk = true; chute.xg = Math.round(((chute.xg || 0) + dxg) * 100) / 100; if (p) conferirRapidos(p); }
     const k = chute ? chaveMin(chute.per, chute.m) : chaveSlot(sl);
     xg[l][k] = Math.round(((xg[l][k] || 0) + dxg) * 100) / 100;
     return true;
@@ -1151,7 +1157,7 @@
         pr.slots.forEach((s, j) => { if (s.per !== x.per) return; const d = Math.abs(s.b + s.ad - x.m); if (d < dif) { dif = d; melhor = j; } });
         i = melhor >= 0 ? melhor : Math.max(atual, 0);
       }
-      return { i, l: x.l, k: x.k, j: x.j || "", x: x.x || "", min: x.r + "'", prov: true, t: x.t, fb: x.k === "fora" || undefined };
+      return { i, l: x.l, k: x.k, j: x.j || "", x: x.x || "", min: x.r + "'", prov: true, t: x.t, fb: x.k === "fora" || undefined, xg: x.xg };
     }) : null;
     // medidor: quanto o contador chegou antes da narração (positivo = contador primeiro)
     const cor = rap.corrida || [];
