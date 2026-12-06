@@ -3721,15 +3721,10 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-06",
+    v: "2026-12-06-2",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["📈", "Gráfico de pressão mais fiel", "as barras continuam mexendo na hora, e um ou dois minutos depois cada minuto ganha mais detalhe: a qualidade de cada chute (xG) e quem ficou com a bola."],
-      ["⚽", "Posse nos últimos 10 minutos", "embaixo do gráfico, para ver quem está mandando no jogo agora."],
-      ["⏱️", "Ao vivo abre mais rápido", "o gráfico aparece logo ao abrir o painel ou o jogo."],
-      ["✅", "Jogos encerrados no lugar certo", "jogo que já acabou não fica mais preso como \"ao vivo\", e o placar final aparece certo."],
-      ["📋", "Painel Ao vivo mais limpo", "jogos sem dados ficam no fim da lista, e o gráfico não sai da tela no apito final."],
-      ["💡", "Destaques do dia", "favoritos, valor nas odds e gols esperados mostram só jogos que ainda vão começar."],
+      ["⏱️", "Gráfico sempre no minuto certo", "a barra do minuto atual acompanha o jogo direto, inclusive quando você sai do app e volta: não precisa mais recarregar a página."],
     ],
   };
   function mostrarNovidades(forcar) {

@@ -1431,6 +1431,9 @@
       }
       vv.d5St = Object.assign(est, { em: agora });
       aplicarStatus5d(p);
+      // a barra do minuto atual anda com o relógio da API 1 (antes só andava com a ESPN ou a API 2; com o app
+      // minimizado e de volta, o gráfico ficava parado no minuto antigo até recarregar)
+      if (vv.pr) { const a0 = vv.pr.atual; recalcularAtual(p); if (vv.pr.atual !== a0) mudou = true; }
       if (antes !== [p.s, vv.min, vv.st].join("|")) mudou = true;
     }
     // placar: a 5Dollar é a principal (a ESPN não sobrescreve enquanto ela estiver em dia)
