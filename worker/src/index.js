@@ -301,7 +301,8 @@ export class AoVivo {
 
 // ---------- 365Scores em segundo plano: a cada minuto (despertador), uma "foto" dos ataques, passes e xG de cada jogo
 // ao vivo das competições do site. Com ela o site desenha o gráfico do 365Scores desde o 1º minuto, mesmo
-// abrindo o jogo no meio. A API é pública (sem chave). Um pedido pela lista + 1 por jogo (no máximo 40 por minuto).
+// abrindo o jogo no meio. A API é pública (sem chave). Um pedido pela lista dos jogos rolando + 1 por jogo (no máximo
+// 40 por minuto, contando os que acabaram de sair da lista e são conferidos para guardar o placar final).
 //   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f], xg: [c, f] }, ... } }
 //   /h365?vivos=1                         -> { ok, jogos: [ ...os de cima, só os que estão rolando ] }
 //   /h365?d=<data ISO>&h=<mandante>&a=<visitante> -> o jogo guardado daquele dia com esses times (jogos encerrados)
@@ -330,8 +331,8 @@ export class Coletor365 {
     if (url.pathname === "/c365") { await this.coletar().catch((e) => { this.erro = String(e && e.message || e); }); return new Response("ok"); }
     const json = (o, seg = 30) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${seg}` } });
     // o objeto pode ser reiniciado pela Cloudflare entre um minuto e outro: a lista dos jogos rolando fica guardada
-    if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.em = v.em || 0; } }
-    if (url.searchParams.has("diag")) return json({ em: new Date(this.em).toISOString(), erro: this.erro, vivos: this.vivos.length, naMemoria: this.hist.size }, 0);
+    if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.pend = v.pend || []; this.em = v.em || 0; } }
+    if (url.searchParams.has("diag")) return json({ em: new Date(this.em).toISOString(), erro: this.erro, vivos: this.vivos.length, conferindoFim: (this.pend || []).length, naMemoria: this.hist.size }, 0);
     if (url.searchParams.has("fins")) { if (!this.fins) this.fins = (await this.state.storage.get("fins")) || []; return json({ ok: 1, jogos: this.fins }, 0); }
     if (url.searchParams.has("d")) return json(await this.porTimes(url.searchParams.get("d"), url.searchParams.get("h"), url.searchParams.get("a")), 300);
     if (url.searchParams.has("vivos")) {
@@ -351,29 +352,44 @@ export class Coletor365 {
     return h || null;
   }
   async coletar() {
-    const lista = await json365(`games/current/?${Q365}&sports=1`);
+    // só os jogos rolando (lista completa, sem o teto de 100 jogos da "games/current", que nos dias cheios
+    // deixava jogos ao vivo das nossas ligas de fora)
+    const lista = await json365(`games/allscores/?${Q365}&sports=1&onlyLiveGames=true`);
     if (!lista || !Array.isArray(lista.games)) { this.erro = "365Scores não respondeu a lista"; return; }
+    if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.pend = v.pend || []; this.em = v.em || 0; } }
     const vivos = lista.games.filter((g) => g.statusGroup === 3 && COMP365.has(g.competitionId));
+    const agoraIds = new Set(vivos.map((g) => g.id));
+    // quem estava rolando e saiu da lista: pergunta o resultado dele (até 3 tentativas, 8 jogos por minuto)
+    const pend = (this.pend || []).filter((x) => !agoraIds.has(x.id));
+    for (const id of this.vivos || []) if (!agoraIds.has(id) && !pend.some((x) => x.id === id)) pend.push({ id, n: 0 });
     this.vivos = vivos.map((g) => g.id);
-    // encerrados (Fim, Adiado, Cancelado): guardados por 12 h. A lista do 365Scores tem só 100 jogos e o jogo
-    // que acabou sai dela logo nos dias cheios; aqui ele fica, e o site fecha o placar de quem abriu depois do fim
+    // encerrados (Fim, Adiado, Cancelado): guardados por 12 h; o site fecha o placar de quem abriu depois do fim
     if (!this.fins) this.fins = (await this.state.storage.get("fins")) || [];
     let finsMudou = false;
-    for (const g of lista.games) {
-      if (g.statusGroup !== 4 || !COMP365.has(g.competitionId) || this.fins.some((x) => x.id === g.id)) continue;
+    const conferir = pend.slice(0, 8);
+    await Promise.all(conferir.map(async (x) => {
+      x.n++;
+      const r = await json365(`game/stats/?${Q365}&games=${x.id}`);
+      const g = r && (r.games || [])[0];
+      if (!g) return;
+      if (g.statusGroup === 3) { x.n = 9; return; } // voltou a rolar: a lista do próximo minuto cuida
+      if (g.statusGroup !== 4) return;
+      x.n = 9;
+      if (this.fins.some((f) => f.id === g.id)) return;
       const hc = g.homeCompetitor || {}, ac = g.awayCompetitor || {};
       this.fins.push({ id: g.id, h: hc.name, a: ac.name, ko: g.startTime, gh: hc.score, ga: ac.score, st: g.statusText || "", em: Date.now(), fonte: "365" });
       finsMudou = true;
-    }
+    }));
+    this.pend = pend.filter((x) => x.n < 3);
     if (finsMudou || this.fins.some((x) => Date.now() - x.em > 12 * 3600e3)) {
       this.fins = this.fins.filter((x) => Date.now() - x.em < 12 * 3600e3);
       await this.state.storage.put("fins", this.fins);
     }
     // quem foi lido há mais tempo vai primeiro (com mais de 40 jogos rolando, cada um é lido a cada 1–2 min)
-    const fila = vivos.filter((g) => per365(g.statusText)).sort((x, y) => (this.vistos.get(x.id) || 0) - (this.vistos.get(y.id) || 0)).slice(0, MAX365);
+    const fila = vivos.filter((g) => per365(g.statusText)).sort((x, y) => (this.vistos.get(x.id) || 0) - (this.vistos.get(y.id) || 0)).slice(0, MAX365 - conferir.length);
     await Promise.all(fila.map((g) => this.lerJogo(g).catch(() => {})));
     this.em = Date.now(); this.erro = "";
-    await this.state.storage.put("vivos", { ids: this.vivos, em: this.em });
+    await this.state.storage.put("vivos", { ids: this.vivos, pend: this.pend, em: this.em });
     // faxina 1 vez por hora: jogos com mais de 3 dias saem do armazenamento
     if (Date.now() - (this.faxinaEm || 0) > 3600e3) {
       this.faxinaEm = Date.now();
