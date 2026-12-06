@@ -661,7 +661,10 @@
   let falhou365Em = 0;
   async function jogos365(validade) {
     if (lista365 && Date.now() - lista365Em < (validade || 90000)) return lista365;
-    const r = await buscarJSON(`${S365}games/current/?${Q365}&sports=1`);
+    // só os jogos rolando (lista completa). A "games/current" para em 100 jogos e, nos dias cheios, deixava
+    // jogos ao vivo de fora (ex.: Osasuna x Elche sem as estatísticas do 365Scores). O fim de cada jogo ligado
+    // vem do pedido de estatísticas dele; o de quem abriu depois do fim vem do servidor (/fins)
+    const r = await buscarJSON(`${S365}games/allscores/?${Q365}&sports=1&onlyLiveGames=true`);
     if (r && r.games) { lista365 = r.games; lista365Em = Date.now(); } else falhou365Em = Date.now();
     return lista365;
   }
