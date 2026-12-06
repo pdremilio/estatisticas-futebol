@@ -75,6 +75,8 @@ h3 { font-size: 17px; }
 
 main { max-width: 1320px; margin: 0 auto; padding: 18px 20px 40px; outline: none; }
 .rodape { max-width: 1320px; margin: 0 auto; padding: 0 20px 28px; color: var(--tinta-3); font-size: 12.5px; }
+.rodape a { color: var(--tinta-2); }
+.quando .aguarda { font-size: 11px; font-weight: 600; color: var(--tinta-3); }
 
 /* ---------------------------------------------------------------- blocos comuns */
 .painel { background: var(--superficie); border: 1px solid var(--linha); border-radius: var(--raio-g); box-shadow: var(--sombra); }

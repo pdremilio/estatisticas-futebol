@@ -1,14 +1,11 @@
-/* ScanBall — modo ao vivo com dados públicos da ESPN (sem chave, sem servidor). PÁGINA DE TESTE.
- * O navegador de quem abre o site busca:
- *   - o placar das ligas com jogo na janela (a cada 20 s): minuto, placar e situação na lista de jogos;
- *   - o detalhe do jogo aberto: estatísticas, lances, escalações e a narração lance a lance,
- *     que vira o gráfico de pressão (uma barra por minuto);
- *   - na aba "Ao vivo" do topo: o detalhe de TODOS os jogos rolando, para o painel;
- *   - na aba Escalações: os números de cada jogador na temporada (elenco do time na ESPN).
- * Medido em 04/11/2026 (66 lances da Champions): a narração da ESPN chega de 45 s a 2 min depois do lance (mediana 76 s).
- * O atraso é da fonte, não do site.
- * Para desligar: window.SB_CONFIG.espn = false (config.js).
- * Atenção: a API da ESPN não é oficial nem documentada; pode mudar sem aviso.
+/* ScanBall — ao vivo.
+ * API 1 (5DollarFootballAPI, pelo servidor do ScanBall na Cloudflare, a cada 8 s): a principal. Placar, minuto, lances
+ *   (gol, chute, escanteio, cartão, substituição) e ataques perigosos: é ela que mexe as barras do gráfico na hora.
+ * API 2 (365Scores, direto do navegador): cuida sozinha dos jogos que a API 1 não tem (ex.: copas) e, nos outros,
+ *   refina o gráfico com 1 a 2 min de atraso (passes do minuto e xG de cada chute). Também encerra os jogos que a
+ *   foto do robô ainda dá como rolando. O xG do painel vem dela.
+ * ESPN: só nas tarefas de pré e pós-jogo (escalações, narração de jogos encerrados) e de reserva se as duas APIs caírem.
+ * Para desligar o ao vivo: window.SB_CONFIG.espn = false (config.js).
  */
 (function () {
   "use strict";
@@ -751,8 +748,9 @@
     if (!p || !p.vv || !p.vv.espn || p.vv.st !== "in") return false;
     const ch = p.vv.espn.code + ":" + p.vv.espn.id;
     const modo = modoDe(p), reserva = modo === "365";
-    // com a 5Dollar como principal, o 365Scores só entra com o xG: a cada 30 s basta
-    if (!forcar && Date.now() - (ultimo365.get(ch) || 0) < (reserva ? CICLO_365 : 30000) - 500) return false;
+    // gráfico unificado: a API 1 dá a velocidade e o 365Scores refina (passes do minuto e xG de cada chute),
+    // então no jogo aberto ele é lido no ritmo rápido mesmo com a API 1 em dia
+    if (!forcar && Date.now() - (ultimo365.get(ch) || 0) < CICLO_365 - 500) return false;
     ultimo365.set(ch, Date.now());
     const gid = await idDo365(p);
     if (!gid) return false;
@@ -808,12 +806,20 @@
       }
       if (!pas.ult || String(pas.ult) !== String(tp)) { pas.ult = tp; gravarSessao(gid, pas, "p"); }
     }
+    // xG ao vivo: o que subiu desde a última leitura vai para o chute que o gerou (no minuto dele)
+    const xgT = es.xg && es.xg[0] != null && es.xg[1] != null ? [es.xg[0], es.xg[1]] : null;
+    let xgMudou = false;
+    if (xgT && s) {
+      if (!vv.xgIniK) vv.xgIniK = chaveSlot(s); // daqui para trás quem completa é o servidor
+      if (vv.xgUlt) [0, 1].forEach((i) => { const d = Math.round((xgT[i] - vv.xgUlt[i]) * 100) / 100; if (d > 0 && somarXgVivo(vv, i ? "a" : "h", d, s)) xgMudou = true; });
+      vv.xgUlt = xgT;
+    }
     const num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
     const gh = num((g.homeCompetitor || {}).score), ga = num((g.awayCompetitor || {}).score);
     const rapMudou = contarFonte(p, "365", { gol: gh != null && ga != null ? [gh, ga] : null, alvo: es.alvo, chutes: es.chutes, trave: es.trave, esc: es.esc }, s, !reserva);
     const esq = garantirGrafico(p);
     if (p === jogoAberto()) historico365(p).then((m) => { if (m) { garantirGrafico(p); pedirRedesenho(); } }).catch(() => {});
-    return statusMudou || rapMudou || esq || antes !== JSON.stringify([vv.es365, vv.atk && vv.atk.ult, vv.pas && vv.pas.ult]);
+    return statusMudou || rapMudou || esq || xgMudou || antes !== JSON.stringify([vv.es365, vv.atk && vv.atk.ult, vv.pas && vv.pas.ult]);
   }
   // ---------- 365Scores em segundo plano: o servidor guarda uma foto por minuto (ataques e passes) de todos os jogos
   // das competições do site. Abriu o jogo no meio? Os minutos de antes vêm de lá; daqui para frente conta aqui (a cada ~6 s).
@@ -834,15 +840,19 @@
       if (sl) lista.push({ k: chaveSlot(sl), o: ordemK(chaveSlot(sl)), f: m[ch] });
     }
     lista.sort((x, y) => x.o - y.o);
-    const out = { at: { h: {}, a: {} }, pa: { h: {}, a: {} } };
-    for (const q of ["at", "pa"]) {
+    const out = { at: { h: {}, a: {} }, pa: { h: {}, a: {} }, xg: { h: {}, a: {} } };
+    const LIMITE = { at: 40, pa: 200, xg: 3 };
+    for (const q of ["at", "pa", "xg"]) {
       let ant = null;
       for (const x of lista) {
         const v = x.f[q];
         if (!v) continue;
         // 1ª foto: só vale do zero se for do comecinho do jogo (o servidor pode ter começado a olhar no meio)
         const base = ant || (x.o <= 1003 ? [0, 0] : null);
-        if (base) [0, 1].forEach((i) => { const d = v[i] - base[i]; if (d > 0 && d < (q === "at" ? 40 : 200)) out[q][i ? "a" : "h"][x.k] = (out[q][i ? "a" : "h"][x.k] || 0) + d; });
+        if (base) [0, 1].forEach((i) => {
+          const d = q === "xg" ? Math.round((v[i] - base[i]) * 100) / 100 : v[i] - base[i];
+          if (d > 0 && d < LIMITE[q]) out[q][i ? "a" : "h"][x.k] = Math.round(((out[q][i ? "a" : "h"][x.k] || 0) + d) * 100) / 100;
+        });
         ant = v;
       }
     }
@@ -868,8 +878,50 @@
       }
       if (mudou) { alvo.temHist = true; if (q === "at") vv.temAtk = true; else vv.temPas = true; }
     }
+    // xG por minuto guardado pelo servidor (vale para os minutos antes de este navegador começar a contar)
+    const xgH = JSON.stringify(m.xg);
+    if (xgH !== JSON.stringify(vv.xgHist || null) && (Object.keys(m.xg.h).length || Object.keys(m.xg.a).length)) { vv.xgHist = m.xg; mudou = true; }
     if (mudou) vv.h365 = { n: Object.keys(j.m).length, em: Date.now() };
     return mudou;
+  }
+  // ---------- xG no gráfico (365Scores): o 365Scores publica o xG com 1 a 2 min de atraso. O xG que entra vai
+  // para o chute mais recente daquele time (até 4 min antes) que a API 1 (ou a 2) já contou: assim o chute
+  // ganha o peso da qualidade dele no minuto certo, sem virar outro chute. Sem chute por perto: fica no minuto lido.
+  const TIPOS_CHUTE = { gol: 1, alvo: 1, fora: 1, bloq: 1, trave: 1 };
+  const chaveMin = (per, m) => per + ":" + (m > LIM[per] ? LIM[per] : m) + ":" + (m > LIM[per] ? m - LIM[per] : 0);
+  function chuteDoXg(vv, l, me, marcar) {
+    let melhor = null;
+    for (const x of (vv.rap && vv.rap.pend) || []) {
+      if (x.l !== l || !TIPOS_CHUTE[x.k] || (marcar && x.xgOk)) continue;
+      const d = valMin(me) - valMin(x);
+      if (d < 0 || d > 4 || (x.per !== me.per && d > 1)) continue;
+      if (!melhor || valMin(x) > valMin(melhor) || (valMin(x) === valMin(melhor) && x.t > melhor.t)) melhor = x;
+    }
+    return melhor;
+  }
+  function somarXgVivo(vv, l, dxg, sl) {
+    if (!(dxg > 0) || dxg > 3 || !sl) return false;
+    const xg = (vv.xgVivo = vv.xgVivo || { h: {}, a: {} });
+    const chute = chuteDoXg(vv, l, minutoDe(sl), true);
+    if (chute) chute.xgOk = true;
+    const k = chute ? chaveMin(chute.per, chute.m) : chaveSlot(sl);
+    xg[l][k] = Math.round(((xg[l][k] || 0) + dxg) * 100) / 100;
+    return true;
+  }
+  // xG de cada minuto do gráfico: o do servidor (antes de este navegador começar a contar) + o contado aqui
+  function xgMin(vv) {
+    if (!vv || (!vv.xgHist && !vv.xgVivo)) return null;
+    const out = { h: {}, a: {} }, ini = vv.xgIniK ? ordemK(vv.xgIniK) : 1e9;
+    const somar = (l, k, v) => { out[l][k] = Math.round(((out[l][k] || 0) + v) * 100) / 100; };
+    for (const l of ["h", "a"]) {
+      for (const k in (vv.xgHist && vv.xgHist[l]) || {}) {
+        if (ordemK(k) >= ini) continue;
+        const [per, b, ad] = k.split(":").map(Number), chute = chuteDoXg(vv, l, { per, m: b + (ad || 0) }, false);
+        somar(l, chute ? chaveMin(chute.per, chute.m) : k, vv.xgHist[l][k]);
+      }
+      for (const k in (vv.xgVivo && vv.xgVivo[l]) || {}) somar(l, k, vv.xgVivo[l][k]);
+    }
+    return out;
   }
   // jogo encerrado sem os ataques da API 1 (ex.: copas): o gráfico usa as fotos do 365Scores guardadas pelo servidor,
   // achadas pelo dia e pelos nomes dos times
@@ -903,8 +955,6 @@
   // de verdade (com jogador e minuto exato). O site também mede quantos segundos o contador chegou antes.
   const COMPAT_CHUTE = { alvo: 1, trave: 1, fora: 1, bloq: 1 };
   const combina = (kp, kn) => kp === kn || (kp === "fora" && kn === "bloq") || (COMPAT_CHUTE[kp] && COMPAT_CHUTE[kn]) || (kp === "vermelho" && kn === "2amarelo");
-  // lances da narração que "baixam" um lance do contador (chutes, escanteios, gols, cartões, substituições)
-  const CONTAVEIS = { gol: 1, alvo: 1, trave: 1, fora: 1, bloq: 1, esc: 1, amarelo: 1, vermelho: 1, "2amarelo": 1, sub: 1 };
   const minutoDe = (sl) => (sl ? { per: sl.per, m: sl.b + sl.ad } : null);
   const perto = (a, b) => a && b && Math.abs(a.m - b.m) <= 3 && (a.per === b.per || Math.abs(a.m - b.m) <= 1);
   // os lances contados ficam só na memória desta página: abriu ou recarregou o jogo, tudo é remontado do
@@ -918,7 +968,6 @@
   // contadores de uma FONTE (365Scores ou 5DollarFootballAPI): quando sobem, viram lance provisório.
   // cur = { gol: placar, alvo: chutes no gol, chutes: total de chutes OU fora: chutes para fora, trave, esc }
   // Se as duas fontes registram o mesmo lance, ele vale uma vez só, e o site anota qual chegou primeiro.
-  const NOME_FONTE = { "365": "API 2", "5d": "API 1" };
   function anotarBuraco(rap, de, ate) {
     const v = (x) => x.per * 1000 + x.m;
     rap.buracos = rap.buracos || [];
@@ -1147,17 +1196,11 @@
   // quem manda no ao vivo deste jogo: "5d" (5Dollar em dia), "365" (reserva: 5Dollar sem dados há 2 min,
   // ou sem 5Dollar ligada) ou "espera" (acabou de abrir, esperando a 1ª resposta da 5Dollar)
   const RESERVA_MS = 120000;
-  // fonte do gráfico: "5d" (5Dollar), "365" (365Scores) ou "espera".
-  // O visitante pode escolher em "Informações técnicas" (window.SB_FONTE_GRAF, vale para todos os jogos) ou trocar
-  // só neste jogo no próprio gráfico (vv.verFonte, para comparar). No automático vale a 5Dollar e, sem ela, o 365Scores.
+  // quem move o gráfico: "5d" (API 1, a mais rápida), "365" (API 2, quando a API 1 não tem o jogo) ou "espera".
+  // Com a API 1 no comando, a API 2 continua refinando as barras (passes do minuto e xG de cada chute).
   function modoDe(p) {
     const vv = p && p.vv;
     if (vv && (vv.passado || vv.st === "post")) return vv.d5 && vv.d5.at ? "5d" : "365";
-    if (vv && vv.verFonte === "365") return "365";
-    if (vv && vv.verFonte === "5d" && vv.d5 && vv.d5.em) return "5d";
-    const pref = window.SB_FONTE_GRAF || "auto";
-    if (pref === "365") return "365";
-    if (pref === "5d") return vv && vv.d5 && vv.d5.em ? "5d" : "espera";
     const m = modoAuto(p);
     // jogo que nem está na lista ao vivo da 5Dollar (ex.: copas): não adianta esperar 2 min, o 365Scores entra já
     if (m === "espera" && vv && vv.d5 && vv.d5.semJogo) return "365";
@@ -1227,7 +1270,7 @@
   // dele pela 5Dollar. A ESPN entra depois só com nomes, narração e escalações.
   let ligar5dEm = 0;
   async function ligarPelo5d() {
-    if (!WORKER5D || dados.fonte !== "espn" || Date.now() - ligar5dEm < 30000) return false;
+    if (!WORKER5D || dados.fonte !== "espn" || Date.now() - ligar5dEm < 10000) return false;
     const lista = await listaDoWorker();
     if (!lista || !lista.length) return false; // falhou ou vazia: tenta de novo no próximo ciclo
     ligar5dEm = Date.now();
@@ -1280,21 +1323,26 @@
     }
     return mudou;
   }
-  // jogos que a API 1 não tem (ex.: copas): o 365Scores liga o ao vivo e cuida do placar, minuto e fim
+  // jogos que a API 1 não tem (ex.: copas): o 365Scores liga o ao vivo e cuida do placar, minuto e fim.
+  // Também ENCERRA os jogos que a foto do robô ainda dá como rolando (ou nem começados) mas que já acabaram:
+  // a lista do 365Scores traz os jogos que terminaram há pouco, com o placar final.
   let ligar365Em = 0;
+  const statusFoto = (p) => (p._orig ? p._orig.s : p.s);
+  const rolandoNaFoto = (p) => /IN_PLAY|PAUSED|LIVE|AGUARDANDO/.test(statusFoto(p));
   async function ligarPelo365() {
     const agora = Date.now(), T = dados.times || {}, nome = (id) => [(T[id] || {}).n, (T[id] || {}).c, (T[id] || {}).t].join(" ");
     const cands = [], vivos365 = [];
     for (const code of codigos()) for (const p of ((dados.competicoes[code] || {}).partidas || [])) {
       if (p.vv && p.vv.st === "in" && p.vv.espn) { if (!(p.vv.d5St && agora - p.vv.d5St.em < 45000)) vivos365.push(p); continue; }
       if ((p.vv && (p.vv.fimEspn || p.vv.d5Fim || p.vv.fim365)) || /FINISHED|POSTPONED|CANCELLED|SUSPENDED/.test(p.s) || !p.h || !p.a || !p.i) continue;
-      const q = Date.parse(p.d);
-      if (!(q - agora < 15 * 60e3 && agora - q < 4 * 3600e3)) continue;
-      cands.push({ code, p, q, th: tokens(nome(p.h)), ta: tokens(nome(p.a)) });
+      const q = Date.parse(p.d), foto = rolandoNaFoto(p);
+      // rolando na foto do robô: acompanha por até 12 h (o robô pode atrasar); senão, até 4 h depois do início
+      if (!(q - agora < 15 * 60e3 && agora - q < (foto ? 12 : 4) * 3600e3)) continue;
+      cands.push({ code, p, q, foto, th: tokens(nome(p.h)), ta: tokens(nome(p.a)) });
     }
     if (!cands.length && !vivos365.length) return false;
     // espera um pouco a API 1 ligar os jogos dela primeiro (ela é a principal); a lista do 365 vale 45 s
-    if (!vivos365.length && agora - ligar365Em < 30000) return false;
+    if (!vivos365.length && agora - ligar365Em < 15000) return false;
     ligar365Em = agora;
     const lista = await jogos365(45000);
     if (!lista) return false;
@@ -1307,10 +1355,14 @@
     // todos os pares possíveis com nota; casa do melhor para o pior (cada jogo de cada lado uma vez só)
     const usados = new Set(par365.values()), pares = [];
     for (const g of lista) {
-      if (g.statusGroup !== 3 || usados.has(g.id)) continue;
+      const fim = g.statusGroup === 4;
+      if ((g.statusGroup !== 3 && !fim) || usados.has(g.id)) continue;
       const hc = g.homeCompetitor || {}, ac = g.awayCompetitor || {};
       const gh = tokens(hc.name + " " + (hc.shortName || "") + " " + (hc.symbolicName || "")), ga = tokens(ac.name + " " + (ac.shortName || "") + " " + (ac.symbolicName || ""));
       for (const c of cands) {
+        // jogo já encerrado no 365Scores: só para fechar o que a foto do robô dá como rolando, ou o que já devia
+        // ter acabado (começou há mais de 100 min e a foto nem viu começar)
+        if (fim && !c.foto && !(agora - c.q > 100 * 60e3)) continue;
         const dif = Math.abs(Date.parse(g.startTime) - c.q);
         if (!(dif <= 3 * 3600e3)) continue;
         const sh = parecido(c.th, gh), sa = parecido(c.ta, ga);
@@ -1332,8 +1384,30 @@
       p.semEspn = false;
       par365.set(chaveJogo(p), melhor.id);
       usados.add(melhor.id);
-      aplicarStatus365(p, melhor);
-      vv.st = "in";
+      if (melhor.statusGroup === 4) {
+        // encerrado: placar final do 365Scores (o gráfico do jogo é montado quando alguém abrir)
+        if (p.s === "AGUARDANDO") p.s = "IN_PLAY";
+        aplicarStatus365(p, melhor);
+        if (p.s === "IN_PLAY") { p.s = "FINISHED"; vv.st = "post"; vv.min = ""; vv.fim365 = true; }
+      } else {
+        aplicarStatus365(p, melhor);
+        vv.st = "in";
+      }
+      mudou = true;
+    }
+    return mudou;
+  }
+  // jogo que a foto do robô dá como rolando, sem nenhuma API com ele, e que pelo horário já devia ter acabado
+  // (começou há mais de 2h15): sai do "Ao vivo" e fica "aguardando resultado" até o robô confirmar
+  function marcarSemResultado() {
+    const agora = Date.now();
+    let mudou = false;
+    for (const code of codigos()) for (const p of ((dados.competicoes[code] || {}).partidas || [])) {
+      if (p.s !== "IN_PLAY" && p.s !== "PAUSED" && p.s !== "LIVE") continue;
+      if (p.vv && p.vv.espn && (p.vv.st === "in" || p.vv.st === "post")) continue; // alguma API está cuidando
+      if (!(agora - Date.parse(p.d) > 135 * 60e3)) continue;
+      if (!p._orig) p._orig = { s: p.s, fh: p.fh, fa: p.fa, hh: p.hh, ha: p.ha };
+      p.s = "AGUARDANDO";
       mudou = true;
     }
     return mudou;
@@ -1731,8 +1805,9 @@
           return m1 || m2;
         }).catch(() => m1));
       if (buscas.length) proximo = CICLO_VIVO;
-      await ligando; // rápido (listas pequenas e guardadas); se as duas APIs falharem, a ESPN entra já neste ciclo
+      if (await ligando) mudou = true; // rápido (listas pequenas e guardadas); se as duas APIs falharem, a ESPN entra já neste ciclo
       if (meu !== geracao) return;
+      if (apisNoAr() && marcarSemResultado()) mudou = true;
       if (buscas.length && !apisNoAr()) {
         const placares = await Promise.all(buscas.map(([code, dia]) => buscarJSON(`${BASE}${lgDe(code)}/scoreboard?dates=${dia}`).then((r) => [code, r])));
         if (meu !== geracao) return;
@@ -1830,6 +1905,8 @@
   window.AoVivo = {
     ligado: LIGADO, iniciar, indisponivel: () => indisponivel,
     d5EmDia: () => (WORKER5D ? Date.now() - lista5WEm < 60000 : d5Status.msg === "ok" && Date.now() - d5Status.em < 60000), _slotKey: (s) => chaveSlot(s), _estado: () => ({ rodando, inicioCiclo, falhasSeguidas }), _ciclo: () => ciclo(), _lerDetalhe: lerDetalhe, _lerElenco: lerElenco, _slotDe: slotDe, d5Status, servidor5d: !!WORKER5D, modoDe, graficoPassado, carregarEncerrado, carregarEscalacoes,
-    _aplicarPlacar: (code, ev, d) => { dados = d || dados; return aplicarPlacar(code, ev); },
+    _aplicarPlacar: (code, ev, d) => { dados = d || dados; return aplicarPlacar(code, ev); }, xgMin,
   };
+  // já pede a lista ao vivo do servidor enquanto o resto do site carrega: quando o ao vivo começar, o dado já chegou
+  if (LIGADO && WORKER5D && !document.hidden) listaDoWorker().catch(() => {});
 })();

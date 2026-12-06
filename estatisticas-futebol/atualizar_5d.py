@@ -6,7 +6,9 @@ Roda no GitHub Actions depois do atualizar_b5.py. A chave fica no cofre de segre
 
 Cuidados com o limite (plano Pro: 10 pedidos por minuto, por conta):
 - espera ~6,5 s entre um pedido e outro e faz no máximo MAX_PEDIDOS por execução;
-- não roda enquanto houver jogo ao vivo (para não disputar o limite com o ao vivo do site);
+- com jogo ao vivo, roda DEVAGAR: 1 pedido a cada 75 s e no máximo 6 por execução (o servidor do ao vivo usa no
+  máximo 9 dos 10 pedidos por minuto; o robô fica com a sobra e nunca atrapalha o gráfico). Primeiro as odds dos
+  jogos que começam mais cedo, depois os números dos times que acabaram de jogar;
 - guarda tudo no cache5d.json: a cada execução só busca os jogos novos.
 
 Saída: extra5d.js  ->  window.EXTRA5D = { gerado_em, campos, comps: { code: { id_time: { g, c, f } } }, odds: { code: { id_jogo: {...} } } }
@@ -14,8 +16,8 @@ cada g/c/f é uma lista com as somas na ordem de CAMPOS (g = geral, c = em casa,
 
 Odds (plano Pro: bet365): 1X2 de todos os jogos dos próximos 7 dias numa lista por liga (a cada 3 h), e para os jogos
 das próximas ~26 h também over/under 2,5 e ambas marcam (um pedido por jogo, poucos por execução).
-São odds de PRÉ-JOGO: com qualquer jogo rolando o robô não faz nenhum pedido à 5Dollar (o limite fica todo para o
-ao vivo do site), e perto do próximo início ele para de pedir antes de a bola rolar.
+São odds de PRÉ-JOGO: com jogo rolando o robô pede bem devagar (sobra do limite), e sem jogo rolando ele para de
+pedir 1,5 min antes do próximo início.
 """
 import json
 import os
@@ -33,6 +35,9 @@ CHAVE = os.environ.get("FIVE_DOLLAR_KEY", "").strip()
 MAX_PEDIDOS = int(os.environ.get("D5_MAX_PEDIDOS", "60"))
 MAX_ODDS_JOGO = int(os.environ.get("D5_MAX_ODDS_JOGO", "12"))   # pedidos de odds completas (over/ambas) por execução
 ESPERA = float(os.environ.get("D5_ESPERA", "6.5"))
+# com jogo ao vivo: bem devagar, só com a sobra do limite da conta (o ao vivo do site vem antes)
+ESPERA_VIVO = float(os.environ.get("D5_ESPERA_VIVO", "75"))
+MAX_PEDIDOS_VIVO = int(os.environ.get("D5_MAX_PEDIDOS_VIVO", "6"))
 
 PASTA = os.path.dirname(os.path.abspath(__file__))
 ARQ_DADOS5 = os.path.join(PASTA, "dados5.js")
@@ -510,97 +515,64 @@ def somar(comps_site, times_site, cache):
     return saida
 
 
-def main():
-    if not CHAVE:
-        print("Sem a chave FIVE_DOLLAR_KEY: nada a fazer.")
-        return
-    d5 = ler_js(ARQ_DADOS5)
-    if not d5:
-        print("Sem dados5.js: nada a fazer.")
-        return
-    comps_site, times_site = d5.get("competicoes") or {}, d5.get("times") or {}
-    agora = agora_utc()
-    # jogo rolando: pelo status da ESPN ou, se ele estiver atrasado, por ter começado há menos de 2h30 e não ter terminado
-    vivos, prox_inicio = 0, None
-    for c in comps_site.values():
-        for p in c.get("partidas") or []:
-            s = p.get("s")
-            if s in ("FINISHED", "POSTPONED", "CANCELLED", "SUSPENDED") or not p.get("d"):
+def fazer_historico(cache, comps_site, agora, explorar):
+    """Jogos encerrados de cada liga (para somar ataques, ataques perigosos e chutes por time)."""
+    todas = baixar_ligas(cache)
+    # para decidir as próximas competições: estas existem na 5Dollar? (só no modo normal)
+    for rot, chaves in (() if not explorar else (("Amistosos de seleção", ["friendl"]), ("Copa Africana", ["africa cup", "nations cup", "afcon"]),
+                        ("Bundesliga 2", ["2. bundesliga", "2 bundesliga", "bundesliga 2"]), ("La Liga 2", ["laliga2", "la liga 2", "segunda", "laliga hypermotion"]),
+                        ("Irlanda", ["ireland"]))):
+        achou = [f"{l['nome']} ({l['pais']}, id {l['id']})" for l in todas or [] if any(c in sem_acento(l["nome"] + " " + l["pais"]) for c in chaves)]
+        print(f"   5Dollar tem {rot}? {'sim: ' + '; '.join(achou[:4]) if achou else 'não achei'}")
+    if os.environ.get("D5_TESTE_ODDS"):
+        testar_odds(cache)
+    # liga escolhida errada antes (ex.: Chile caiu na "Primera B"): esquece a liga e os jogos dela, escolhe de novo
+    for code, lg in list(cache["ligas"].items()):
+        if code in LIGAS and any(x in sem_acento(lg.get("nome") or "") for x in proibidas_de(code)):
+            print(f"[{code}] liga errada no cache ({lg.get('nome')}): vou escolher de novo")
+            del cache["ligas"][code]
+            cache["jogos"] = {k: v for k, v in (cache.get("jogos") or {}).items() if v.get("c") != code}
+    for code in LIGAS:
+        if code not in comps_site or _pedidos[0] >= MAX_PEDIDOS:
+            continue
+        liga = cache["ligas"].get(code)
+        if not liga and todas:
+            l = escolher_liga(code, todas)
+            if l:
+                liga = cache["ligas"][code] = {"id": l["id"], "nome": l["nome"], "pais": l["pais"], "ate": None}
+                print(f"[{code}] liga da 5Dollar: {l['nome']} ({l['pais']}) id {l['id']}")
+            else:
+                print(f"[{code}] não achei a liga na 5Dollar")
                 continue
-            try:
-                ts = datetime.fromisoformat(p["d"].replace("Z", "+00:00")).timestamp()
-            except Exception:
-                continue
-            if s in ("IN_PLAY", "PAUSED") or ts <= agora.timestamp() < ts + 150 * 60:
-                vivos += 1
-            elif ts > agora.timestamp() and (prox_inicio is None or ts < prox_inicio):
-                prox_inicio = ts
-    if not vivos and prox_inicio and not os.environ.get("D5_FORCAR"):
-        _prazo[0] = prox_inicio - 90  # termina antes de a bola rolar
-        falta = (prox_inicio - agora.timestamp()) / 60
-        print(f"Próximo jogo em {falta:.0f} min: os pedidos param 1,5 min antes do início.")
-    cache = ler_cache()
-    if vivos and not os.environ.get("D5_FORCAR"):
-        print(f"{vivos} jogo(s) ao vivo agora: nenhum pedido à 5Dollar, nem de odds (o limite fica todo para o ao vivo do site). "
-              "Só remonto o arquivo com o que já está guardado.")
-    else:
-        todas = baixar_ligas(cache)
-        # para decidir as próximas competições: estas existem na 5Dollar?
-        for rot, chaves in (("Amistosos de seleção", ["friendl"]), ("Copa Africana", ["africa cup", "nations cup", "afcon"]),
-                            ("Bundesliga 2", ["2. bundesliga", "2 bundesliga", "bundesliga 2"]), ("La Liga 2", ["laliga2", "la liga 2", "segunda", "laliga hypermotion"]),
-                            ("Irlanda", ["ireland"])):
-            achou = [f"{l['nome']} ({l['pais']}, id {l['id']})" for l in todas or [] if any(c in sem_acento(l["nome"] + " " + l["pais"]) for c in chaves)]
-            print(f"   5Dollar tem {rot}? {'sim: ' + '; '.join(achou[:4]) if achou else 'não achei'}")
-        if os.environ.get("D5_TESTE_ODDS"):
-            testar_odds(cache)
-        # liga escolhida errada antes (ex.: Chile caiu na "Primera B"): esquece a liga e os jogos dela, escolhe de novo
-        for code, lg in list(cache["ligas"].items()):
-            if code in LIGAS and any(x in sem_acento(lg.get("nome") or "") for x in proibidas_de(code)):
-                print(f"[{code}] liga errada no cache ({lg.get('nome')}): vou escolher de novo")
-                del cache["ligas"][code]
-                cache["jogos"] = {k: v for k, v in (cache.get("jogos") or {}).items() if v.get("c") != code}
-        for code in LIGAS:
-            if code not in comps_site or _pedidos[0] >= MAX_PEDIDOS:
-                continue
-            liga = cache["ligas"].get(code)
-            if not liga and todas:
-                l = escolher_liga(code, todas)
-                if l:
-                    liga = cache["ligas"][code] = {"id": l["id"], "nome": l["nome"], "pais": l["pais"], "ate": None}
-                    print(f"[{code}] liga da 5Dollar: {l['nome']} ({l['pais']}) id {l['id']}")
-                else:
-                    print(f"[{code}] não achei a liga na 5Dollar")
-                    continue
-            if not liga:
-                continue
-            if liga.get("ate") and agora.timestamp() - liga["ate"] < 6 * 3600:
-                continue  # já buscado há pouco: economiza o limite
-            # começo: o 1º jogo encerrado desta temporada no site; depois, de onde parou (com 2 dias de folga)
-            datas = [p.get("d") for p in comps_site[code].get("partidas") or [] if p.get("s") == "FINISHED" and p.get("d")]
-            if not datas:
-                continue
-            inicio = min(datetime.fromisoformat(d.replace("Z", "+00:00")) for d in datas).timestamp() - 86400
-            desde = max(inicio, (liga.get("ate") or 0) - 2 * 86400)
-            ate = agora.timestamp()
-            # janelas de até 30 dias (a API devolve aos poucos; se o limite acabar, continua na próxima execução)
-            while desde < ate and _pedidos[0] < MAX_PEDIDOS:
-                fim = min(desde + 30 * 86400, ate)
-                novos, completo = baixar_jogos(cache, code, liga["id"], desde, fim)
-                if not completo:
-                    break
-                liga["ate"] = fim
-                if novos:
-                    print(f"[{code}] +{novos} jogos ({datetime.fromtimestamp(desde, timezone.utc):%d/%m} a {datetime.fromtimestamp(fim, timezone.utc):%d/%m})")
-                desde = fim
-    # odds de pré-jogo: só sem jogo rolando (o limite é da conta toda e o ao vivo do site vem antes)
+        if not liga:
+            continue
+        if liga.get("ate") and agora.timestamp() - liga["ate"] < 6 * 3600:
+            continue  # já buscado há pouco: economiza o limite
+        # começo: o 1º jogo encerrado desta temporada no site; depois, de onde parou (com 2 dias de folga)
+        datas = [p.get("d") for p in comps_site[code].get("partidas") or [] if p.get("s") == "FINISHED" and p.get("d")]
+        if not datas:
+            continue
+        inicio = min(datetime.fromisoformat(d.replace("Z", "+00:00")) for d in datas).timestamp() - 86400
+        desde = max(inicio, (liga.get("ate") or 0) - 2 * 86400)
+        ate = agora.timestamp()
+        # janelas de até 30 dias (a API devolve aos poucos; se o limite acabar, continua na próxima execução)
+        while desde < ate and _pedidos[0] < MAX_PEDIDOS:
+            fim = min(desde + 30 * 86400, ate)
+            novos, completo = baixar_jogos(cache, code, liga["id"], desde, fim)
+            if not completo:
+                break
+            liga["ate"] = fim
+            if novos:
+                print(f"[{code}] +{novos} jogos ({datetime.fromtimestamp(desde, timezone.utc):%d/%m} a {datetime.fromtimestamp(fim, timezone.utc):%d/%m})")
+            desde = fim
+
+
+def fazer_odds(cache, comps_site, agora, limite_listas, limite_jogos):
+    """Odds de pré-jogo (bet365): lista 1X2 por liga e, para os jogos mais próximos, over 2,5 e ambas marcam."""
     try:
         fut = cache.setdefault("odds_fut", {})
         for fid in [k for k, e in fut.items() if (e.get("ts") or 0) < agora.timestamp() - 3 * 86400]:
             del fut[fid]
-        if vivos and not os.environ.get("D5_FORCAR"):
-            limite_listas, limite_jogos = 0, 0
-        else:
-            limite_listas, limite_jogos = 40, MAX_ODDS_JOGO
         odds_em = cache.setdefault("odds_em", {})
         # ligas com jogo mais cedo primeiro
         prox = {}
@@ -631,6 +603,49 @@ def main():
                 print(f"[odds] over 2,5 e ambas marcam: {k} jogos")
     except Exception as e:
         print(f"[odds] falhou: {e}")
+
+
+def main():
+    if not CHAVE:
+        print("Sem a chave FIVE_DOLLAR_KEY: nada a fazer.")
+        return
+    d5 = ler_js(ARQ_DADOS5)
+    if not d5:
+        print("Sem dados5.js: nada a fazer.")
+        return
+    comps_site, times_site = d5.get("competicoes") or {}, d5.get("times") or {}
+    agora = agora_utc()
+    # jogo rolando: pelo status da ESPN ou, se ele estiver atrasado, por ter começado há menos de 2h30 e não ter terminado
+    vivos, prox_inicio = 0, None
+    for c in comps_site.values():
+        for p in c.get("partidas") or []:
+            s = p.get("s")
+            if s in ("FINISHED", "POSTPONED", "CANCELLED", "SUSPENDED") or not p.get("d"):
+                continue
+            try:
+                ts = datetime.fromisoformat(p["d"].replace("Z", "+00:00")).timestamp()
+            except Exception:
+                continue
+            if s in ("IN_PLAY", "PAUSED") or ts <= agora.timestamp() < ts + 150 * 60:
+                vivos += 1
+            elif ts > agora.timestamp() and (prox_inicio is None or ts < prox_inicio):
+                prox_inicio = ts
+    if not vivos and prox_inicio and not os.environ.get("D5_FORCAR"):
+        _prazo[0] = prox_inicio - 90  # termina antes de a bola rolar
+        falta = (prox_inicio - agora.timestamp()) / 60
+        print(f"Próximo jogo em {falta:.0f} min: os pedidos param 1,5 min antes do início.")
+    cache = ler_cache()
+    devagar = bool(vivos) and not os.environ.get("D5_FORCAR")
+    if devagar:
+        global ESPERA, MAX_PEDIDOS
+        ESPERA, MAX_PEDIDOS = ESPERA_VIVO, min(MAX_PEDIDOS, MAX_PEDIDOS_VIVO)
+        print(f"{vivos} jogo(s) ao vivo agora: modo devagar ({MAX_PEDIDOS} pedidos, 1 a cada {ESPERA:.0f} s), "
+              "primeiro as odds dos próximos jogos, depois os números dos times.")
+        fazer_odds(cache, comps_site, agora, 4, 1)
+        fazer_historico(cache, comps_site, agora, explorar=False)
+    else:
+        fazer_historico(cache, comps_site, agora, explorar=True)
+        fazer_odds(cache, comps_site, agora, 40, MAX_ODDS_JOGO)
 
     print(f"\nSomando por time ({len(cache['jogos'])} jogos no cache):")
     comps = somar(comps_site, times_site, cache)

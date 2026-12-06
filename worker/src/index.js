@@ -12,15 +12,17 @@
  */
 const API = "https://api.5dollarfootballapi.com/v1/";
 const INTERVALO = 8000;          // ms entre uma busca e outra, por página (1 página = 7,5 pedidos/min; limite da conta: 10,
-                                 // e o robô do GitHub ainda usa ~1,7/min com jogo ao vivo para as odds)
-const ATIVO_MS = 90000;
+                                 // e o robô do GitHub, com jogo ao vivo, usa só a sobra: 1 pedido a cada 75 s)
+const ATIVO_MS = 90000;          // alguém pediu nos últimos 90 s: o servidor se adianta e busca sozinho no intervalo certo
 const TEMPO_LIMITE = 5000;       // a 5Dollar não respondeu em 5 s: desiste daquele pedido e tenta de novo nela mesma
 const NOVA_TENTATIVA = 1000;     // espera antes de tentar de novo depois de uma falha
-const MAX_POR_MIN = 9;           // trava: nunca mais de 9 pedidos em 60 s (o limite da conta é 10)          // alguém pediu nos últimos 90 s: o servidor se adianta e busca sozinho no intervalo certo
+const MAX_POR_MIN = 9;           // trava: nunca mais de 9 pedidos em 60 s (o limite da conta é 10)
 const MAX_PAGINAS = 3;
 // página grande: no ao vivo a 5Dollar aceita até 500 jogos por página (1 pedido só, mesmo com 80 jogos rolando).
 // Se ela recusar ou cortar em 50, o servidor volta sozinho para 50 por página (mais páginas, buscas mais espaçadas).
 const POR_PAGINA = 500;
+const GUARDA_DIAS = 30;          // minuto a minuto dos jogos (API 1): guarda 30 dias; os mais velhos saem na faxina
+const RESPOSTA_NA_HORA = 60000;  // dado com até 60 s: responde na hora (o site pede de novo logo depois da próxima busca)
 const ORIGENS = ["https://pdremilio.github.io", "http://localhost:8765", "http://127.0.0.1:8765"];
 
 function cors(req) {
@@ -114,10 +116,12 @@ export class AoVivo {
       }
     }
     const busca = this.disparar();
-    // resposta velha e uma busca andando: espera ela (até 3 s) para já mandar o dado novo
-    if (busca && (!this.dadosTxt || despertador || agora - this.em > this.intervalo)) {
+    // sem dado nenhum (ou muito velho): espera a busca (até 3 s). Com dado de até 60 s, responde NA HORA: quem
+    // acabou de abrir o site já desenha o gráfico, e o site pede de novo logo depois da busca nova ("prox")
+    if (busca && (!this.dadosTxt || despertador || agora - this.em > RESPOSTA_NA_HORA)) {
       await Promise.race([busca, new Promise((r) => setTimeout(r, despertador || !this.dadosTxt ? 25000 : 3000))]);
     }
+    if (despertador) await this.faxina().catch(() => {});
     const corpo = url.searchParams.has("diag")
       ? JSON.stringify({ agora: new Date().toISOString(), erro: this.erro, pedidosNoUltimoMinuto: this.feitos.length, em: new Date(this.em).toISOString(), prox: new Date(this.proxima()).toISOString(), diag: this.diag })
       : this.corpo();
@@ -187,6 +191,19 @@ export class AoVivo {
     await this.registrar(jogos).catch(() => {});
   }
 
+  // faxina (no máximo 1 vez por hora, pelo despertador): o minuto a minuto de jogos com mais de GUARDA_DIAS sai
+  async faxina() {
+    if (Date.now() - (this.faxinaEm || 0) < 3600e3) return;
+    this.faxinaEm = Date.now();
+    const limite = new Date(Date.now() - GUARDA_DIAS * 86400e3).toISOString().slice(0, 10);
+    const dias = await this.state.storage.list({ prefix: "d:", end: "d:" + limite, limit: 20 });
+    for (const [chave, ind] of dias) {
+      const ids = (Array.isArray(ind) ? ind : []).map((x) => "j:" + x.id);
+      for (let i = 0; i < ids.length; i += 100) await this.state.storage.delete(ids.slice(i, i + 100));
+      await this.state.storage.delete(chave);
+    }
+  }
+
   anotar(t0, res) {
     this.diag.push({ h: new Date(t0).toISOString().slice(11, 19), ms: Date.now() - t0, r: res });
     if (this.diag.length > 40) this.diag.shift();
@@ -251,10 +268,10 @@ export class AoVivo {
   }
 }
 
-// ---------- 365Scores em segundo plano: a cada minuto (despertador), uma "foto" dos ataques e passes de cada jogo
+// ---------- 365Scores em segundo plano: a cada minuto (despertador), uma "foto" dos ataques, passes e xG de cada jogo
 // ao vivo das competições do site. Com ela o site desenha o gráfico do 365Scores desde o 1º minuto, mesmo
 // abrindo o jogo no meio. A API é pública (sem chave). Um pedido pela lista + 1 por jogo (no máximo 40 por minuto).
-//   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f] }, ... } }
+//   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f], xg: [c, f] }, ... } }
 //   /h365?vivos=1                         -> { ok, jogos: [ ...os de cima, só os que estão rolando ] }
 //   /h365?d=<data ISO>&h=<mandante>&a=<visitante> -> o jogo guardado daquele dia com esses times (jogos encerrados)
 const S365 = "https://webws.365scores.com/web/";
@@ -346,16 +363,17 @@ export class Coletor365 {
     const g = (r.games || [])[0] || g0, casa = (g.homeCompetitor || {}).id;
     const per = per365(g.statusText || g0.statusText), disp = String(g.gameTimeDisplay || g0.gameTimeDisplay || "");
     if (!per || !/\d/.test(disp)) return;
-    const tot = { at: [null, null], pa: [null, null] };
+    const tot = { at: [null, null], pa: [null, null], xg: [null, null] };
     for (const x of r.statistics) {
-      const k = x.name === "Ataque" ? "at" : x.name === "Total de passes" ? "pa" : null;
+      const k = x.name === "Ataque" ? "at" : x.name === "Total de passes" ? "pa" : x.name === "Gols esperados (xG)" ? "xg" : null;
       if (!k) continue;
-      const v = Number(String(x.value).replace(/[^\d]/g, ""));
+      // xG tem casas decimais ("0.43"); ataques e passes são inteiros
+      const v = k === "xg" ? Number(String(x.value).replace(",", ".").replace(/[^\d.]/g, "")) : Number(String(x.value).replace(/[^\d]/g, ""));
       if (String(x.value).trim() !== "" && !isNaN(v)) tot[k][x.competitorId === casa ? 0 : 1] = v;
     }
     const foto = {};
-    for (const k of ["at", "pa"]) if (tot[k][0] != null && tot[k][1] != null) foto[k] = tot[k];
-    if (!foto.at && !foto.pa) return;
+    for (const k of ["at", "pa", "xg"]) if (tot[k][0] != null && tot[k][1] != null) foto[k] = tot[k];
+    if (!foto.at && !foto.pa && !foto.xg) return;
     let h = await this.pegar(g0.id);
     if (!h) {
       h = { id: g0.id, h: (g0.homeCompetitor || {}).name, a: (g0.awayCompetitor || {}).name, ko: g0.startTime, comp: g0.competitionId, m: {} };

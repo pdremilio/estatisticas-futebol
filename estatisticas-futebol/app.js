@@ -39,6 +39,7 @@
   const STATUS = {
     SCHEDULED: "Agendado", TIMED: "Agendado", IN_PLAY: "Ao vivo", PAUSED: "Intervalo", LIVE: "Ao vivo",
     FINISHED: "Encerrado", POSTPONED: "Adiado", SUSPENDED: "Suspenso", CANCELLED: "Cancelado", AWARDED: "Decidido",
+    AGUARDANDO: "Aguardando resultado", // a foto do robô dava como rolando, nenhuma API tem o jogo e ele já devia ter acabado
   };
   const FASES = {
     REGULAR_SEASON: "Temporada regular", LEAGUE_STAGE: "Fase de liga", GROUP_STAGE: "Fase de grupos",
@@ -80,7 +81,7 @@
     dia: null, compJogos: "todas", vistaTabela: "TOTAL",
     ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, busca: "",
     abaJogo: "inteiro", recorte: "lado", ultimos: 5, subClass: "tabela", tempo: 1,
-    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"), fonteGraf: ["auto", "5d", "365"].includes(ler("fonte_graf", "auto")) ? ler("fonte_graf", "auto") : "auto",
+    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"),
   };
 
   // ------------------------------------------------------------ utilidades
@@ -310,7 +311,6 @@
     if (AV.d5EmDia && AV.d5EmDia()) return `<div class="aviso-fonte aviso-leve" role="status">A API 3 está fora do ar agora: os nomes dos jogadores nos lances podem atrasar. Placar, minuto e gráfico seguem normais.</div>`;
     return `<div class="aviso-fonte" role="status"><b>Dados ao vivo temporariamente indisponíveis.</b> As fontes dos dados não estão respondendo; tentando de novo a cada 20 s.</div>`;
   };
-  const horaCurta = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const horaAtualizacao = (p) => { const v = p.vv || {}, t = [v.emDet || v.em, v.emPbp].filter(Boolean).sort().pop(); if (!t) return ""; const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
 
   // ---------- gráfico de pressão: uma barra por minuto (para cima o mandante, para baixo o visitante)
@@ -324,7 +324,6 @@
   const PRIOR = { gol: 9, vermelho: 8, "2amarelo": 8, trave: 7, alvo: 6, amarelo: 5, fora: 4, bloq: 3, sub: 2, esc: 1 };
   const grupoMarca = (k) => (k === "amarelo" || k === "vermelho" || k === "2amarelo" ? "cartao" : k);
   const TAM_MARCA = { p: 6, m: 8, g: 10 }; // tamanho das marcas do gráfico (px): pequeno, médio, grande
-  window.SB_FONTE_GRAF = estado.fonteGraf || "auto";
   const OPC_PADRAO = { tam: "p", gol: true, alvo: true, fora: true, bloq: true, trave: true, esc: false, cartao: true, sub: true, aviso: true, modo: "tendencia", saldo: true, som: false };
   estado.prOpc = Object.assign({}, OPC_PADRAO, ler("pr_opc", {}));
   estado.prConfig = false;
@@ -359,16 +358,39 @@
   // domínio: quem trocou mais passes em cada minuto (365Scores, a cada 6 s) ganha barra pela DIFERENÇA de passes.
   // É o que mostra o "amasso" mesmo sem chute: 12 passes x 4 no minuto = +1,2 (quase um chute para fora)
   const PESO_PASSE = 0.15;
-  function somarPasses(pr, pas) {
+  // fator: 1 quando o 365Scores move o gráfico sozinho; 0,6 quando a API 1 move (os ataques perigosos dela já
+  // mostram quem está no campo de ataque, os passes só completam)
+  function somarPasses(pr, pas, fator = 1) {
     if (!pas) return pr;
     const h = pr.h.slice(), a = pr.a.slice();
     pr.slots.forEach((s, i) => {
       const k = s.per + ":" + s.b + ":" + s.ad, ph = pas.h[k] || 0, pa = pas.a[k] || 0;
       // (no máximo 2,5 por minuto: se o 365Scores mandar vários minutos de passes de uma vez, não vira um pico falso)
-      if (ph > pa) h[i] = Math.round(((h[i] || 0) + Math.min((ph - pa) * PESO_PASSE, 2.5)) * 10) / 10;
-      else if (pa > ph) a[i] = Math.round(((a[i] || 0) + Math.min((pa - ph) * PESO_PASSE, 2.5)) * 10) / 10;
+      if (ph > pa) h[i] = Math.round(((h[i] || 0) + Math.min((ph - pa) * PESO_PASSE * fator, 2.5 * fator)) * 10) / 10;
+      else if (pa > ph) a[i] = Math.round(((a[i] || 0) + Math.min((pa - ph) * PESO_PASSE * fator, 2.5 * fator)) * 10) / 10;
     });
     return Object.assign({}, pr, { h, a });
+  }
+  // qualidade dos chutes (365Scores): o xG de cada chute soma no minuto dele. Chute de 0,05 (de longe) quase não
+  // muda a barra; chance clara de 0,4 soma +2,4 em cima do peso normal do chute. No máximo +4 por minuto.
+  const PESO_XG = 6;
+  function somarXg(pr, xg) {
+    if (!xg) return pr;
+    const h = pr.h.slice(), a = pr.a.slice();
+    for (const [l, arr] of [["h", h], ["a", a]]) for (const k in xg[l]) {
+      const i = idxPerto(pr, k);
+      if (i != null) arr[i] = Math.round(((arr[i] || 0) + Math.min(xg[l][k] * PESO_XG, 4)) * 10) / 10;
+    }
+    return Object.assign({}, pr, { h, a });
+  }
+  // posse recente pelos passes do 365Scores (o "quem está com a bola" dos últimos 10 minutos)
+  function posseRecente(p) {
+    const pr = p.vv && p.vv.pr, pas = p.vv && p.vv.pas;
+    if (!pr || !pas || pr.fim) return null;
+    const atual = pr.atual == null ? pr.ultimo : pr.atual;
+    let ph = 0, pa = 0;
+    for (let i = Math.max(0, atual - 9); i <= atual; i++) { const s = pr.slots[i]; if (!s) continue; const k = s.per + ":" + s.b + ":" + s.ad; ph += pas.h[k] || 0; pa += pas.a[k] || 0; }
+    return ph + pa >= 20 ? Math.round((ph / (ph + pa)) * 100) : null;
   }
   // "pressão nos últimos 5 min": parte de cada time nos pontos do gráfico (lances, ataques, domínio de passes e
   // lances provisórios) das 5 últimas barras. Funciona em todo jogo que tem o gráfico.
@@ -386,9 +408,12 @@
     const pm = pressaoMomento(p);
     if (!pm) return "";
     const rot = `<small class="sub">pressão nos últimos 5 min</small>`;
-    if (pm.tot < 0.5) return `<div class="pressao-posse vazio${compacto ? " mini" : ""}">${rot}<small class="sub">sem lances</small></div>`;
-    return `<div class="pressao-posse${compacto ? " mini" : ""}" title="Parte de cada time nos pontos do gráfico (chutes, escanteios, gols, ataques e domínio de passes) nos últimos 5 minutos">
-      <span>${compacto ? "" : h(nomeTime(p.h)) + " "}<b>${pm.h}%</b></span><span class="pp-barra"><i style="width:${pm.h}%"></i></span><span><b>${100 - pm.h}%</b>${compacto ? "" : " " + h(nomeTime(p.a))}</span>${rot}</div>`;
+    const ps = compacto ? null : posseRecente(p);
+    const posse = ps == null ? "" : `<div class="pressao-posse" title="Parte de cada time nos passes dos últimos 10 minutos (365Scores)">
+      <span>${h(nomeTime(p.h))} <b>${ps}%</b></span><span class="pp-barra"><i style="width:${ps}%"></i></span><span><b>${100 - ps}%</b> ${h(nomeTime(p.a))}</span><small class="sub">posse nos últimos 10 min</small></div>`;
+    if (pm.tot < 0.5) return `<div class="pressao-posse vazio${compacto ? " mini" : ""}">${rot}<small class="sub">sem lances</small></div>${posse}`;
+    return `<div class="pressao-posse${compacto ? " mini" : ""}" title="Parte de cada time nos pontos do gráfico (chutes e a qualidade deles, escanteios, gols, ataques e domínio de passes) nos últimos 5 minutos">
+      <span>${compacto ? "" : h(nomeTime(p.h)) + " "}<b>${pm.h}%</b></span><span class="pp-barra"><i style="width:${pm.h}%"></i></span><span><b>${100 - pm.h}%</b>${compacto ? "" : " " + h(nomeTime(p.a))}</span>${rot}</div>${posse}`;
   }
   // 5DollarFootballAPI (teste pessoal, só com a chave salva no navegador): cada ataque perigoso vale 0,6;
   // os ataques comuns (0,12 cada) só entram quando o 365Scores não tem o contador de ataques dele
@@ -412,12 +437,16 @@
     for (const [l, arr] of [["h", h], ["a", a]]) for (const i in soma[l]) arr[i] = Math.round(((arr[i] || 0) + Math.min(soma[l][i], 4)) * 10) / 10;
     return Object.assign({}, pr, { h, a });
   }
-  // quem alimenta as barras: com a 5Dollar em dia, ataques perigosos/ataques dela; na reserva (365Scores),
-  // os ataques e o domínio de passes do 365Scores
+  // quem alimenta as barras: a API 1 (5Dollar) move o gráfico na hora (lances + ataques perigosos); a API 2
+  // (365Scores) refina com o domínio de passes de cada minuto e o xG de cada chute. Sem a API 1 no jogo, a API 2
+  // move tudo sozinha (lances, ataques e passes)
   const fonteDe = (vv) => (vv && window.AoVivo && AoVivo.modoDe ? AoVivo.modoDe({ vv }) : "365");
   function valoresPressao(pr0, modo, atk, prov, pas, vv, vivo) {
     const fonte = fonteDe(vv), reserva = fonte === "365";
-    const pr = somarD5(somarPasses(somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov), reserva ? pas : null), fonte === "5d" || fonte === "espera" ? vv && vv.d5 : null, false);
+    let pr = somarProvisorios(somarAtaques(pr0, reserva ? atk : null), prov);
+    pr = somarPasses(pr, pas, reserva ? 1 : 0.6);
+    pr = somarD5(pr, fonte === "5d" || fonte === "espera" ? vv && vv.d5 : null, false);
+    pr = somarXg(pr, window.AoVivo && AoVivo.xgMin ? AoVivo.xgMin(vv) : null);
     if (modo !== "tendencia") return { h: pr.h, a: pr.a };
     // tendência: cada minuto carrega um pouco dos anteriores (o lance "esfria" aos poucos).
     // vivo = { i, e }: no minuto atual, o que veio de antes esfria segundo a segundo (e = fração do minuto já jogada);
@@ -760,7 +789,7 @@
   const textoMarcaAviso = (p, m) => {
     if (m.tipo === "meu") {
       const a = estado.cfgAv.meus.find((x) => x.id === m.id);
-      return `${icAv("meu", a)} ${m.nome || "Meu aviso"}${m.l ? " · " + nomeTime(m.l === "h" ? p.h : p.a) : ""}${a ? " (" + resumoMeu(a) + ")" : ""}`;
+      return `${icAv("meu", a)} ${h(m.nome || "Meu aviso")}${m.l ? " · " + h(nomeTime(m.l === "h" ? p.h : p.a)) : ""}${a ? " (" + resumoMeu(a) + ")" : ""}`;
     }
     const nomeL = nomeTime(m.l === "h" ? p.h : p.a), o = nomeTime(m.l === "h" ? p.a : p.h);
     const t = m.tipo === "pressao" ? `${nomeL} pressionando forte` : m.tipo === "gol" ? `${nomeL} com pressão absurda: gol pode sair`
@@ -803,13 +832,13 @@
     const hora = horaAtualizacao(p);
     const linhas = [];
     const L = (rot, txt) => linhas.push(`<div class="dv-l"><dt>${rot}</dt><dd>${txt}</dd></div>`);
-    const fonte = fonteDe(v), pref = estado.fonteGraf || "auto";
-    L("Fonte do gráfico", `<span class="fg-opcoes" role="group" aria-label="Fonte do gráfico">${[["auto", "Automático"], ["5d", "API 1"], ["365", "API 2"]].map(([k, r]) => `<button type="button" class="chip" data-fontegraf="${k}" aria-pressed="${pref === k}">${r}</button>`).join("")}</span><br><small>Automático: API 1; quando ela não tem o jogo, API 2. A escolha vale para todos os jogos, neste aparelho. Para comparar só neste jogo, use os botões em cima do gráfico.</small>`);
+    const fonte = fonteDe(v);
     // de quanto em quanto tempo chega dado novo: a API 1 é lida pelo servidor no ritmo que o plano dela permite
     // (8 s por página de jogos; com muitos jogos ao vivo são 2 páginas, 16 s); a API 2, direto daqui a cada ~4 s
     const st5 = (window.AoVivo && AoVivo.d5Status) || {}, seg5 = Math.round((st5.intervalo || 8000) / 1000);
     const api2 = "API 2 (dado novo a cada ~4 s; os lances costumam chegar nela 20 a 50 s depois da API 1)";
-    L("Usando agora", fonte === "5d" ? `API 1 (dado novo a cada ~${seg5} s${seg5 > 8 ? ", porque há muitos jogos ao vivo agora" : ""})` : fonte === "espera" ? "conectando à API 1…" : fonte5d() && (estado.fonteGraf || "auto") !== "365" && v.verFonte !== "365" ? api2.replace("API 2 (", "API 2 (a API 1 não tem este jogo; ") : api2);
+    L("Move as barras", fonte === "5d" ? `API 1 (dado novo a cada ~${seg5} s${seg5 > 8 ? ", porque há muitos jogos ao vivo agora" : ""})` : fonte === "espera" ? "conectando à API 1…" : fonte5d() ? api2.replace("API 2 (", "API 2 (a API 1 não tem este jogo; ") : api2);
+    if (fonte === "5d") L("Refina as barras", v.id365 ? "API 2: passes de cada minuto e xG de cada chute (chegam 1 a 2 min depois)" : "API 2 não tem este jogo: barras só com a API 1");
     if (fonte === "365" && (v.temAtk || v.id365)) L("Ataques desde", v.atk && v.atk.temHist ? "o começo do jogo" : v.temAtk ? "quando o jogo foi aberto aqui" : "esta liga não tem o contador de ataques");
     if (fonte5d() && fonte !== "365") {
       const st = (window.AoVivo && AoVivo.d5Status) || {}, d = v.d5;
@@ -820,28 +849,18 @@
       <button type="button" class="pressao-engr" data-prdev aria-expanded="${!!estado.prDev}">Fonte dos dados ${estado.prDev ? "▴" : "▾"}</button></div>
       ${estado.prDev ? `<dl class="pressao-dev">${linhas.join("")}</dl>` : ""}`;
   }
-  // o que entra nas barras, conforme a fonte do momento
+  // o que entra nas barras, conforme quem move o gráfico
   function subPressao(p) {
-    const v = p.vv || {}, reserva = fonteDe(v) === "365";
-    return [reserva && v.temPas && v.pas ? "domínio (passes)" : "", !reserva && v.d5 && v.d5.da ? "ataques perigosos" : "", reserva && v.temAtk ? "ataques" : "",
-      "chutes, escanteios e gols por minuto"].filter(Boolean).join(", ");
+    const v = p.vv || {}, reserva = fonteDe(v) === "365", xg = !!(v.xgVivo || v.xgHist);
+    return ["chutes, escanteios e gols", !reserva && v.d5 && v.d5.da ? "ataques perigosos" : "", reserva && v.temAtk ? "ataques" : "",
+      v.temPas && v.pas ? "domínio (passes)" : "", xg ? "xG dos chutes" : ""].filter(Boolean).join(", ") + " por minuto";
   }
-  // gráfico do 365Scores: diz por quê (escolhido ou a 5Dollar não tem o jogo) e desde quando tem os números
+  // jogo que a API 1 não tem: o gráfico é só da API 2 (e desde quando ela tem os números)
   function avisoReserva(p) {
     const v = p.vv;
     if (fonteDe(v) !== "365" || !v || v.st !== "in") return "";
-    const porque = v.verFonte === "365" ? "escolhido aqui para comparar" : (estado.fonteGraf || "auto") === "365" ? "escolhido em Fonte dos dados" : "a API 1 não tem este jogo";
     const desde = v.atk && v.atk.temHist ? "ataques e passes desde o começo do jogo" : "ataques e passes contados desde que o jogo foi aberto aqui";
-    return `<div class="aviso-5d" role="status">Gráfico da API 2 (${porque}): ${desde}.</div>`;
-  }
-  // trocar a fonte só deste jogo, em cima do gráfico (para comparar a 5Dollar com o 365Scores)
-  const jogosGraf = {};
-  function trocaFonte(p) {
-    const v = p.vv;
-    if (!v || v.st !== "in" || !(v.d5 && v.d5.em)) return "";
-    jogosGraf[p.i] = p;
-    const f = fonteDe(v) === "365" ? "365" : "5d";
-    return `<span class="troca-fonte" role="group" aria-label="Fonte do gráfico deste jogo">${[["5d", "API 1"], ["365", "API 2"]].map(([k, r]) => `<button type="button" data-vergraf="${k}" data-jogo="${h(String(p.i))}" aria-pressed="${f === k}">${r}</button>`).join("")}</span>`;
+    return `<div class="aviso-5d" role="status">A API 1 não tem este jogo: gráfico só com a API 2 (${desde}).</div>`;
   }
   const botoesTam = (opc) => [["p", "Pequenos"], ["m", "Médios"], ["g", "Grandes"]].map(([k, rot]) => `<button type="button" class="chip" data-prtam="${k}" aria-pressed="${(opc.tam || "p") === k}">${rot}</button>`).join("");
   // ---------- tamanho fixo do gráfico: as marcas de cada minuto ficam empilhadas em no máximo FIXO_FIL fileiras
@@ -1018,7 +1037,7 @@
       </div>` : "";
     return `<div class="pressao" data-jogo="${h(String(p.i))}">
       <div class="pressao-avisos">${blocoAlerta(p)}${avisoReserva(p)}</div>
-      <div class="pressao-cab"><h3>Pressão</h3>${trocaFonte(p)}<span class="sub">${subPressao(p)}</span>
+      <div class="pressao-cab"><h3>Pressão</h3><span class="sub">${subPressao(p)}</span>
         <button type="button" class="pressao-engr" data-prconfig aria-expanded="${!!estado.prConfig}" title="Escolher o que aparece no gráfico">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>Exibir</button></div>
       ${config}
@@ -1032,18 +1051,12 @@
     </div>`;
   }
   document.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-fontegraf], [data-vergraf], [data-graffixo]");
+    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-graffixo]");
     if (!t) return;
     if (t.hasAttribute("data-pvpre")) { estado.cfgAv.pre = !usaPre(); salvarCfgAv(); aoVivoAtualizado(); return; }
     if (t.hasAttribute("data-graffixo")) { grafFixo = !grafFixo; try { localStorage.setItem("sb_graf_fixo", grafFixo ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.hasAttribute("data-radargraf")) { radarGrafico = !radarGrafico; try { localStorage.setItem("sb_radar_graf", radarGrafico ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.dataset.estper) { estado.estPer = t.dataset.estper; aoVivoAtualizado(); return; }
-    if (t.dataset.vergraf) {
-      const p = jogosGraf[t.dataset.jogo];
-      if (p && p.vv) { p.vv.verFonte = t.dataset.vergraf; aoVivoAtualizado(); if (window.AoVivo && AoVivo.agora) AoVivo.agora(); }
-      return;
-    }
-    if (t.dataset.fontegraf) { estado.fonteGraf = window.SB_FONTE_GRAF = t.dataset.fontegraf; guardar("fonte_graf", estado.fonteGraf); aoVivoAtualizado(); if (window.AoVivo && AoVivo.agora) AoVivo.agora(); return; }
     if (t.dataset.pvmodo) { estado.pvModo = t.dataset.pvmodo; guardar("pv_modo", estado.pvModo); telaPainelVivo(); return; }
     if (t.dataset.pvord != null) { e.stopPropagation(); estado.pvOrd = estado.pvOrd === t.dataset.pvord ? "" : t.dataset.pvord; guardar("pv_ord", estado.pvOrd); telaPainelVivo(); return; }
     if (t.dataset.pvfiltro) { estado.pvFiltro = t.dataset.pvfiltro; guardar("pv_filtro", estado.pvFiltro); telaPainelVivo(); return; }
@@ -1540,9 +1553,11 @@
     };
     const ordemPv = ["tempo", "avisos", "liga"].includes(estado.pvOrdem) ? estado.pvOrdem : "tempo";
     const porComp = (a, b) => comps.indexOf(a.code) - comps.indexOf(b.code);
-    vivos.sort((a, b) => ordemPv === "avisos" ? pesoFav(b) - pesoFav(a) || pesoAv(b) - pesoAv(a) || porComp(a, b) || (a.p.d < b.p.d ? -1 : 1)
+    // jogo sem dados ao vivo (nenhuma API tem) vai sempre para o fim: os que dá para acompanhar ficam em cima
+    const semDados = (x) => (temAoVivo(x.p) ? 0 : 1);
+    vivos.sort((a, b) => semDados(a) - semDados(b) || (ordemPv === "avisos" ? pesoFav(b) - pesoFav(a) || pesoAv(b) - pesoAv(a) || porComp(a, b) || (a.p.d < b.p.d ? -1 : 1)
       : ordemPv === "liga" ? porComp(a, b) || tempoJogo(b.p) - tempoJogo(a.p)
-      : tempoJogo(b.p) - tempoJogo(a.p) || pesoAv(b) - pesoAv(a) || porComp(a, b));
+      : tempoJogo(b.p) - tempoJogo(a.p) || pesoAv(b) - pesoAv(a) || porComp(a, b)));
     const agora = Date.now();
     const proximos = todos.filter((x) => !aoVivo(x.p) && !encerrada(x.p) && Date.parse(x.p.d) > agora - 15 * 60e3 && Date.parse(x.p.d) < agora + 18 * 3600e3 && x.p.h && x.p.a).slice(0, 8);
     const encerradosHoje = todos.filter((x) => encerrada(x.p) && x.p.vv && x.p.vv.fonte && agora - Date.parse(x.p.d) < 5 * 3600e3);
@@ -1709,6 +1724,8 @@
       return `<div class="est-linha"><span class="v">${f(a)}</span><span class="rot">${rot}</span><span class="v">${f(b)}</span>
         <span class="est-trilho"><span style="width:${(a / t) * 100}%"></span><span style="width:${(b / t) * 100}%"></span></span></div>`;
     }).join("") : "";
+    // xG: só o real (365Scores). Jogo sem ele no 365Scores: avisa em vez de inventar um número
+    const semXg = est && v.st === "in" && !(esTodas && esTodas.xg) && ((v.es365 && !v.es365.xg) || (!v.id365 && v.d5Tentou && Date.now() - v.d5Tentou > 30000)) ? '<p class="sub nota">xG indisponível neste jogo.</p>' : "";
     const em = v.emDet || v.em ? new Date(v.emDet || v.em) : null;
     const atual = em ? `<span class="atual">· atualizado ${pad(em.getHours())}:${pad(em.getMinutes())}:${pad(em.getSeconds())}</span>` : "";
     // lance a lance (narração da ESPN) ao lado das estatísticas; sem narração, ficam os lances principais
@@ -1725,7 +1742,7 @@
     })() : "";
     return `<div class="vivo-painel">
       <div><h3>${narr ? "Lance a lance" : "Lances"} ${atual}</h3>${narr || (evs ? `<ul class="ev-lista">${evs}</ul>` : '<p class="sub">Nenhum lance registrado ainda.</p>')}</div>
-      <div><h3>Estatísticas</h3>${per.chips}${est ? `<div class="est-lista">${est}</div>${per.nota}` : `<p class="sub">${per.vazio || "Estatísticas ainda não disponíveis."}</p>`}</div>
+      <div><h3>Estatísticas</h3>${per.chips}${est ? `<div class="est-lista">${est}</div>${per.nota}` : `<p class="sub">${per.vazio || "Estatísticas ainda não disponíveis."}</p>`}${semXg}</div>
     </div>`;
   }
   const DIA_CURTO = (iso) => { const d = new Date(iso); return SEMANA[d.getDay()] + " " + pad(d.getDate()) + "/" + pad(d.getMonth() + 1); };
@@ -2104,11 +2121,13 @@
     } else if (TEM_ODDS) casas = '<span class="odds casas"></span>';
     const vH = fim && p.fh > p.fa, vA = fim && p.fa > p.fh;
     const perdeu = (v, outro) => (fim && !v && outro ? "apagado" : "");
-    const placar = (g, g1) => (fim || vivo ? `<b>${g ?? "–"}</b>${g1 != null ? ` <span>(${g1})</span>` : ""}` : "");
+    // aguardando resultado: mostra o último placar conhecido (a foto do robô) até o resultado chegar
+    const aguarda = p.s === "AGUARDANDO";
+    const placar = (g, g1) => (fim || vivo || aguarda ? `<b>${g ?? "–"}</b>${g1 != null ? ` <span>(${g1})</span>` : ""}` : "");
     const marcaFav = (tid) => (favTimes.has(String(tid)) ? `<i class="fav-time" title="Time favorito">${ESTRELA_SVG(12)}</i>` : "");
     return `<div class="jogo-v2" role="link" tabindex="0" data-ir="jogo/${code}/${p.i}">
       ${botaoEstrela("data-fav", k, fav, "este jogo")}
-      <span class="quando">${vivo && p.vv && p.vv.min ? `<span>${hora(p.d)}</span><b class="vivo-min">${h(p.vv.min)}</b>${(() => { const al = alertaPressao(p); return al ? `<i class="alerta-lista n${al.nivel} av-${al.tipo} ${al.l === "h" ? "c" : "f"}" title="${h(AV[al.tipo].nome)}: ${h(al.txt.replace(/<br>.*$/, "").replace(/<[^>]+>/g, ""))}">${al.ic}</i>` : ""; })()}` : `<span>${DIA_CURTO(p.d)}</span><b>${hora(p.d)}</b>`}</span>
+      <span class="quando">${vivo && p.vv && p.vv.min ? `<span>${hora(p.d)}</span><b class="vivo-min">${h(p.vv.min)}</b>${(() => { const al = alertaPressao(p); return al ? `<i class="alerta-lista n${al.nivel} av-${al.tipo} ${al.l === "h" ? "c" : "f"}" title="${h(AV[al.tipo].nome)}: ${h(al.txt.replace(/<br>.*$/, "").replace(/<[^>]+>/g, ""))}">${al.ic}</i>` : ""; })()}` : aguarda ? `<span>${hora(p.d)}</span><b class="aguarda" title="Aguardando o resultado final">aguard.</b>` : `<span>${DIA_CURTO(p.d)}</span><b>${hora(p.d)}</b>`}</span>
       <span class="situacao">${ROT_STATUS(p)}</span>
       <span class="equipes">
         <span class="${vH ? "venc" : perdeu(vH, vA)}">${escudo(p.h)}<span>${h(nomeTime(p.h))}</span>${marcaVermelho(p, "h")}${marcaFav(p.h)}</span>
@@ -2122,9 +2141,8 @@
   }
 
   function destaquesDoDia(doDia) {
-    let validos = doDia.filter((x) => x.p.h && x.p.a);
-    const abertos = validos.filter((x) => !encerrada(x.p));
-    if (abertos.length) validos = abertos;
+    // só jogos que ainda não começaram: em jogo rolando (ou acabado), a odd e a projeção de pré-jogo não valem mais
+    let validos = doDia.filter((x) => x.p.h && x.p.a && ["SCHEDULED", "TIMED"].includes(x.p.s) && Date.parse(x.p.d) > Date.now());
     if (!validos.length) return "";
     validos = validos.map((x) => ({ ...x, ...projecaoDo(x.code, x.p) }));
     const top = (fn, n = 4) => [...validos].sort((a, b) => fn(b) - fn(a)).slice(0, n);
@@ -2589,7 +2607,7 @@
         ${oddCasa ? `<span class="sub odd-casa ${temValor(oddCasa, prob) ? "valor" : ""}" title="${nomeOdds(oddsJ)}">${oddsJ && oddsJ.fonte === "bet365" ? "bet365" : "casas"} <b>${fNum(oddCasa, 2)}</b>${temValor(oddCasa, prob) ? " · valor" : ""}</span>` : ""}
         ${prob != null ? `<span class="sub" title="1 ÷ chance calculada pela projeção. Não é a odd da casa de apostas."><span>chance ${fProb(prob)}</span><i class="ponto"> · </i><span>odd justa <b>${fOdd(prob)}</b></span></span>` : ""}</div>`;
     let centro;
-    if (fim || vivo) {
+    if (fim || vivo || p.s === "AGUARDANDO") {
       centro = `<span class="situacao-g ${vivo ? "vivo" : ""}">${vivo && p.vv && p.vv.min ? `<span class="vivo-min">${h(p.vv.min)}</span>` : STATUS[p.s] || p.s}</span>
         <div class="placar-num">${p.fh ?? "–"}<span class="sep">x</span>${p.fa ?? "–"}</div>
         ${p.hh != null ? `<div class="sub">(${p.hh}x${p.ha}) no 1º tempo</div>` : ""}
@@ -2600,7 +2618,7 @@
     }
     const cab = `
       <div class="cab-jogo">
-        <div class="cab-meta">${estrelaLiga(code, 16)}${seloComp(code)}<span>${h(comp.nome || nomeComp(code))} · ${rodada}${grupo} · ${h(dataLonga(p.d))} · ${hora(p.d)}</span></div>
+        <div class="cab-meta">${estrelaLiga(code, 16)}${seloComp(code)}<span>${[h(comp.nome || nomeComp(code)), (rodada + grupo).replace(/^ · /, ""), h(dataLonga(p.d)), hora(p.d)].filter(Boolean).join(" · ")}</span></div>
         <div class="cab-grade">
           ${ladoTime(p.h, posH, pj ? pj.proj.p1 : null, "c", oddsJ && oddsJ.c)}
           <div class="cab-centro">${centro}${estrela("")}</div>
@@ -2616,7 +2634,9 @@
     const chaveJogo = code + ":" + p.i;
     if (estado.abaDoJogo !== chaveJogo) { estado.abaDoJogo = chaveJogo; estado.abaManual = false; }
     let aba = listaAbas.some((a) => a[0] === estado.abaJogo) ? estado.abaJogo : "inteiro";
-    if (!estado.abaManual && vivo && temAoVivo(p)) aba = "aovivo";
+    if (!estado.abaManual && vivo && temAoVivo(p)) { aba = "aovivo"; estado.abaAuto = chaveJogo; }
+    // o jogo acabou com a pessoa olhando o ao vivo: continua no gráfico (não pula para outra aba no apito final)
+    else if (!estado.abaManual && estado.abaAuto === chaveJogo && listaAbas.some((a) => a[0] === "aovivo")) aba = "aovivo";
     estado.abaVista = aba;
     const abas = `<nav class="abas-jogo" aria-label="Seções do jogo">${listaAbas.map(([id, rot]) =>
       `<button type="button" data-abajogo="${id}" aria-current="${id === aba}">${rot}</button>`).join("")}</nav>`;
@@ -3354,7 +3374,6 @@
       condicoes: [{ suj: "hc", met: "ht05", op: ">=", val: 75 }, { suj: "af", met: "ht05", op: ">=", val: 75 }] },
   ];
   let filtro = ler("filtro_atual", null) || JSON.parse(JSON.stringify(PRESETS[0]));
-  let resultadoBT = null;
 
   function metricasDoSujeito(suj) {
     return suj === "pj" ? M.METRICAS_PROJ : suj === "cmp" ? M.METRICAS_CMP : M.METRICAS_TIME;
@@ -3431,7 +3450,6 @@
     const ps = compsDoFiltro().map((c) => preps[c]);
     const r = M.backtest(ps, filtro, filtro.odd);
     const prox = M.proximosNoFiltro(ps, filtro, new Date().toISOString());
-    resultadoBT = r;
     const alvo = document.getElementById("bt-resultado");
     if (!alvo) return;
     const mercado = r.mercado;
@@ -3699,18 +3717,19 @@
   // O robô publica versao.json a cada atualização. Código novo: se a tela não está à vista, recarrega na hora;
   // se está à vista, aparece um aviso "Atualizar agora" (e recarrega assim que a tela sair de vista).
   // Dados novos (tabelas e estatísticas): recarrega quando o app ficou 10 min ou mais fora de vista.
-  // ---------- novidades da versão: aparece uma vez na primeira entrada depois da atualização (e no selo da versão no topo).
+  // ---------- notas da atualização: aparecem uma vez na primeira entrada depois de cada atualização do site
+  // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "1.0",
-    titulo: "Bem-vindo ao ScanBall 1.0",
+    v: "2026-12-06",
+    titulo: "O que mudou no ScanBall",
     itens: [
-      ["🎉", "Versão oficial", "o ScanBall saiu do beta: mais rápido, mais estável e com tudo o que foi testado até aqui."],
-      ["📈", "Gráfico de pressão completo", "abriu o jogo no meio? O gráfico já vem desde o 1º minuto. E dá para comparar as duas fontes do gráfico com os botões API 1 e API 2, em cima dele."],
-      ["🪟", "Janela Só o gráfico", "deixe o gráfico de pressão numa janelinha em cima de outra tela. Com \"Tamanho fixo\", ele nunca muda de tamanho: minuto com muitos lances vira +N (toque para ver)."],
-      ["🏆", "Copas nacionais", "Copa do Brasil, Carabao Cup, FA Cup, Copa del Rey, Coppa Italia e DFB-Pokal, com os jogos dos times que o site acompanha."],
-      ["📋", "Painel Ao vivo", "o gráfico dos cards mostra chutes e escanteios, e os jogos podem ser ordenados pelo tempo de jogo, pelos avisos ou pela liga."],
-      ["⚡", "Abre mais rápido", "o site guarda os arquivos no aparelho e só baixa de novo o que mudou."],
+      ["📈", "Gráfico de pressão mais fiel", "as barras continuam mexendo na hora, e um ou dois minutos depois cada minuto ganha mais detalhe: a qualidade de cada chute (xG) e quem ficou com a bola."],
+      ["⚽", "Posse nos últimos 10 minutos", "embaixo do gráfico, para ver quem está mandando no jogo agora."],
+      ["⏱️", "Ao vivo abre mais rápido", "o gráfico aparece logo ao abrir o painel ou o jogo."],
+      ["✅", "Jogos encerrados no lugar certo", "jogo que já acabou não fica mais preso como \"ao vivo\", e o placar final aparece certo."],
+      ["📋", "Painel Ao vivo mais limpo", "jogos sem dados ficam no fim da lista, e o gráfico não sai da tela no apito final."],
+      ["💡", "Destaques do dia", "favoritos, valor nas odds e gols esperados mostram só jogos que ainda vão começar."],
     ],
   };
   function mostrarNovidades(forcar) {
@@ -3722,7 +3741,7 @@
     el.id = "novidades"; el.className = "novidades-fundo";
     el.innerHTML = `<div class="novidades" role="dialog" aria-modal="true" aria-labelledby="nov-tit">
       <p class="novidades-selo">ScanBall atualizado</p>
-      <h2 id="nov-tit">${h(NOVIDADES.titulo || "O que mudou na " + NOVIDADES.v)}</h2>
+      <h2 id="nov-tit">${h(NOVIDADES.titulo)}</h2>
       <ul>${NOVIDADES.itens.map(([ic, tit, txt]) => `<li><span class="nov-ic" aria-hidden="true">${ic}</span><span><b>${h(tit)}</b> ${h(txt)}</span></li>`).join("")}</ul>
       <button type="button" class="botao-q nov-ok">Entendi</button></div>`;
     const fechar = () => { try { localStorage.setItem("sb_novidades", NOVIDADES.v); } catch (e) {} el.remove(); };
@@ -3732,7 +3751,7 @@
     el.querySelector(".nov-ok").focus();
   }
   document.addEventListener("click", (e) => {
-    const v = e.target.closest && e.target.closest(".marca .versao");
+    const v = e.target.closest && e.target.closest("[data-novidades]");
     if (!v) return;
     e.preventDefault(); mostrarNovidades(true);
   });
