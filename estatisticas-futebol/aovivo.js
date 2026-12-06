@@ -1397,6 +1397,49 @@
     }
     return mudou;
   }
+  // jogos encerrados que o servidor viu (API 1 e API 2, últimas 12 h): fecha o placar de quem a foto do robô ainda dá
+  // como rolando (ou nem começado) e nenhuma API está acompanhando — ex.: site aberto depois do fim do jogo, quando
+  // o jogo já saiu da lista do 365Scores. Só busca quando existe jogo nessa situação (1 vez por minuto, no máximo)
+  let finsEm = 0;
+  async function fecharPeloServidor() {
+    if (!WORKER5D) return false;
+    const agora = Date.now(), T = dados.times || {}, nome = (id) => [(T[id] || {}).n, (T[id] || {}).c, (T[id] || {}).t].join(" ");
+    const cands = [];
+    for (const code of codigos()) for (const p of ((dados.competicoes[code] || {}).partidas || [])) {
+      if (!p.h || !p.a || /FINISHED|POSTPONED|CANCELLED|SUSPENDED|AWARDED/.test(p.s)) continue;
+      if (p.vv && p.vv.espn && (p.vv.st === "in" || p.vv.st === "post")) continue; // alguma API está cuidando
+      const q = Date.parse(p.d);
+      if (!(agora - q < 12 * 3600e3) || !(rolandoNaFoto(p) || agora - q > 105 * 60e3)) continue;
+      cands.push({ p, q, th: tokens(nome(p.h)), ta: tokens(nome(p.a)) });
+    }
+    if (!cands.length || agora - finsEm < 60000) return false;
+    finsEm = agora;
+    const j = await buscarJSON(`${WORKER5D}/fins`);
+    if (!j || !Array.isArray(j.jogos)) return false;
+    let mudou = false;
+    for (const c of cands) {
+      let melhor = null, nota = 0;
+      for (const f of j.jogos) {
+        if (!(Math.abs(Date.parse(f.ko) - c.q) <= 3 * 3600e3)) continue;
+        const sh = parecido(c.th, tokens(f.h)), sa = parecido(c.ta, tokens(f.a));
+        if (sh && sa && sh + sa > nota) { melhor = f; nota = sh + sa; }
+      }
+      if (!melhor) continue;
+      const p = c.p, num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
+      if (!p._orig) p._orig = { s: p.s, fh: p.fh, fa: p.fa, hh: p.hh, ha: p.ha };
+      if (/adiad/i.test(melhor.st || "")) p.s = "POSTPONED";
+      else if (/cancel|abandon|suspen/i.test(melhor.st || "")) p.s = "CANCELLED";
+      else {
+        p.s = "FINISHED";
+        const gh = num(melhor.gh), ga = num(melhor.ga);
+        if (gh != null && ga != null) { p.fh = gh; p.fa = ga; }
+        if (/pênalti|penalt/i.test(melhor.st || "")) p.du = "PENALTY_SHOOTOUT"; else if (/prorroga/i.test(melhor.st || "")) p.du = "EXTRA_TIME";
+      }
+      if (p.vv) { p.vv.st = "post"; p.vv.min = ""; }
+      mudou = true;
+    }
+    return mudou;
+  }
   // jogo que a foto do robô dá como rolando, sem nenhuma API com ele, e que pelo horário já devia ter acabado
   // (começou há mais de 2h15): sai do "Ao vivo" e fica "aguardando resultado" até o robô confirmar
   function marcarSemResultado() {
@@ -1809,6 +1852,8 @@
         }).catch(() => m1));
       if (buscas.length) proximo = CICLO_VIVO;
       if (await ligando) mudou = true; // rápido (listas pequenas e guardadas); se as duas APIs falharem, a ESPN entra já neste ciclo
+      if (meu !== geracao) return;
+      if (await fecharPeloServidor().catch(() => false)) mudou = true;
       if (meu !== geracao) return;
       if (apisNoAr() && marcarSemResultado()) mudou = true;
       if (buscas.length && !apisNoAr()) {

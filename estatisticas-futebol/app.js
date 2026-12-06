@@ -3721,10 +3721,10 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-06-2",
+    v: "2026-12-06-3",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["⏱️", "Gráfico sempre no minuto certo", "a barra do minuto atual acompanha o jogo direto, inclusive quando você sai do app e volta: não precisa mais recarregar a página."],
+      ["✅", "Jogo encerrado não fica mais \"no intervalo\"", "se você abre o site depois que o jogo acabou, ele já aparece encerrado e com o placar final, em vez de ficar parado e sem números."],
     ],
   };
   function mostrarNovidades(forcar) {

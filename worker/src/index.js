@@ -9,6 +9,8 @@
  *   não importa quantas pessoas estejam com o site aberto.
  * - Ninguém olhando = nenhum pedido à 5Dollar.
  * - Em segundo plano, o "Coletor365" guarda minuto a minuto os ataques e passes do 365Scores (GET /h365).
+ * - GET /fins: jogos encerrados nas últimas 12 h (placar final), vistos pela 5Dollar e pelo 365Scores. O site fecha
+ *   com eles os jogos que a foto do robô ainda dá como rolando (sem pedir nada à ESPN).
  */
 const API = "https://api.5dollarfootballapi.com/v1/";
 const INTERVALO = 8000;          // ms entre uma busca e outra, por página (1 página = 7,5 pedidos/min; limite da conta: 10,
@@ -66,6 +68,7 @@ export class AoVivo {
     this.env = env;
     this.hist = new Map();   // id -> minuto a minuto do jogo (também salvo no armazenamento do servidor)
     this.ht = new Set();     // jogos que já passaram do intervalo
+    this.sumiu = new Map();  // id -> quando saiu da lista da 5Dollar (vira "encerrado" depois de 2 min fora)
     this.dadosTxt = null;  // última lista de jogos pronta (JSON em texto)
     this.em = 0;           // quando chegou a última lista boa
     this.proxTentativa = 0; // a partir de quando pode buscar de novo
@@ -106,6 +109,7 @@ export class AoVivo {
   async fetch(req) {
     const url = new URL(typeof req === "string" ? req : (req && req.url) || "https://interno/ao-vivo");
     if (url.pathname === "/historico") return this.historico(url);
+    if (url.pathname === "/fins") return new Response(JSON.stringify(await this.fins5()), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     const agora = Date.now(), despertador = url.searchParams.has("despertador");
     if (!despertador) {
       this.pedidoEm = agora;
@@ -211,8 +215,35 @@ export class AoVivo {
 
   // guarda uma "foto" por minuto (ataques e ataques perigosos acumulados) de cada jogo ao vivo, para o site
   // desenhar o gráfico completo dos jogos passados. Grava só quando o minuto muda (1 gravação/min por jogo).
+  // jogos encerrados (12 h): os que saíram da lista da 5Dollar depois dos 85' e não voltaram em 2 min.
+  // O site usa para fechar o placar de quem abriu o site depois do fim (sem pedir nada à ESPN)
+  async fins5() {
+    if (!this.finsLidos) { this.fins = (await this.state.storage.get("fins")) || []; this.finsLidos = true; }
+    return this.fins.filter((x) => Date.now() - x.em < 12 * 3600e3);
+  }
+  async anotarFins(antes, agora) {
+    const t = Date.now(), lista = await this.fins5();
+    let mudou = false;
+    for (const id of agora) this.sumiu.delete(id);
+    for (const id of antes) if (!agora.includes(id) && !this.sumiu.has(id)) this.sumiu.set(id, t);
+    for (const [id, desde] of this.sumiu) {
+      if (t - desde < 120000) continue;
+      this.sumiu.delete(id);
+      const h = this.hist.get(id) || (await this.state.storage.get("j:" + id));
+      if (!h || !h.m) continue;
+      const chaves = Object.keys(h.m).sort((x, y) => { const [p1, m1] = x.split(":").map(Number), [p2, m2] = y.split(":").map(Number); return p1 - p2 || m1 - m2; });
+      const ult = chaves[chaves.length - 1], [, mu] = (ult || "0:0").split(":").map(Number), g = ult && h.m[ult].g;
+      if (!(mu >= 85) || !g || lista.some((x) => x.id === id)) continue;
+      lista.push({ id, h: h.h, a: h.a, ko: h.ko, gh: g[0], ga: g[1], st: "Fim", em: t, fonte: "5d" });
+      mudou = true;
+    }
+    if (mudou) { this.fins = lista.filter((x) => t - x.em < 12 * 3600e3); await this.state.storage.put("fins", this.fins); }
+  }
+
   async registrar(jogos) {
+    const antes = this.vivos || [];
     this.vivos = jogos.map((j) => j.id);
+    await this.anotarFins(antes, this.vivos).catch(() => {});
     const parH = (x) => (x && x.home != null && x.away != null ? [Number(x.home) || 0, Number(x.away) || 0] : null);
     for (const j of jogos) {
       const st = j.statistics || {}, at = st.attacks, da = st.dangerous_attacks;
@@ -301,6 +332,7 @@ export class Coletor365 {
     // o objeto pode ser reiniciado pela Cloudflare entre um minuto e outro: a lista dos jogos rolando fica guardada
     if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.em = v.em || 0; } }
     if (url.searchParams.has("diag")) return json({ em: new Date(this.em).toISOString(), erro: this.erro, vivos: this.vivos.length, naMemoria: this.hist.size }, 0);
+    if (url.searchParams.has("fins")) { if (!this.fins) this.fins = (await this.state.storage.get("fins")) || []; return json({ ok: 1, jogos: this.fins }, 0); }
     if (url.searchParams.has("d")) return json(await this.porTimes(url.searchParams.get("d"), url.searchParams.get("h"), url.searchParams.get("a")), 300);
     if (url.searchParams.has("vivos")) {
       const jogos = [];
@@ -323,6 +355,20 @@ export class Coletor365 {
     if (!lista || !Array.isArray(lista.games)) { this.erro = "365Scores não respondeu a lista"; return; }
     const vivos = lista.games.filter((g) => g.statusGroup === 3 && COMP365.has(g.competitionId));
     this.vivos = vivos.map((g) => g.id);
+    // encerrados (Fim, Adiado, Cancelado): guardados por 12 h. A lista do 365Scores tem só 100 jogos e o jogo
+    // que acabou sai dela logo nos dias cheios; aqui ele fica, e o site fecha o placar de quem abriu depois do fim
+    if (!this.fins) this.fins = (await this.state.storage.get("fins")) || [];
+    let finsMudou = false;
+    for (const g of lista.games) {
+      if (g.statusGroup !== 4 || !COMP365.has(g.competitionId) || this.fins.some((x) => x.id === g.id)) continue;
+      const hc = g.homeCompetitor || {}, ac = g.awayCompetitor || {};
+      this.fins.push({ id: g.id, h: hc.name, a: ac.name, ko: g.startTime, gh: hc.score, ga: ac.score, st: g.statusText || "", em: Date.now(), fonte: "365" });
+      finsMudou = true;
+    }
+    if (finsMudou || this.fins.some((x) => Date.now() - x.em > 12 * 3600e3)) {
+      this.fins = this.fins.filter((x) => Date.now() - x.em < 12 * 3600e3);
+      await this.state.storage.put("fins", this.fins);
+    }
     // quem foi lido há mais tempo vai primeiro (com mais de 40 jogos rolando, cada um é lido a cada 1–2 min)
     const fila = vivos.filter((g) => per365(g.statusText)).sort((x, y) => (this.vistos.get(x.id) || 0) - (this.vistos.get(y.id) || 0)).slice(0, MAX365);
     await Promise.all(fila.map((g) => this.lerJogo(g).catch(() => {})));
@@ -401,12 +447,20 @@ export default {
       // X-Agora: a hora do servidor, para o site calcular quando sai o próximo dado (sem depender do relógio do aparelho)
       return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h, "X-Agora": String(Date.now()) } });
     }
+    if (url.pathname === "/fins") {
+      const [a, b] = await Promise.all([
+        env.AOVIVO.get(env.AOVIVO.idFromName("unico")).fetch("https://interno/fins").then((r) => r.json()).catch(() => []),
+        env.C365.get(env.C365.idFromName("unico")).fetch("https://interno/h365?fins=1").then((r) => r.json()).catch(() => ({})),
+      ]);
+      const jogos = (Array.isArray(b.jogos) ? b.jogos : []).concat(Array.isArray(a) ? a : []);
+      return new Response(JSON.stringify({ ok: 1, jogos }), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=30", ...h } });
+    }
     if (url.pathname === "/h365") {
       const obj = env.C365.get(env.C365.idFromName("unico"));
       const r = await obj.fetch("https://interno/h365" + url.search);
       return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h } });
     }
-    return new Response("ScanBall · servidor do ao vivo. Use /ao-vivo, /historico ou /h365.", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", ...h } });
+    return new Response("ScanBall · servidor do ao vivo. Use /ao-vivo, /historico, /h365 ou /fins.", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", ...h } });
   },
   // despertador (a cada minuto, mesmo sem ninguém no site): mantém o minuto a minuto de todos os jogos salvo
   // do começo ao fim. Com visitantes, a busca de 8 em 8 s já está em dia e o despertador não gasta nada a mais.
