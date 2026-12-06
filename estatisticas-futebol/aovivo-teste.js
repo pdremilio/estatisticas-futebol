@@ -360,18 +360,51 @@
     return lista.slice(-40);
   }
 
+  // acréscimos (e prorrogação) que o relógio abriu depois que o gráfico foi montado: entram no lugar certo
+  // (45+3 antes do 46; 90+5 no fim) e tudo que guarda a posição da barra é renumerado. Antes, a narração da ESPN
+  // remontava o gráfico; sem ela, o relógio passava do último minuto montado e o gráfico ficava vazio
+  function ampliarSlots(p, s) {
+    const vv = p.vv, pr = vv.pr;
+    if (!pr || !s || !(Number(vv.per) > 0) || s.ad > 30) return false;
+    const novos = [];
+    const temPer = pr.slots.some((x) => x.per === s.per);
+    if (!temPer) {
+      for (let per = Math.max(...pr.slots.map((x) => x.per)) + 1; per <= s.per; per++) {
+        for (let b = INI[per]; b <= LIM[per]; b++) novos.push({ per, b, ad: 0 });
+        if (per === s.per) for (let ad = 1; ad <= s.ad; ad++) novos.push({ per, b: LIM[per], ad });
+      }
+    } else {
+      const maxAd = Math.max(0, ...pr.slots.filter((x) => x.per === s.per).map((x) => x.ad));
+      for (let ad = maxAd + 1; ad <= s.ad; ad++) novos.push({ per: s.per, b: LIM[s.per], ad });
+    }
+    if (!novos.length) return false;
+    let pos = pr.slots.findIndex((x) => x.per > s.per);
+    if (pos < 0) pos = pr.slots.length;
+    const n = novos.length, mover = (i) => (i != null && i >= pos ? i + n : i);
+    novos.forEach((x) => { x.r = x.ad ? x.b + "+" + x.ad : String(x.b); });
+    pr.slots.splice(pos, 0, ...novos);
+    for (const l of ["h", "a"]) if (Array.isArray(pr[l])) pr[l].splice(pos, 0, ...new Array(n).fill(0));
+    const vistos = new Set();
+    for (const lista of [pr.ev0, pr.ev, vv.prov]) for (const e of lista || []) if (!vistos.has(e)) { vistos.add(e); e.i = mover(e.i); }
+    if (pr.ultimo >= pos) pr.ultimo += n;
+    pr.idx = {};
+    pr.slots.forEach((x, i) => { pr.idx[chaveSlot(x)] = i; });
+    return true;
+  }
   // minuto atual (relógio do placar, que corre na frente da narração)
   function recalcularAtual(p) {
     const vv = p.vv, pr = vv.pr;
     if (!pr) return;
-    const ultimo = pr.slots.length - 1;
     pr.fim = p.s === "FINISHED" || vv.st === "post";
-    if (pr.fim) { pr.atual = ultimo; pr.intervalo = false; return; }
+    if (pr.fim) { pr.atual = pr.slots.length - 1; pr.intervalo = false; return; }
     if (p.s === "PAUSED") { pr.atual = Math.max(...pr.slots.map((s, i) => (s.per === 1 ? i : -1))); pr.intervalo = true; return; }
     pr.intervalo = false;
     const s = slotDe(vv.clk, vv.per);
+    if (s && pr.idx[chaveSlot(s)] == null) ampliarSlots(p, s);
     const i = s ? pr.idx[chaveSlot(s)] : null;
-    pr.atual = i != null ? i : Math.min(Math.max(pr.ultimo, 0), ultimo);
+    if (i != null) { pr.atual = i; return; }
+    // relógio sem minuto conhecido: fica onde estava (nunca volta para o início); sem nada, vai para o último lance
+    pr.atual = Math.min(Math.max(pr.atual || 0, pr.ultimo, 0), pr.slots.length - 1);
   }
 
   // ---------- narração da ESPN no gráfico e na lista (o 365Scores fica só com o xG e a reserva dos números)
