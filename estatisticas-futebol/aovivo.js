@@ -711,7 +711,8 @@
     const txt = String(g.statusText || g.shortStatusText || "");
     if (g.statusGroup === 4) {
       if (/adiad/i.test(txt)) { p.s = "POSTPONED"; vv.min = ""; }
-      else if (/cancel|abandon|suspen/i.test(txt)) { p.s = "CANCELLED"; vv.min = ""; }
+      else if (/cancel|abandon/i.test(txt)) { p.s = "CANCELLED"; vv.min = ""; }
+      else if (/suspen|interromp/i.test(txt)) { p.s = "SUSPENDED"; vv.st = "post"; vv.min = ""; if (gh != null && ga != null) { p.fh = gh; p.fa = ga; } }
       else {
         p.s = "FINISHED"; vv.st = "post"; vv.min = ""; vv.fim365 = true;
         if (gh != null && ga != null) { p.fh = gh; p.fa = ga; }
@@ -1461,16 +1462,25 @@
     let mudou = false;
     for (const c of cands) {
       let melhor = null, nota = 0;
+      // "Interrompido" (365Scores) pode ser jogo parado de vez ou só o texto de um jogo que terminou depois de uma
+      // parada: o "Fim" da outra API, quando existe para o mesmo jogo, vale mais
+      const interr = (f) => /interromp/i.test(f.st || "");
       for (const f of j.jogos) {
         if (!(Math.abs(Date.parse(f.ko) - c.q) <= 3 * 3600e3)) continue;
         const sh = parecido(c.th, tokens(f.h)), sa = parecido(c.ta, tokens(f.a));
-        if (sh && sa && sh + sa > nota) { melhor = f; nota = sh + sa; }
+        const n = sh && sa ? sh + sa - (interr(f) ? 0.5 : 0) : 0;
+        if (n > nota) { melhor = f; nota = n; }
       }
       if (!melhor) continue;
       const p = c.p, num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
       if (!p._orig) p._orig = { s: p.s, fh: p.fh, fa: p.fa, hh: p.hh, ha: p.ha };
       if (/adiad/i.test(melhor.st || "")) p.s = "POSTPONED";
-      else if (/cancel|abandon|suspen/i.test(melhor.st || "")) p.s = "CANCELLED";
+      else if (/cancel|abandon/i.test(melhor.st || "")) p.s = "CANCELLED";
+      else if (/suspen|interromp/i.test(melhor.st || "")) {
+        p.s = "SUSPENDED";
+        const gh = num(melhor.gh), ga = num(melhor.ga);
+        if (gh != null && ga != null) { p.fh = gh; p.fa = ga; }
+      }
       else {
         p.s = "FINISHED";
         const gh = num(melhor.gh), ga = num(melhor.ga);

@@ -3694,14 +3694,13 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-06-4",
+    v: "2026-12-06-5",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["⚡", "Ao vivo mais leve", "com a bola rolando, tudo vem das duas fontes ao vivo: placar, minuto, gráfico, lances e substituições de uma, estatísticas completas da outra. Menos internet e bateria."],
-      ["🎯", "xG de cada chute", "no lance a lance e no Radar, cada chute mostra a qualidade da chance (xG) quando ela chega."],
-      ["📊", "Estatísticas mais completas", "agora com chutes bloqueados e chutes dentro da área."],
-      ["✅", "Jogo encerrado não fica mais \"no intervalo\"", "se você abre o site depois que o jogo acabou, ele já aparece encerrado e com o placar final."],
-      ["📋", "Escalações", "a provável aparece antes do jogo e é trocada pela oficial quando sai. Durante o jogo, as substituições ficam no Ao vivo."],
+      ["⏱️", "Gráfico nos acréscimos", "o gráfico acompanha os minutos de acréscimo e a prorrogação até o apito final (antes podia ficar vazio depois do 90+)."],
+      ["📈", "Estatísticas em todos os jogos", "nos dias com muitos jogos, os das nossas ligas não ficam mais sem faltas, defesas e xG."],
+      ["🧭", "Painel completo no intervalo", "o card de um jogo no intervalo já mostra os chutes, escanteios e cartões do 1º tempo, sem precisar abrir o jogo."],
+      ["⏸️", "Jogo interrompido", "jogo parado de vez aparece como suspenso, com o placar do momento, em vez de encerrado."],
     ],
   };
   function mostrarNovidades(forcar) {
