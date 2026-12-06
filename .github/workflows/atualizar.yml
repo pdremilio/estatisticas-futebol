@@ -105,44 +105,17 @@ jobs:
         with:
           path: estatisticas-futebol/_site
 
-      # Publicar com uma "versão" diferente a cada execução. O deploy-pages usa o número do commit como versão, e o
-      # robô roda várias vezes no mesmo commit: o GitHub respondia "sucesso" sem trocar o site (os dados ficavam
-      # parados desde o último upload). Aqui a versão é commit + número da execução, então toda execução publica.
+      # a publicação às vezes falha do lado do GitHub ("artifact não encontrado"): espera um pouco e tenta de novo
       - name: Publicar
         id: publicar
         continue-on-error: true
-        uses: actions/github-script@v7
-        env:
-          ARTEFATO: ${{ steps.enviar.outputs.artifact_id }}
-        with:
-          script: |
-            const versao = `${context.sha}-${context.runId}-${context.runAttempt || 1}`;
-            const oidc = await core.getIDToken();
-            for (let tentativa = 1; tentativa <= 3; tentativa++) {
-              try {
-                const { data } = await github.request("POST /repos/{owner}/{repo}/pages/deployments", {
-                  owner: context.repo.owner, repo: context.repo.repo, artifact_id: Number(process.env.ARTEFATO),
-                  environment: "github-pages", pages_build_version: versao, oidc_token: oidc,
-                });
-                core.setOutput("page_url", data.page_url || "");
-                // espera o GitHub terminar de trocar o site (até ~3 min)
-                for (let i = 0; i < 36; i++) {
-                  await new Promise((r) => setTimeout(r, 5000));
-                  const st = await github.request("GET /repos/{owner}/{repo}/pages/deployments/{id}", { owner: context.repo.owner, repo: context.repo.repo, id: data.id });
-                  core.info(`publicação ${versao}: ${st.data.status}`);
-                  if (st.data.status === "succeed") return;
-                  if (/fail|error|cancel|lost/.test(st.data.status)) throw new Error("publicação: " + st.data.status);
-                }
-                throw new Error("publicação demorou demais");
-              } catch (e) {
-                core.warning(`tentativa ${tentativa}: ${e.message}`);
-                if (tentativa === 3) throw e;
-                await new Promise((r) => setTimeout(r, 45000));
-              }
-            }
+        uses: actions/deploy-pages@v4
 
-      # reserva: se a publicação acima falhar de vez, tenta pelo caminho antigo (funciona quando o commit é novo)
-      - name: Publicar (reserva)
+      - name: Esperar antes da 2ª tentativa
+        if: steps.publicar.outcome == 'failure'
+        run: sleep 45
+
+      - name: Publicar (2ª tentativa)
         if: steps.publicar.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
