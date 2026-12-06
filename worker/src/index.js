@@ -249,7 +249,12 @@ export class AoVivo {
       const st = j.statistics || {}, at = st.attacks, da = st.dangerous_attacks;
       if (!at && !da && !j.goals) continue;
       const cod = String(j.status_code || "").toLowerCase();
-      if (/half|ht|break/.test(cod)) { this.ht.add(j.id); const hh = this.hist.get(j.id); if (hh && !hh.ht) { hh.ht = 1; await this.state.storage.put("j:" + j.id, hh); } continue; }
+      if (/half|ht|break/.test(cod)) {
+        this.ht.add(j.id);
+        const hh = this.hist.get(j.id) || (await this.state.storage.get("j:" + j.id));
+        if (hh) { this.hist.set(j.id, hh); if (!hh.ht) { hh.ht = 1; await this.state.storage.put("j:" + j.id, hh); } }
+        continue;
+      }
       const m = parseInt(cod, 10);
       if (!(m >= 1 && m <= 130)) continue;
       let h = this.hist.get(j.id);
@@ -284,7 +289,13 @@ export class AoVivo {
     // todos os jogos rolando num pacote só (o painel "Ao vivo" usa); montado no máximo 1 vez por minuto
     if (url.searchParams.has("vivos")) {
       if (!this.vivosTxt || Date.now() - this.vivosEm > 60000) {
-        const jogos = (this.vivos || []).map((i) => this.hist.get(i)).filter(Boolean);
+        // (depois de um reinício do servidor, quem está no intervalo ainda não voltou para a memória: lê do armazenamento)
+        const jogos = [];
+        for (const i of this.vivos || []) {
+          let h = this.hist.get(i);
+          if (!h) { h = await this.state.storage.get("j:" + i); if (h) this.hist.set(i, h); }
+          if (h) jogos.push(h);
+        }
         this.vivosTxt = JSON.stringify({ ok: 1, em: new Date().toISOString(), jogos });
         this.vivosEm = Date.now();
       }
