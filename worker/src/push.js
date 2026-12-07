@@ -265,7 +265,8 @@ export class Avisador {
     if (acao === "aqui") { if (s) { if (b.sai) this.aqui.delete(s.id); else this.aqui.set(s.id, Date.now()); } return json({ ok: s ? 1 : 0 }); }
     if (acao === "teste") {
       if (!s) return json({ ok: 0, erro: "inscrição não encontrada" }, 404);
-      const r = await this.enviar(s, { titulo: "🔔 ScanBall: notificações ligadas", corpo: "É assim que os lances dos seus jogos favoritos vão chegar, mesmo com o site fechado.", url: "./teste.html#avisos", teste: 1 }, 600);
+      const pag = /^[\w.-]*#avisos$/.test(String(b.url || "")) ? String(b.url) : "#avisos"; // abre a página que pediu (oficial ou teste)
+      const r = await this.enviar(s, { titulo: "🔔 ScanBall: notificações ligadas", corpo: "É assim que os lances dos seus jogos favoritos vão chegar, mesmo com o site fechado.", url: pag, teste: 1 }, 600);
       return json({ ok: r >= 200 && r < 300 ? 1 : 0, status: r });
     }
     return json({ ok: 0, erro: "rota desconhecida" }, 404);

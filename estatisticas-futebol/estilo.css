@@ -1582,3 +1582,8 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
   .compacta #ocultar, .compacta #so-fav, .compacta #recolher { min-width: max-content; }
   .botao-q.com-nome { padding: 0 9px; }
 }
+
+/* ---------- notificações com o site fechado (versão de teste) */
+.chip-teste { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 1px 7px; border-radius: 999px;
+  background: var(--aviso-fundo, rgba(234, 179, 8, .16)); color: var(--aviso-texto, #eab308); vertical-align: middle; margin-left: 6px; }
+.aviso-push { margin: 8px 0 12px; padding: 8px 12px; border-radius: 10px; background: rgba(234, 179, 8, .12); border: 1px solid rgba(234, 179, 8, .35); font-size: 14px; }

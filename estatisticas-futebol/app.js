@@ -3331,6 +3331,116 @@
   };
   const ACOES_NOTIF = [["gol", "Gol"], ["vermelho", "Cartão vermelho"], ["inicio", "Início do jogo"], ["intervalo", "Intervalo"], ["fim", "Fim do jogo"]];
   const temNotificacao = () => typeof Notification !== "undefined";
+
+  // ------------------------------------------------------------ notificações com o site fechado (Web Push, versão de teste)
+  // O aparelho se inscreve no servidor do ScanBall com os eventos escolhidos e os jogos favoritos (jogo, time ou liga) dos
+  // próximos 3 dias. Enquanto um deles rola, o servidor vigia de 8 em 8 s e manda cada lance na hora. Com o site aberto na
+  // tela, este aparelho avisa o servidor a cada 20 s ("estou aqui") e fica só com os avisos de dentro do site.
+  const PUSH_URL = String(((window.SB_CONFIG || {}).aoVivo5d) || "").replace(/\/+$/, "");
+  const PUSH_EV = [["inicio", "▶️ Início do jogo"], ["gol", "⚽ Gol (e gol anulado)"], ["chute_gol", "🎯 Chute no gol"], ["chute_fora", "↗️ Chute para fora"],
+    ["escanteio", "🚩 Escanteio"], ["amarelo", "🟨 Cartão amarelo"], ["vermelho", "🟥 Cartão vermelho"], ["intervalo", "⏸️ Intervalo"], ["segundo_tempo", "▶️ Começo do 2º tempo"], ["fim", "🏁 Fim do jogo"]];
+  const PUSH_PADRAO = { inicio: 1, gol: 1, chute_gol: 0, chute_fora: 0, escanteio: 0, amarelo: 0, vermelho: 1, intervalo: 1, segundo_tempo: 1, fim: 1 };
+  // a inscrição é do aparelho (uma só para a página oficial e a de teste): a situação fica numa chave comum, fora da conta
+  const lerPush = () => { try { return JSON.parse(localStorage.getItem("sb_push") || localStorage.getItem("ef5_push") || "{}") || {}; } catch (e) { return {}; } };
+  const push = Object.assign({ ativo: false, id: "", seguindo: 0 }, lerPush());
+  push.ev = Object.assign({}, PUSH_PADRAO, push.ev || {});
+  let pushMsg = "", pushOcupado = false;
+  const salvarPush = () => { try { localStorage.setItem("sb_push", JSON.stringify({ ativo: push.ativo, id: push.id, ev: push.ev, seguindo: push.seguindo })); } catch (e) {} };
+  const temPush = () => !!(PUSH_URL && "serviceWorker" in navigator && "PushManager" in window && temNotificacao());
+  const ehIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const instalado = () => (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const b64uDec = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((t.length + 3) % 4)), (c) => c.charCodeAt(0));
+  const postPush = (acao, corpo) => fetch(PUSH_URL + "/push/" + acao, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(corpo) })
+    .then((r) => r.json()).catch(() => ({ ok: 0, erro: "sem conexão com o servidor" }));
+  // jogos favoritos (jogo, time ou liga) que ainda vão rolar nos próximos 3 dias (ou que estão rolando)
+  function jogosSeguidos() {
+    const agora = Date.now(), out = [], nomes = (id) => { const t = TIMES[id] || {}; return [t.n, t.c, t.t].filter(Boolean).join(" "); };
+    for (const x of todasPartidas()) {
+      const p = x.p, ko = Date.parse(p.d);
+      if (!p.h || !p.a || !(ko > agora - 3.5 * 3600e3 && ko < agora + 3 * 86400e3) || ["FINISHED", "CANCELLED", "POSTPONED", "AWARDED"].includes(p.s)) continue;
+      if (!(favoritos.has(chaveFav(x.code, p)) || favTimes.has(String(p.h)) || favTimes.has(String(p.a)) || favLigas.has(x.code))) continue;
+      out.push({ k: x.code + ":" + p.i, ko: p.d, h: nomes(p.h), a: nomes(p.a), hn: nomeTime(p.h), an: nomeTime(p.a), url: location.pathname.split("/").pop() + "#jogo/" + x.code + "/" + p.i });
+      if (out.length >= 150) break;
+    }
+    return out;
+  }
+  async function inscricaoDoAparelho(criar) {
+    await navigator.serviceWorker.register("sw.js").catch(() => {});
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!criar) return sub;
+    const r = await fetch(PUSH_URL + "/push/chave").then((x) => x.json()).catch(() => null);
+    if (!r || !r.chave) throw new Error("o servidor das notificações não respondeu");
+    // inscrição feita com outra chave (servidor novo): refaz
+    const atual = sub && sub.options && sub.options.applicationServerKey ? b64u(sub.options.applicationServerKey) : "";
+    if (sub && atual && atual !== r.chave) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uDec(r.chave) });
+    return sub;
+  }
+  async function pushLigar() {
+    if (!temPush()) { pushMsg = "Este navegador não recebe notificações com o site fechado."; return; }
+    if (ehIOS && !instalado()) { pushMsg = "No iPhone/iPad: toque em Compartilhar → Adicionar à Tela de Início, abra o ScanBall pelo ícone e ligue aqui (precisa do iOS 16.4 ou mais novo)."; return; }
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { pushMsg = "Permissão negada. Libere as notificações deste site nas configurações do navegador e tente de novo."; return; }
+    try {
+      const sub = await inscricaoDoAparelho(true);
+      const r = await postPush("inscrever", { sub: sub.toJSON(), ev: push.ev, jogos: jogosSeguidos() });
+      if (!r.ok) throw new Error(r.erro || "o servidor recusou");
+      push.ativo = true; push.id = r.id; push.seguindo = r.seguindo; salvarPush();
+      pushMsg = ""; pushAqui();
+    } catch (e) { pushMsg = "Não deu para ligar: " + (e && e.message || e); }
+  }
+  async function pushDesligar() {
+    try { const sub = await inscricaoDoAparelho(false); if (sub) await sub.unsubscribe(); } catch (e) {}
+    if (push.id) await postPush("sair", { id: push.id });
+    push.ativo = false; push.seguindo = 0; salvarPush(); pushMsg = "";
+  }
+  // manda de novo os favoritos e os eventos (favoritos mudaram, escolheu outro evento, de 30 em 30 min com o site aberto)
+  let pushSincTimer = 0;
+  function pushSincronizar(espera = 1500) {
+    if (!push.ativo || !temPush()) return;
+    clearTimeout(pushSincTimer);
+    pushSincTimer = setTimeout(async () => {
+      try {
+        const sub = await inscricaoDoAparelho(false);
+        if (!sub) { push.ativo = false; salvarPush(); return; } // a permissão foi tirada no navegador
+        const r = await postPush("inscrever", { sub: sub.toJSON(), ev: push.ev, jogos: jogosSeguidos() });
+        if (r.ok) { push.id = r.id; push.seguindo = r.seguindo; salvarPush(); if (location.hash === "#avisos") telaAvisos(); }
+      } catch (e) {}
+    }, espera);
+  }
+  // site aberto na tela: o servidor não manda push para este aparelho (aqui dentro já aparecem os avisos do site)
+  function pushAqui() {
+    if (!push.ativo || !push.id || document.visibilityState !== "visible") return;
+    postPush("aqui", { id: push.id });
+  }
+  if (PUSH_URL) {
+    setInterval(pushAqui, 20000);
+    document.addEventListener("visibilitychange", () => {
+      if (!push.ativo || !push.id) return;
+      if (document.visibilityState === "visible") pushAqui();
+      else try { navigator.sendBeacon(PUSH_URL + "/push/aqui", JSON.stringify({ id: push.id, sai: 1 })); } catch (e) {}
+    });
+    setTimeout(() => { pushAqui(); pushSincronizar(0); }, 3000);
+    setInterval(() => pushSincronizar(0), 30 * 60e3);
+  }
+  function blocoPush() {
+    const perm = temNotificacao() ? Notification.permission : "indisponivel";
+    const status = !temPush() ? "Este navegador não recebe notificações com o site fechado."
+      : perm === "denied" ? "As notificações estão bloqueadas para este site. Libere no cadeado ao lado do endereço (Notificações → Permitir) e recarregue."
+      : push.ativo ? `Ligadas neste aparelho · seguindo <b>${push.seguindo || 0}</b> ${push.seguindo === 1 ? "jogo" : "jogos"} dos seus favoritos (próximos 3 dias).`
+      : "Desligadas neste aparelho.";
+    return `<h3>Notificações com o site fechado</h3>
+      <p class="sub">Chegam no celular e no PC mesmo com o ScanBall fechado, na hora do lance, para os jogos <b>favoritos</b> (⭐ no jogo, no time ou na liga). Com o site aberto na tela, ficam só os avisos de dentro do site.</p>
+      <div class="notif-status"><span>${status}</span>
+        ${temPush() && perm !== "denied" ? `<button type="button" class="botao-q ${push.ativo ? "" : "botao-primario"}" data-pushativar ${pushOcupado ? "disabled" : ""}>${pushOcupado ? "Aguarde…" : push.ativo ? "Desligar" : "Ligar notificações"}</button>` : ""}
+        ${push.ativo ? `<button type="button" class="botao-q" data-pushtestar>Enviar teste</button>` : ""}</div>
+      ${pushMsg ? `<p class="aviso-push">${pushMsg}</p>` : ""}
+      <div class="notif-grade">${[["Lances", ["gol", "chute_gol", "chute_fora", "escanteio", "amarelo", "vermelho"]], ["Andamento do jogo", ["inicio", "intervalo", "segundo_tempo", "fim"]]]
+        .map(([tit, ks]) => `<div><h4>${tit}</h4>${PUSH_EV.filter(([k]) => ks.includes(k)).map(([k, r]) => `<label class="check"><input type="checkbox" data-pushev="${k}" ${push.ev[k] ? "checked" : ""}> ${r}</label>`).join("")}</div>`).join("")}</div>
+      <p class="sub nota">Android: chega mesmo com o Chrome fechado. PC: com o Chrome ou o Edge aberto (pode ser minimizado, sem a aba do site). iPhone: só com o ScanBall instalado na tela de início (iOS 16.4+). Favoritou um jogo novo? Ele entra na lista sozinho.</p>`;
+  }
   function campoCond(c, ci, mid) {
     const num = (k, min, max, larg) => `<input type="number" class="campo-num" inputmode="numeric" min="${min}" max="${max}" value="${h(String(c[k] ?? ""))}" data-condcampo="${k}" data-ci="${ci}" data-mid="${mid}" aria-label="${k}" style="width:${larg || 64}px">`;
     const sel = (k, opts) => `<select data-condcampo="${k}" data-ci="${ci}" data-mid="${mid}" aria-label="${k}">${Object.entries(opts).map(([v, r]) => `<option value="${v}" ${String(c[k]) === v ? "selected" : ""}>${h(r)}</option>`).join("")}</select>`;
@@ -3386,7 +3496,7 @@
       ${meus || `<p class="sub vazio-curto">Nenhum aviso criado ainda.</p>`}
       <button type="button" class="botao-q" data-meunovo>+ Criar aviso</button>
 
-      <h3>Notificações</h3>
+      <h3>Notificações com o site aberto</h3>
       <p class="sub">Chegam no PC e no celular enquanto o ScanBall estiver aberto, mesmo em segundo plano (minimizado ou em outra aba). Com o site na tela, aparecem num quadrinho no canto.</p>
       <div class="notif-status"><span>${statusNotif}</span>
         ${temNotificacao() && perm !== "denied" ? `<button type="button" class="botao-q ${cfg.notif.ativo && perm === "granted" ? "" : "botao-primario"}" data-notifativar>${cfg.notif.ativo && perm === "granted" ? "Desligar" : "Ligar notificações"}</button>` : ""}
@@ -3397,6 +3507,7 @@
         <div><h4>De quais jogos</h4>${[["todos", "Todos os jogos"], ["favoritos", "Só jogos, times e ligas favoritos"]].map(([k, r]) => `<label class="check"><input type="radio" name="notif-jogos" data-notifjogos="${k}" ${cfg.notif.jogos === k ? "checked" : ""}> ${r}</label>`).join("")}</div>
       </div>
       <p class="sub nota">Com o site em segundo plano o navegador desacelera as atualizações para economizar bateria; a notificação pode chegar até ~1 min depois. No celular, deixe o ScanBall aberto (instalado como app ou numa aba) — se o sistema fechar o app, as notificações param até você abrir de novo.</p>
+      ${blocoPush()}
     </div></section>`;
   }
   // seletor de ícone: base de emojis + um campo para colar qualquer emoji
@@ -3417,8 +3528,20 @@
   function novoIdAviso() { return "a" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
   function achaMeu(id) { return estado.cfgAv.meus.find((a) => a.id === id); }
   document.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest("[data-meunovo], [data-meuapagar], [data-condremover], [data-notifativar], [data-notiftestar], [data-trocaric], [data-icescolher], [data-icpadrao]");
+    const t = e.target.closest && e.target.closest("[data-meunovo], [data-meuapagar], [data-condremover], [data-notifativar], [data-notiftestar], [data-trocaric], [data-icescolher], [data-icpadrao], [data-pushativar], [data-pushtestar]");
     if (!t) return;
+    if (t.hasAttribute("data-pushativar")) {
+      if (pushOcupado) return;
+      pushOcupado = true; telaAvisos();
+      (push.ativo ? pushDesligar() : pushLigar()).finally(() => { pushOcupado = false; telaAvisos(); });
+      return;
+    }
+    if (t.hasAttribute("data-pushtestar")) {
+      pushMsg = "Enviando… feche ou minimize o site: a notificação de teste vem mesmo assim.";
+      telaAvisos();
+      postPush("teste", { id: push.id, url: location.pathname.split("/").pop() + "#avisos" }).then((r) => { pushMsg = r.ok ? "Enviada! Se não apareceu, veja se o navegador e o sistema permitem notificações deste site." : "O servidor não conseguiu enviar (" + (r.erro || r.status) + "). Desligue e ligue de novo."; telaAvisos(); });
+      return;
+    }
     const cfg = estado.cfgAv;
     if (t.dataset.trocaric != null) { estado.trocandoIc = t.dataset.trocaric && estado.trocandoIc !== t.dataset.trocaric ? t.dataset.trocaric : null; telaAvisos(); return; }
     if (t.dataset.icescolher) { definirIcone(t.dataset.icescolher, t.dataset.ic); estado.trocandoIc = null; telaAvisos(); return; }
@@ -3448,6 +3571,7 @@
   document.addEventListener("change", (e) => {
     const t = e.target;
     if (!t || !t.dataset) return;
+    if (t.dataset.pushev) { push.ev[t.dataset.pushev] = t.checked ? 1 : 0; salvarPush(); pushSincronizar(); return; }
     const cfg = estado.cfgAv, ds = t.dataset;
     if (ds.avmostrar) { cfg.mostrar[ds.avmostrar] = t.checked; salvarCfgAv(); return; }
     if (t.hasAttribute("data-pvordem")) { estado.pvOrdem = t.value; guardar("pv_ordem", estado.pvOrdem); telaPainelVivo(); return; }
@@ -3773,6 +3897,7 @@
       const conj = ds.favtime ? favTimes : favLigas, v = ds.favtime || ds.favliga;
       conj.has(v) ? conj.delete(v) : conj.add(v);
       guardar(ds.favtime ? "fav_times" : "fav_ligas", [...conj]);
+      pushSincronizar();
       manterRolagem(render);
       return;
     }
@@ -3815,6 +3940,7 @@
       ev.stopPropagation();
       favoritos.has(ds.fav) ? favoritos.delete(ds.fav) : favoritos.add(ds.fav);
       guardar("favoritos", [...favoritos]);
+      pushSincronizar();
       const on = favoritos.has(ds.fav);
       document.querySelectorAll(`[data-fav="${ds.fav}"]`).forEach((b) => { b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", on ? "Remover dos favoritos" : "Adicionar aos favoritos"); });
       if (estado.soFavoritos) renderListaJogos();
@@ -3982,13 +4108,12 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-07-2",
+    v: "2026-12-07-3",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["⏱️", "Ao vivo completo para quem chega no meio", "abriu o jogo depois do apito? O gráfico e os lances vêm desde o 1º minuto, sem buracos (antes o que aconteceu no começo e no minuto em que você abriu podia sumir)."],
-      ["🏆", "Lances antigos também nas copas", "nos jogos acompanhados só pelo 365Scores, chutes, escanteios, gols e cartões de antes de você abrir agora aparecem."],
+      ["🔔", "Notificações com o site fechado", "os lances dos seus jogos favoritos (⭐ no jogo, no time ou na liga) chegam no celular e no PC na hora, mesmo com o ScanBall fechado. Ligue em ⚙ Avisos e notificações e escolha o que quer receber: gol, chute, escanteio, cartões, início, intervalo e fim."],
+      ["⏱️", "Ao vivo completo para quem chega no meio", "abriu o jogo depois do apito? O gráfico e os lances vêm desde o 1º minuto, sem buracos."],
       ["🔎", "Pré-jogo durante o jogo", "os avisos do pré-jogo continuam na lista, nos cards do Ao vivo e na aba Pré-jogo enquanto a bola rola."],
-      ["🧰", "Barra da lista sem buracos", "com um jogo aberto ao lado, os botões ocupam a barra inteira em qualquer tamanho de tela."],
     ],
   };
   function mostrarNovidades(forcar) {
