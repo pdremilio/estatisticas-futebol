@@ -77,6 +77,8 @@ LIGAS = {
     "SWE": (["sweden"], ["allsvenskan"], []),
     "DEN": (["denmark"], ["superliga", "superligaen"], []),
     "ECU": (["ecuador"], ["ligapro", "liga pro", "serie a"], ["serie b"]),
+    "TUR": (["turkey", "turkiye"], ["super lig", "superlig"], ["1. lig", "1 lig", "2. lig"]),
+    "AUS": (["australia"], ["a-league", "a league", "aleague"], ["npl", "new south wales", "victoria", "queensland", "w-league"]),
     # copas nacionais (aqui "cup"/"copa" deixam de ser proibidas: são o próprio nome da competição)
     "CDB": (["brazil"], ["copa do brasil", "copa do brazil", "brazil cup"], ["sub-", "sub ", "u20", "feminino", "nordeste", "verde"]),
     "FAC": (["england"], ["fa cup"], ["women", "youth", "trophy", "vase"]),

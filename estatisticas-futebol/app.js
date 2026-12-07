@@ -31,6 +31,7 @@
     UNL: { nome: "Nations League", pais: "Europa" }, SPL: { nome: "Saudi Pro League", pais: "Arábia Saudita" }, BEL: { nome: "Pro League", pais: "Bélgica" },
     SPR: { nome: "Premiership", pais: "Escócia" }, J1: { nome: "J1 League", pais: "Japão" }, NOR: { nome: "Eliteserien", pais: "Noruega" },
     SWE: { nome: "Allsvenskan", pais: "Suécia" }, DEN: { nome: "Superliga", pais: "Dinamarca" }, ECU: { nome: "LigaPro", pais: "Equador" },
+    TUR: { nome: "Süper Lig", pais: "Turquia" }, AUS: { nome: "A-League", pais: "Austrália" },
     WC: { nome: "Copa do Mundo", pais: "Mundo" },
     EC: { nome: "Eurocopa", pais: "Europa" },
   };
@@ -4108,12 +4109,11 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-07-3",
+    v: "2026-12-07-4",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["🔔", "Notificações com o site fechado", "os lances dos seus jogos favoritos (⭐ no jogo, no time ou na liga) chegam no celular e no PC na hora, mesmo com o ScanBall fechado. Ligue em ⚙ Avisos e notificações e escolha o que quer receber: gol, chute, escanteio, cartões, início, intervalo e fim."],
-      ["⏱️", "Ao vivo completo para quem chega no meio", "abriu o jogo depois do apito? O gráfico e os lances vêm desde o 1º minuto, sem buracos."],
-      ["🔎", "Pré-jogo durante o jogo", "os avisos do pré-jogo continuam na lista, nos cards do Ao vivo e na aba Pré-jogo enquanto a bola rola."],
+      ["🌍", "Duas ligas novas", "Süper Lig (Turquia) e A-League (Austrália), com estatísticas, odds, pré-jogo, ao vivo e notificações, igual às outras."],
+      ["🔔", "Notificações com o site fechado", "os lances dos seus jogos favoritos (⭐ no jogo, no time ou na liga) chegam no celular e no PC na hora, mesmo com o ScanBall fechado. Ligue em ⚙ Avisos e notificações."],
     ],
   };
   function mostrarNovidades(forcar) {
