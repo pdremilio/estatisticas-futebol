@@ -121,7 +121,7 @@ def buscar(url, tentativas=3, timeout=30):
                 _n_chamadas[0] += 1
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            if e.code in (400, 403, 404):
+            if e.code in (400, 401, 403, 404):   # recusa definitiva: tentar de novo só gasta tempo
                 return None
             if e.code == 429:
                 time.sleep(15 * (t + 1))
@@ -567,10 +567,19 @@ def casar_times_fotmob(nomes_fm, ids_espn, times):
     return mapa
 
 
+_fotmob_fora = [False]
+
+
 def baixar_fotmob(fm_id, pais, partidas, times, guardar_id=False):
-    """xG da temporada por time e número da rodada de cada jogo. Se não casar bem, não usa (melhor sem que errado)."""
-    r = buscar(f"{FOTMOB}leagues?id={fm_id}")
+    """xG da temporada por time e número da rodada de cada jogo. Se não casar bem, não usa (melhor sem que errado).
+    Se a FotMob recusar o 1º pedido (desde dez/2026 ela pede autorização), não insiste nas outras ligas da rodada:
+    o xG fica o da última vez que deu certo. Antes, cada liga esperava ~12 s de novas tentativas (37 ligas = ~7 min)."""
+    if _fotmob_fora[0]:
+        return None
+    r = buscar(f"{FOTMOB}leagues?id={fm_id}", tentativas=1, timeout=20)
     if not r:
+        _fotmob_fora[0] = True
+        print("   FotMob não respondeu: xG da temporada mantido da última vez (as outras ligas pulam a FotMob nesta rodada)")
         return None
     det = r.get("details") or {}
     if pais and det.get("country") and det.get("country") != pais:
