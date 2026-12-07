@@ -2076,6 +2076,134 @@
     const vm = vermelhosDe(p), n = vm ? vm[lado === "h" ? 0 : 1] : 0;
     return n > 0 ? `<i class="vm-time" title="${n} ${n === 1 ? "cartão vermelho" : "cartões vermelhos"}" aria-label="${n} ${n === 1 ? "cartão vermelho" : "cartões vermelhos"}">${'<i class="ic vermelho"></i>'.repeat(Math.min(n, 3))}</i>` : "";
   };
+  // ---------- avisos do pré-jogo (versão de teste): o que chama atenção antes da bola rolar (ícones na lista e aba "Pré-jogo")
+  // Cada aviso só aparece com amostra suficiente (times com poucos jogos, como fase de grupos de copa, ficam de fora)
+  const MIN_J_PRE = 6;
+  const AV_PRE = {
+    over: { ic: "📈", nome: "Jogo de gols" }, under: { ic: "🛡️", nome: "Jogo truncado" }, btts: { ic: "🥅", nome: "Ambas marcam" },
+    fav: { ic: "⭐", nome: "Favorito forte" }, fraco: { ic: "📉", nome: "Time em má fase" }, fase: { ic: "🔥", nome: "Time em boa fase" },
+    final: { ic: "⏰", nome: "Gols no fim" }, casa: { ic: "🏠", nome: "Forte em casa" }, fora: { ic: "✈️", nome: "Fraco fora" }, branco: { ic: "🚫", nome: "Passa em branco" },
+    ht: { ic: "⏱️", nome: "Gol no 1º tempo" }, esc: { ic: "🚩", nome: "Muitos escanteios" }, valor: { ic: "💰", nome: "Valor nas odds" },
+  };
+  const memoPre = new Map();
+  function avisosPre(code, p) {
+    if (!p || !p.h || !p.a || !preps[code] || !["SCHEDULED", "TIMED"].includes(p.s)) return [];
+    const chave = code + ":" + p.i;
+    if (memoPre.has(chave)) return memoPre.get(chave);
+    let r = [];
+    try { r = calcAvisosPre(code, p); } catch (e) { r = []; }
+    memoPre.set(chave, r);
+    return r;
+  }
+  function calcAvisosPre(code, p) {
+    const { foto, proj } = projecaoDo(code, p);
+    if (!foto || !proj || !foto.h || !foto.a) return [];
+    const gH = foto.h.geral, gA = foto.a.geral;
+    if (gH.j < MIN_J_PRE || gA.j < MIN_J_PRE) return [];
+    const nH = nomeTime(p.h), nA = nomeTime(p.a), nomeL = (l) => (l === "h" ? nH : nA);
+    const lado = (l) => { const b = l === "h" ? foto.h.casa : foto.a.fora; return b && b.j >= 5 ? { b, onde: l === "h" ? "em casa" : "fora" } : { b: l === "h" ? gH : gA, onde: "" }; };
+    const pc = (a, b) => (b > 0 ? a / b : 0), P = (x) => Math.round(x * 100) + "%";
+    const out = [];
+    const add = (k, forca, txt, l) => out.push({ k, ic: AV_PRE[k].ic, nome: AV_PRE[k].nome, forca, txt, l: l || "" });
+    // gols: projeção e histórico dos dois precisam concordar
+    const ovH = pc(gH.ov[2], gH.j), ovA = pc(gA.ov[2], gA.j), ov = proj.ov[2];
+    if (ov >= 0.6 && ovH >= 0.55 && ovA >= 0.55) add("over", 0.3 + ov, `${P(ov)} de chance de mais de 2,5 gols · ${nH} ${P(ovH)} e ${nA} ${P(ovA)} dos jogos com over 2,5`);
+    else if (ov <= 0.38 && ovH <= 0.45 && ovA <= 0.45) add("under", 0.2 + (1 - ov), `só ${P(ov)} de chance de mais de 2,5 gols · ${nH} ${P(ovH)} e ${nA} ${P(ovA)} dos jogos com over 2,5`);
+    const bH = pc(gH.btts, gH.j), bA = pc(gA.btts, gA.j);
+    if (proj.btts >= 0.58 && bH >= 0.55 && bA >= 0.55) add("btts", proj.btts, `${P(proj.btts)} de chance · aconteceu em ${P(bH)} dos jogos do ${nH} e ${P(bA)} do ${nA}`);
+    // favorito: odds das casas quando o jogo tem; senão, a projeção do site
+    const o = oddsDo(code, p);
+    let ph = proj.p1, pa = proj.p2, fonte = "projeção do site";
+    if (o && o.c && o.e && o.f) { const t = 1 / o.c + 1 / o.e + 1 / o.f; ph = 1 / o.c / t; pa = 1 / o.f / t; fonte = "odds das casas"; }
+    const lf = ph >= pa ? "h" : "a", pf = Math.max(ph, pa);
+    if (pf >= 0.65) add("fav", 0.4 + pf, `${nomeL(lf)} com ${P(pf)} de chance de vencer (${fonte})`, lf);
+    // fase: últimos 5 e sequência sem vencer / invicta (até 10 jogos)
+    for (const l of ["h", "a"]) {
+      const g = l === "h" ? gH : gA, f = g.forma || [];
+      if (f.length < 5) continue;
+      const u5 = f.slice(-5), pts = u5.reduce((s, x) => s + (x === "V" ? 3 : x === "E" ? 1 : 0), 0);
+      let semV = 0; for (let i = f.length - 1; i >= 0 && f[i] !== "V"; i--) semV++;
+      let inv = 0; for (let i = f.length - 1; i >= 0 && f[i] !== "D"; i--) inv++;
+      const vit = u5.filter((x) => x === "V").length, der = u5.filter((x) => x === "D").length;
+      const seq = u5.join(" ");
+      if (pts <= 2 || der >= 4 || semV >= 6) {
+        const pos = posicaoNaTabela(code, l === "h" ? p.h : p.a);
+        const lant = pos && preps[code].times && pos.pos >= Object.keys(preps[code].times).length - 1 ? ` · ${pos.pos}º na tabela` : "";
+        add("fraco", 0.75 + (5 - Math.min(pts, 5)) * 0.05, `${nomeL(l)}: ${pts} ${pts === 1 ? "ponto" : "pontos"} nos últimos 5 (${seq})${semV >= 5 ? ` · ${semV} jogos sem vencer` : ""}${lant}`, l);
+      } else if (vit >= 4 || inv >= 8) {
+        add("fase", 0.55 + vit * 0.06, `${nomeL(l)}: ${vit} vitórias nos últimos 5 (${seq})${inv >= 8 ? ` · ${inv} jogos sem perder` : ""}`, l);
+      }
+    }
+    // gols depois dos 75': quem sofre muito no fim, ou quem decide no fim (o mais forte dos quatro)
+    const fim = [];
+    for (const l of ["h", "a"]) {
+      const g = l === "h" ? gH : gA;
+      const ts = g.ps.reduce((s, v) => s + v, 0), tm = g.pm.reduce((s, v) => s + v, 0);
+      if (ts >= 8 && g.ps[5] / ts >= 0.3) fim.push([g.ps[5] / ts, `${nomeL(l)} sofre ${P(g.ps[5] / ts)} dos gols depois dos 75'`, l]);
+      if (tm >= 8 && g.pm[5] / tm >= 0.3) fim.push([g.pm[5] / tm, `${nomeL(l)} faz ${P(g.pm[5] / tm)} dos gols depois dos 75'`, l]);
+    }
+    if (fim.length) { fim.sort((a, b) => b[0] - a[0]); add("final", 0.5 + fim[0][0], fim.map((x) => x[1]).slice(0, 2).join(" · "), fim.length === 1 || fim[0][2] === fim[1][2] ? fim[0][2] : ""); }
+    // mando: mandante muito forte em casa, ou visitante muito fraco fora
+    const cH = lado("h"), cA = lado("a");
+    if (cH.onde && pc(cH.b.v, cH.b.j) >= 0.75) add("casa", pc(cH.b.v, cH.b.j), `${nH} venceu ${cH.b.v} de ${cH.b.j} jogos em casa`, "h");
+    else if (cA.onde && pc(cA.b.d, cA.b.j) >= 0.7) add("fora", pc(cA.b.d, cA.b.j), `${nA} perdeu ${cA.b.d} de ${cA.b.j} jogos fora de casa`, "a");
+    // passa em branco (no lado do jogo: mandante em casa, visitante fora)
+    for (const l of ["h", "a"]) {
+      const c = lado(l), t = pc(c.b.sm, c.b.j);
+      if (c.b.j >= 5 && t >= 0.45) add("branco", t, `${nomeL(l)} não marcou em ${c.b.sm} de ${c.b.j} jogos${c.onde ? " " + c.onde : ""}`, l);
+    }
+    // gol no 1º tempo nos jogos dos dois
+    if (gH.j1 >= MIN_J_PRE && gA.j1 >= MIN_J_PRE) {
+      const hH = pc(gH.ht05, gH.j1), hA = pc(gA.ht05, gA.j1);
+      if (hH >= 0.8 && hA >= 0.8) add("ht", (hH + hA) / 2, `saiu gol no 1º tempo em ${P(hH)} dos jogos do ${nH} e ${P(hA)} do ${nA}`);
+    }
+    // escanteios: média de escanteios nos jogos de cada um, somando os dois lados
+    if (gH.je >= 5 && gA.je >= 5) {
+      const mH = (gH.escF + gH.escC) / gH.je, mA = (gA.escF + gA.escC) / gA.je, m = (mH + mA) / 2;
+      if (m >= 11) add("esc", 0.5 + (m - 11) / 10, `média de ${fNum(m, 1)} escanteios nos jogos dos dois`);
+    }
+    // valor: só com bastante jogo dos dois lados e sem exagero (diferença grande demais costuma ser falta de dado)
+    if (o && gH.j >= 8 && gA.j >= 8) {
+      const ops = [[o.c, proj.p1, nH, "h"], [o.e, proj.px, "Empate", ""], [o.f, proj.p2, nA, "a"]].map(([odd, pr, rot, l]) => ({ odd, pr, rot, l, v: pctValor(odd, pr) }))
+        .filter((x) => x.v != null && x.v >= 8 && x.v <= 60).sort((a, b) => b.v - a.v);
+      if (ops.length) add("valor", 0.3 + ops[0].v / 200, `${ops[0].rot}: casas pagam ${fNum(ops[0].odd, 2)} e a projeção dá ${P(ops[0].pr)} (odd justa ${fOdd(ops[0].pr)}), +${Math.round(ops[0].v)}%`, ops[0].l);
+    }
+    return out.sort((a, b) => b.forca - a.forca);
+  }
+  // na lista: até 4 ícones ao lado dos times; o resto e os textos ficam na dica e na página do jogo
+  function marcasPre(code, p) {
+    const av = avisosPre(code, p);
+    if (!av.length) return "";
+    const dica = av.map((a) => `${a.ic} ${a.nome}: ${a.txt}`).join("\n");
+    return `<span class="pre-av" title="${h(dica)}" aria-label="${h(dica)}">${av.slice(0, av.length > 4 ? 3 : 4).map((a) => `<i>${a.ic}</i>`).join("")}${av.length > 4 ? `<b>+${av.length - 3}</b>` : ""}</span>`;
+  }
+  // aba "Pré-jogo" na página do jogo (primeira aba; abre sozinha nos jogos que ainda não começaram)
+  const temAbaPre = (code, p) => !!(p && p.h && p.a && preps[code] && ["SCHEDULED", "TIMED"].includes(p.s));
+  function abaPre(code, p) {
+    const av = avisosPre(code, p);
+    const fH = projecaoDo(code, p).foto, jH = fH && fH.h ? fH.h.geral.j : 0, jA = fH && fH.a ? fH.a.geral.j : 0;
+    if (!av.length) {
+      const motivo = jH < MIN_J_PRE || jA < MIN_J_PRE
+        ? `Poucos jogos nesta competição para avisos confiáveis (${h(nomeTime(p.h))}: ${jH}, ${h(nomeTime(p.a))}: ${jA}; o mínimo é ${MIN_J_PRE} de cada).`
+        : "Nada fora do comum neste jogo: nenhum dos números passou do ponto que vira aviso.";
+      return `<div class="painel-corpo"><div class="vazio"><strong>Sem avisos para este jogo</strong>${motivo}</div></div>`;
+    }
+    const card = (a) => `<div class="pre-card ${a.l === "h" ? "c" : a.l === "a" ? "f" : ""}">
+        <span class="pre-ic" aria-hidden="true">${a.ic}</span><div><b>${h(a.nome)}</b><p>${h(a.txt)}</p></div></div>`;
+    const doTime = (l) => {
+      const tid = l === "h" ? p.h : p.a, lista = av.filter((x) => x.l === l);
+      return `<section class="pre-col ${l === "h" ? "c" : "f"}">
+        <h4>${escudo(tid)}<span>${h(nomeTime(tid))}</span><small>${l === "h" ? "mandante" : "visitante"} · ${lista.length ? `${lista.length} ${lista.length === 1 ? "aviso" : "avisos"}` : "nada a destacar"}</small></h4>
+        ${lista.map(card).join("") || `<p class="sub pre-nada">Nenhum número fora do comum.</p>`}</section>`;
+    };
+    const doJogo = av.filter((x) => !x.l);
+    return `<div class="painel-corpo pre-aba">
+      <div class="pre-cab"><h3>O que chama atenção antes da bola rolar</h3><span class="sub">${av.length} ${av.length === 1 ? "aviso" : "avisos"}</span></div>
+      <div class="pre-times">${doTime("h")}${doTime("a")}</div>
+      ${doJogo.length ? `<section class="pre-col pre-geral"><h4><span>O jogo</span><small>vale para os dois times</small></h4><div class="pre-grade">${doJogo.map(card).join("")}</div></section>` : ""}
+      <p class="sub nota">Cada aviso só aparece quando os dois times têm pelo menos ${MIN_J_PRE} jogos na competição. Os números são da temporada; a forma, dos últimos jogos. Use como referência, não como garantia.</p>
+    </div>`;
+  }
   const PINO_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z" fill="currentColor"/></svg>';
   function linhaJogo(code, p) {
     const fim = encerrada(p), vivo = aoVivo(p);
@@ -2102,7 +2230,7 @@
       ${botaoEstrela("data-fav", k, fav, "este jogo")}
       <span class="quando">${vivo && p.vv && p.vv.min ? `<span>${hora(p.d)}</span><b class="vivo-min">${h(p.vv.min)}</b>${(() => { const al = alertaPressao(p); return al ? `<i class="alerta-lista n${al.nivel} av-${al.tipo} ${al.l === "h" ? "c" : "f"}" title="${h(AV[al.tipo].nome)}: ${h(al.txt.replace(/<br>.*$/, "").replace(/<[^>]+>/g, ""))}">${al.ic}</i>` : ""; })()}` : aguarda ? `<span>${hora(p.d)}</span><b class="aguarda" title="Aguardando o resultado final">aguard.</b>` : `<span>${DIA_CURTO(p.d)}</span><b>${hora(p.d)}</b>`}</span>
       <span class="situacao">${ROT_STATUS(p)}</span>
-      <span class="equipes">
+      <span class="equipes">${marcasPre(code, p)}
         <span class="${vH ? "venc" : perdeu(vH, vA)}">${escudo(p.h)}<span>${h(nomeTime(p.h))}</span>${marcaVermelho(p, "h")}${marcaFav(p.h)}</span>
         <span class="${vA ? "venc" : perdeu(vA, vH)}">${escudo(p.a)}<span>${h(nomeTime(p.a))}</span>${marcaVermelho(p, "a")}${marcaFav(p.a)}</span>
       </span>
@@ -2603,11 +2731,13 @@
     const semPar = p.semEspn && !temAoVivo(p) ? `<div class="aviso-fonte">Este jogo não tem narração nem escalações disponíveis.</div>` : "";
 
     const comVivo = temAoVivo(p) || encerradoRecente(code, p), comEsc = temAoVivo(p) || podeEscalacoes(code, p);
-    const listaAbas = [...ABAS_JOGO, ...(comEsc ? [["escalacoes", "Escalações"]] : []), ...(comVivo ? [["aovivo", vivo ? '<span class="vivo-min">Ao vivo</span>' : "Ao vivo"]] : [])];
+    const comPre = temAbaPre(code, p);
+    const listaAbas = [...(comPre ? [["pre", "Pré-jogo"]] : []), ...ABAS_JOGO, ...(comEsc ? [["escalacoes", "Escalações"]] : []), ...(comVivo ? [["aovivo", vivo ? '<span class="vivo-min">Ao vivo</span>' : "Ao vivo"]] : [])];
     const chaveJogo = code + ":" + p.i;
     if (estado.abaDoJogo !== chaveJogo) { estado.abaDoJogo = chaveJogo; estado.abaManual = false; }
     let aba = listaAbas.some((a) => a[0] === estado.abaJogo) ? estado.abaJogo : "inteiro";
-    if (!estado.abaManual && vivo && temAoVivo(p)) { aba = "aovivo"; estado.abaAuto = chaveJogo; }
+    if (!estado.abaManual && comPre) aba = "pre";
+    else if (!estado.abaManual && vivo && temAoVivo(p)) { aba = "aovivo"; estado.abaAuto = chaveJogo; }
     // o jogo acabou com a pessoa olhando o ao vivo: continua no gráfico (não pula para outra aba no apito final)
     else if (!estado.abaManual && estado.abaAuto === chaveJogo && listaAbas.some((a) => a[0] === "aovivo")) aba = "aovivo";
     estado.abaVista = aba;
@@ -2647,6 +2777,8 @@
         </div>
         ${lateral(p.a, ja, ladoA, "f")}
       </div>`;
+    } else if (aba === "pre") {
+      conteudo = abaPre(code, p);
     } else if (aba === "aovivo") {
       if (!temAoVivo(p) || !(p.vv.pr || p.vv.lances)) { if (encerradoRecente(code, p)) garantirEncerrado(code, p); }
       conteudo = !temAoVivo(p) && encerradoRecente(code, p)

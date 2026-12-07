@@ -1479,3 +1479,42 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .gsb > .rsb-vazio { margin: auto; }
 @media (max-width: 400px) { .gsb .rsb-tam { display: none; } }
 @media (max-height: 170px) { .gsb .pressao-graf .pressao-info { display: none; } }
+
+/* ---------- avisos do pré-jogo (versão de teste) */
+.equipes { position: relative; }
+.equipes:has(.pre-av) { padding-right: 44px; }
+.equipes > .pre-av { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: grid; grid-template-columns: repeat(2, 20px); gap: 2px;
+  justify-items: center; align-items: center; cursor: help; }
+.pre-av i { font-style: normal; font-size: 12px; line-height: 20px; width: 20px; height: 20px; text-align: center; border-radius: 6px;
+  background: var(--superficie-2); }
+.pre-av b { font-size: 10px; line-height: 20px; width: 20px; height: 20px; text-align: center; border-radius: 6px; color: var(--tinta-2); font-weight: 700; background: var(--superficie-2); }
+.pre-cab { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 12px; }
+.pre-cab h3 { margin: 0; }
+.pre-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.pre-card { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--superficie-2);
+  border: 1px solid var(--linha); border-left: 4px solid var(--empate); }
+.pre-card.c { border-left-color: var(--casa); }
+.pre-card.f { border-left-color: var(--fora); }
+.pre-ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; background: var(--superficie); }
+.pre-times { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.pre-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pre-col h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; padding-bottom: 8px; border-bottom: 2px solid var(--linha); font-size: 15px; }
+.pre-col.c h4 { border-bottom-color: var(--casa); }
+.pre-col.f h4 { border-bottom-color: var(--fora); }
+.pre-col h4 .esc, .pre-col h4 .esc-falso { width: 22px; height: 22px; }
+.pre-col h4 small { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--tinta-3); }
+.pre-geral { margin-top: 16px; }
+.pre-geral .pre-grade { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.pre-nada { margin: 4px 0; }
+.pre-card b { font-weight: 700; }
+.pre-card p { margin: 3px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--tinta-2); }
+.pre-aba .nota { margin-top: 12px; }
+@media (max-width: 600px) {
+  /* lista no celular: só os 2 avisos mais fortes, numa coluna, para não apertar o nome dos times */
+  .equipes:has(.pre-av) { padding-right: 22px; }
+  .equipes > .pre-av { grid-template-columns: 20px; }
+  .pre-av i:nth-of-type(n+3), .pre-av b { display: none; }
+  .pre-grade, .pre-geral .pre-grade, .pre-times { grid-template-columns: 1fr; }
+  .pre-times { gap: 18px; }
+  .pre-card { padding: 10px 12px; }
+}
