@@ -1759,7 +1759,14 @@
     return passaFiltroCom(f, code, p, foto, proj);
   }
 
-  function jogosVisiveis() {
+  // filtro pelos avisos do pré-jogo (versão de teste): "qq" = qualquer aviso; os outros, pelo tipo (vale um OU outro)
+  if (!estado.filtroPre) estado.filtroPre = new Set();
+  const passaPre = (x, sel) => {
+    if (!sel || !sel.size) return true;
+    const ks = avisosPre(x.code, x.p).map((a) => a.k);
+    return sel.has("qq") ? ks.length > 0 : ks.some((k) => sel.has(k));
+  };
+  function jogosVisiveis(semPre) {
     const termo = normal(estado.busca);
     const l = todasPartidas().filter((x) => {
       if (x.dia !== estado.dia) return false;
@@ -1770,7 +1777,7 @@
         const alvo = normal(nomeLongo(x.p.h) + " " + nomeTime(x.p.h) + " " + nomeLongo(x.p.a) + " " + nomeTime(x.p.a) + " " + nomeComp(x.code) + " " + (DADOS.competicoes[x.code].nome || ""));
         if (!alvo.includes(termo)) return false;
       }
-      return passaFiltroLista(x.code, x.p);
+      return passaFiltroLista(x.code, x.p) && (semPre || passaPre(x, estado.filtroPre));
     });
     if (estado.ordem === "chance") {
       const ch = (x) => (x.p.h && x.p.a ? (() => { const { proj } = projecaoDo(x.code, x.p); return Math.max(proj.p1, proj.p2); })() : 0);
@@ -1859,6 +1866,7 @@
     const salvos = ler("filtros_lista", []);
     const mid = mercadoPadrao(f);
     return `<div class="painel-filtros">
+      <div class="pf-pre"><span class="rotulo">Avisos do pré-jogo</span><div class="pre-filtros" id="pre-filtros" role="group" aria-label="Avisos do pré-jogo"></div></div>
       <div class="pf-grade">
         <div class="pf-campo"><span class="rotulo">Chance de vitória de</span>
           <div class="alternar" role="group" aria-label="De quem">
@@ -1899,14 +1907,15 @@
 
   function iconeRecolher() {
     return recolhidas.size
-      ? `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 9l5-5 5 5M7 15l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-      : `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4l5 5 5-5M7 20l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      ? `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 9l5-5 5 5M7 15l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Expandir</span>`
+      : `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 4l5 5 5-5M7 20l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Recolher</span>`;
   }
 
+  const nFiltrosTela = () => nFiltros(estado.filtro) + (estado.filtroPre && estado.filtroPre.size ? 1 : 0);
   function botaoFiltros() {
-    const n = nFiltros(estado.filtro);
+    const n = nFiltrosTela();
     return `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4-2v-4z" fill="${n ? "var(--cartao)" : "none"}" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-      <span class="sr">Filtros</span>${n ? `<span class="badge">${n}</span>` : ""}`;
+      <span>Filtros</span>${n ? `<span class="badge">${n}</span>` : ""}`;
   }
 
   function telaJogos() {
@@ -1919,6 +1928,7 @@
       <div class="jogos-pagina">
         <section class="painel lista-v2" aria-label="Lista de jogos">
           <div class="barra-ferramentas compacta">
+            <div class="tb-itens">
             <div class="tb-linha">
               <div class="nav-data">
                 <button class="botao-q seta" type="button" data-passo="-1" aria-label="Dia anterior" title="Dia anterior" ${estado.dia <= diaMin() ? "disabled" : ""}>‹</button>
@@ -1929,20 +1939,19 @@
               </div>
               <label class="sel-mini"><span>Ordenar por</span>
                 <select id="ordenar">${[["hora", "Hora de início"], ["comp", "Campeonato"], ["chance", "Maior chance"]].map(([k, r]) => `<option value="${k}" ${estado.ordem === k ? "selected" : ""}>${r}</option>`).join("")}</select></label>
-              <label class="sel-mini"><span class="sr">Competição</span>
-                <select id="comp-jogos"><option value="todas">Todas as competições</option>${compsOrd().map((c) => `<option value="${c}" ${estado.compJogos === c ? "selected" : ""}>${h(nomeComp(c))}</option>`).join("")}</select></label>
-              <button class="botao-q icone" type="button" id="ocultar" aria-pressed="${!!estado.ocultarEncerrados}" title="${estado.ocultarEncerrados ? "Mostrar jogos encerrados" : "Esconder jogos encerrados"}" aria-label="${estado.ocultarEncerrados ? "Mostrar jogos encerrados" : "Esconder jogos encerrados"}">
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>${estado.ocultarEncerrados ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2"/>' : ""}</svg></button>
-            </div>
-            <div class="tb-linha">
+              <button class="botao-q com-nome" type="button" id="ocultar" aria-pressed="${!!estado.ocultarEncerrados}" title="${estado.ocultarEncerrados ? "Mostrar jogos encerrados" : "Esconder jogos encerrados"}" aria-label="${estado.ocultarEncerrados ? "Mostrar jogos encerrados" : "Esconder jogos encerrados"}">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>${estado.ocultarEncerrados ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2"/>' : ""}</svg><span>${estado.ocultarEncerrados ? "Mostrar encerrados" : "Ocultar encerrados"}</span></button>
               <button class="botao-q" type="button" id="so-fav" aria-pressed="${!!estado.soFavoritos}" title="Mostrar só jogos, times e ligas favoritos">
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="${estado.soFavoritos ? "var(--cartao)" : "none"}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
                 Favoritos</button>
-              <button class="botao-q icone" type="button" id="recolher" title="${recolhidas.size ? "Expandir jogos" : "Recolher jogos"}" aria-label="${recolhidas.size ? "Expandir jogos" : "Recolher jogos"}">${iconeRecolher()}</button>
-              <button class="botao-q icone" type="button" id="abrir-filtros" aria-expanded="${!!estado.painelFiltro}" aria-pressed="${nFiltros(estado.filtro) > 0}" title="Filtros">${botaoFiltros()}</button>
+              <button class="botao-q com-nome" type="button" id="recolher" title="${recolhidas.size ? "Expandir jogos" : "Recolher jogos"}" aria-label="${recolhidas.size ? "Expandir jogos" : "Recolher jogos"}">${iconeRecolher()}</button>
+            </div>
+            <div class="tb-linha">
+              <button class="botao-q com-nome" type="button" id="abrir-filtros" aria-expanded="${!!estado.painelFiltro}" aria-pressed="${nFiltrosTela() > 0}" title="Filtros">${botaoFiltros()}</button>
               <label class="busca-caixa"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <input class="busca" id="busca" type="search" placeholder="Buscar confronto ou campeonato" value="${h(estado.busca || "")}" aria-label="Buscar confronto ou campeonato"></label>
               <span class="tb-contagem" id="tb-contagem" aria-live="polite"></span>
+            </div>
             </div>
             <div id="painel-filtros" ${estado.painelFiltro ? "" : "hidden"}>${estado.painelFiltro ? painelFiltros() : ""}</div>
           </div>
@@ -1954,15 +1963,34 @@
     const inp = document.getElementById("escolher-dia");
     inp.addEventListener("change", () => { if (inp.value) { estado.dia = limitarDia(inp.value); telaJogos(); } });
     document.getElementById("ordenar").addEventListener("change", (e) => { estado.ordem = e.target.value; guardar("ordem", estado.ordem); renderListaJogos(); });
-    document.getElementById("comp-jogos").addEventListener("change", (e) => { estado.compJogos = e.target.value; renderListaJogos(); });
     document.getElementById("busca").addEventListener("input", (e) => { estado.busca = e.target.value; renderListaJogos(); });
     ligarPainelFiltros();
+  }
+  // botões dos avisos do pré-jogo, com quantos jogos do dia (já com os outros filtros) têm cada um
+  function barraPre() {
+    const el = document.getElementById("pre-filtros");
+    if (!el) return;
+    const base = jogosVisiveis(true), cont = {};
+    let com = 0;
+    for (const x of base) {
+      const ks = [...new Set(avisosPre(x.code, x.p).map((a) => a.k))];
+      if (ks.length) com++;
+      ks.forEach((k) => { cont[k] = (cont[k] || 0) + 1; });
+    }
+    const sel = estado.filtroPre;
+    for (const k of [...sel]) if (k !== "qq" && !cont[k]) sel.delete(k);   // tipo que sumiu do dia (outro dia, outro filtro)
+    if (!com) { el.innerHTML = `<span class="sub">Nenhum jogo deste dia (com os filtros atuais) tem aviso do pré-jogo.</span>`; sel.clear(); return; }
+    const ordem = Object.keys(AV_PRE).filter((k) => cont[k]);
+    const bt = (k, rot, n, ativo, dica) => `<button type="button" class="chip-av" data-prefiltro="${k}" aria-pressed="${ativo}" title="${h(dica)}">${rot}${n != null ? `<b>${n}</b>` : ""}</button>`;
+    el.innerHTML = `${bt("todos", "Todos", null, !sel.size, "Mostrar todos os jogos")}
+      ${bt("qq", "Com aviso", com, sel.has("qq"), "Só os jogos com algum aviso do pré-jogo")}
+      ${ordem.map((k) => bt(k, `<i>${AV_PRE[k].ic}</i>${h(AV_PRE[k].nome)}`, cont[k], sel.has(k), `Só os jogos com o aviso "${AV_PRE[k].nome}"`)).join("")}`;
   }
 
   function salvarFiltro() { guardar("filtro_lista", estado.filtro); }
   function atualizarBotaoFiltros() {
     const b = document.getElementById("abrir-filtros");
-    if (b) { b.innerHTML = botaoFiltros(); b.setAttribute("aria-pressed", nFiltros(estado.filtro) > 0); }
+    if (b) { b.innerHTML = botaoFiltros(); b.setAttribute("aria-pressed", nFiltrosTela() > 0); }
   }
   function redesenharPainel() {
     const pf = document.getElementById("painel-filtros");
@@ -1972,6 +2000,19 @@
   function ligarPainelFiltros() {
     const pf = document.getElementById("painel-filtros");
     if (!pf || pf.hidden) return;
+    const pre = document.getElementById("pre-filtros");
+    if (pre) {
+      pre.addEventListener("click", (ev) => {
+        const bt = ev.target.closest("[data-prefiltro]");
+        if (!bt) return;
+        const k = bt.dataset.prefiltro, sel = estado.filtroPre;
+        if (k === "todos") sel.clear();
+        else if (k === "qq") { const tinha = sel.has("qq"); sel.clear(); if (!tinha) sel.add("qq"); }
+        else { sel.delete("qq"); if (sel.has(k)) sel.delete(k); else sel.add(k); }
+        atualizarBotaoFiltros(); renderListaJogos();
+      });
+      barraPre();
+    }
     const faixa = (id, chave) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -2004,13 +2045,14 @@
   function renderListaJogos() {
     const corpo = document.getElementById("lista-jogos-corpo");
     if (!corpo) return;
+    barraPre();
     const lista = jogosVisiveis();
     const totalDia = todasPartidas().filter((x) => x.dia === estado.dia).length;
     const rec = document.getElementById("recolher");
     if (rec) { const t = recolhidas.size ? "Expandir jogos" : "Recolher jogos"; rec.title = t; rec.setAttribute("aria-label", t); morfar(rec, iconeRecolher()); }
     const filtrando = lista.length !== totalDia;
     const tbc = document.getElementById("tb-contagem");
-    if (tbc) morfar(tbc, totalDia ? `${filtrando ? `${lista.length} de ${totalDia} jogos` : `${totalDia} jogo${totalDia > 1 ? "s" : ""}`}${nFiltros(estado.filtro) ? ` · <button class="link" type="button" id="l-limpar2">limpar filtros</button>` : ""}` : "");
+    if (tbc) morfar(tbc, totalDia ? `${filtrando ? `${lista.length} de ${totalDia} jogos` : `${totalDia} jogo${totalDia > 1 ? "s" : ""}`}${nFiltrosTela() ? ` · <button class="link" type="button" id="l-limpar2">limpar filtros</button>` : ""}` : "");
     const contagem = "";
     if (!lista.length) {
       let dica = "";
@@ -2041,7 +2083,7 @@
       morfar(corpo, `${contagem}<div class="tabela-jogos ${TEM_ODDS ? "com-odds" : ""}">${CAB_COLUNAS}${html}</div>${NOTA_ODD}`);
     }
     const l2 = document.getElementById("l-limpar2");
-    if (l2) l2.onclick = () => { estado.filtro = copiaFiltro(FILTRO_VAZIO); salvarFiltro(); telaJogos(); };
+    if (l2) l2.onclick = () => { estado.filtro = copiaFiltro(FILTRO_VAZIO); estado.filtroPre.clear(); salvarFiltro(); telaJogos(); };
     const dest = document.getElementById("destaques");
     if (dest) {
       if (estado.sel) atualizarPainelJogo();
@@ -2083,7 +2125,7 @@
     over: { ic: "📈", nome: "Jogo de gols" }, under: { ic: "🛡️", nome: "Jogo truncado" }, btts: { ic: "🥅", nome: "Ambas marcam" },
     fav: { ic: "⭐", nome: "Favorito forte" }, fraco: { ic: "📉", nome: "Time em má fase" }, fase: { ic: "🔥", nome: "Time em boa fase" },
     final: { ic: "⏰", nome: "Gols no fim" }, casa: { ic: "🏠", nome: "Forte em casa" }, fora: { ic: "✈️", nome: "Fraco fora" }, branco: { ic: "🚫", nome: "Passa em branco" },
-    ht: { ic: "⏱️", nome: "Gol no 1º tempo" }, esc: { ic: "🚩", nome: "Muitos escanteios" }, valor: { ic: "💰", nome: "Valor nas odds" },
+    ht: { ic: "⏱️", nome: "Gol no 1º tempo" }, esc: { ic: "🚩", nome: "Muitos escanteios" }, odds: { ic: "🔎", nome: "Entendendo as odds" },
   };
   const memoPre = new Map();
   function avisosPre(code, p) {
@@ -2162,27 +2204,135 @@
       const mH = (gH.escF + gH.escC) / gH.je, mA = (gA.escF + gA.escC) / gA.je, m = (mH + mA) / 2;
       if (m >= 11) add("esc", 0.5 + (m - 11) / 10, `média de ${fNum(m, 1)} escanteios nos jogos dos dois`);
     }
-    // valor: só com bastante jogo dos dois lados e sem exagero (diferença grande demais costuma ser falta de dado)
+    // odds: quando a casa paga mais do que a projeção acha justo, a lista ganha a lupa e a aba explica o porquê
     if (o && gH.j >= 8 && gA.j >= 8) {
       const ops = [[o.c, proj.p1, nH, "h"], [o.e, proj.px, "Empate", ""], [o.f, proj.p2, nA, "a"]].map(([odd, pr, rot, l]) => ({ odd, pr, rot, l, v: pctValor(odd, pr) }))
-        .filter((x) => x.v != null && x.v >= 8 && x.v <= 60).sort((a, b) => b.v - a.v);
-      if (ops.length) add("valor", 0.3 + ops[0].v / 200, `${ops[0].rot}: casas pagam ${fNum(ops[0].odd, 2)} e a projeção dá ${P(ops[0].pr)} (odd justa ${fOdd(ops[0].pr)}), +${Math.round(ops[0].v)}%`, ops[0].l);
+        .filter((x) => x.v != null && x.v >= 8).sort((a, b) => b.v - a.v);
+      if (ops.length) add("odds", 0.3, `${ops[0].rot} paga ${fNum(ops[0].odd, 2)} e a projeção acha justo ${fOdd(ops[0].pr)} (+${Math.round(ops[0].v)}%). Abra o jogo para ver se é erro da casa ou exagero da projeção`, ops[0].l);
     }
     return out.sort((a, b) => b.forca - a.forca);
   }
-  // na lista: até 4 ícones ao lado dos times; o resto e os textos ficam na dica e na página do jogo
+  // avisos na lista: os de cada time vão na linha do time (depois do nome); os do jogo (over, ambas marcam…) ficam à direita
   function marcasPre(code, p) {
     const av = avisosPre(code, p);
-    if (!av.length) return "";
-    const dica = av.map((a) => `${a.ic} ${a.nome}: ${a.txt}`).join("\n");
-    return `<span class="pre-av" title="${h(dica)}" aria-label="${h(dica)}">${av.slice(0, av.length > 4 ? 3 : 4).map((a) => `<i>${a.ic}</i>`).join("")}${av.length > 4 ? `<b>+${av.length - 3}</b>` : ""}</span>`;
+    const dicaDe = (lista) => h(lista.map((a) => `${a.ic} ${a.nome}: ${a.txt}`).join("\n"));
+    // do time: vão todos; quando a linha aperta (jogo aberto, tela pequena) ajustarAvisos esconde os últimos e mostra o "+N"
+    const doTime = (lista) => (lista.length ? `<span class="pre-av t" title="${dicaDe(lista)}" aria-label="${dicaDe(lista)}">${lista.map((a) => `<i>${a.ic}</i>`).join("")}<b hidden></b></span>` : "");
+    const doJogo = (lista) => {
+      if (!lista.length) return "";
+      const n = lista.length > 2 ? 1 : 2;
+      return `<span class="pre-av g" title="${dicaDe(lista)}" aria-label="${dicaDe(lista)}">${lista.slice(0, n).map((a) => `<i>${a.ic}</i>`).join("")}${lista.length > n ? `<b>+${lista.length - n}</b>` : ""}</span>`;
+    };
+    return { h: doTime(av.filter((a) => a.l === "h")), a: doTime(av.filter((a) => a.l === "a")), g: doJogo(av.filter((a) => !a.l)) };
+  }
+  // Avisos do time na lista: mostra todos quando cabem na linha; se apertar, troca os últimos por "+N",
+  // medindo o nome de cada time (nome curto deixa espaço para mais ícones). Roda quando a lista muda ou a tela muda de tamanho.
+  let ajAvPend = 0;
+  function ajustarAvisos() {
+    ajAvPend = 0;
+    for (const t of document.querySelectorAll(".equipes .pre-av.t")) {
+      const linha = t.parentElement, nome = linha.querySelector(":scope > span:not([class])");
+      const ic = [...t.querySelectorAll("i")], mais = t.querySelector("b");
+      if (!nome || !mais || !ic.length || !linha.clientWidth) continue;
+      ic.forEach((i) => { if (i.hidden) i.hidden = false; });
+      if (!mais.hidden) mais.hidden = true;
+      const gap = parseFloat(getComputedStyle(linha).columnGap) || 0;
+      let outros = 0;
+      for (const c of linha.children) if (c !== t && c !== nome) outros += c.getBoundingClientRect().width + gap;
+      const slot = (ic[0].getBoundingClientRect().width || 20) + 2;
+      const livre = linha.clientWidth - outros - gap - nome.scrollWidth; // o que sobra sem cortar o nome
+      const cabe = Math.max(1, Math.floor((livre + 2) / slot));
+      if (cabe >= ic.length) continue;
+      ic.forEach((i, k) => { const esc = k >= cabe - 1; if (i.hidden !== esc) i.hidden = esc; });
+      const txt = "+" + (ic.length - cabe + 1);
+      if (mais.textContent !== txt) mais.textContent = txt;
+      mais.hidden = false;
+    }
+  }
+  const pedirAjusteAvisos = () => { if (!ajAvPend) ajAvPend = requestAnimationFrame(ajustarAvisos); };
+  new MutationObserver(pedirAjusteAvisos).observe(document.body, { childList: true, subtree: true });
+  addEventListener("resize", pedirAjusteAvisos);
+  // ---------- "Entendendo as odds": de onde vem a diferença entre a odd da casa e a projeção do site
+  function analiseOdds(code, p) {
+    const o = oddsDo(code, p);
+    if (!o || !o.c || !o.e || !o.f) return "";
+    const { foto, proj } = projecaoDo(code, p);
+    if (!foto || !proj || !foto.h || !foto.a) return "";
+    const nH = nomeTime(p.h), nA = nomeTime(p.a), casa = o.fonte === "bet365" ? "bet365" : "média das casas";
+    const P = (x) => Math.round(x * 100) + "%", pp = (x) => (x >= 0 ? "+" : "−") + Math.abs(Math.round(x * 100));
+    const marg = 1 / o.c + 1 / o.e + 1 / o.f - 1;
+    const res = [
+      { k: "h", rot: nH, odd: o.c, pr: proj.p1, ab: o.ab && o.ab[0] },
+      { k: "x", rot: "Empate", odd: o.e, pr: proj.px, ab: o.ab && o.ab[1] },
+      { k: "a", rot: nA, odd: o.f, pr: proj.p2, ab: o.ab && o.ab[2] },
+    ].map((r) => ({ ...r, mk: 1 / r.odd / (1 + marg), v: pctValor(r.odd, r.pr) }));
+    const fav = res[0].mk >= res[2].mk ? res[0] : res[2], zeb = fav === res[0] ? res[2] : res[0];
+    const melhor = [...res].sort((a, b) => b.v - a.v)[0];
+    const gH = foto.h.geral, gA = foto.a.geral, poucos = gH.j < 8 || gA.j < 8;
+    const pts5 = (g) => { const f = (g.forma || []).slice(-5); return f.length >= 5 ? f.reduce((t, r) => t + (r === "V" ? 3 : r === "E" ? 1 : 0), 0) : null; };
+    const geralDe = (k) => (k === "h" ? gH : k === "a" ? gA : null);
+    const linhas = [];
+    // margem
+    const m = marg * 100;
+    linhas.push(["🏦", `Margem da ${casa} neste jogo: <b>${fNum(m, 1)}%</b>${m > 8 ? " (alta: todas as odds estão mais baixas que o justo)" : m < 4 ? " (baixa: odds bem competitivas)" : " (normal)"}.`]);
+    // movimento desde a abertura
+    if (o.ab) {
+      const mov = res.filter((r) => r.ab && Math.abs(r.odd / r.ab - 1) >= 0.04)
+        .map((r) => `${h(r.rot)} ${r.odd < r.ab ? "caiu" : "subiu"} de ${fNum(r.ab, 2)} para ${fNum(r.odd, 2)}`);
+      if (mov.length) {
+        const favCaiu = fav.ab && fav.odd < fav.ab * 0.96, zebSubiu = zeb.ab && zeb.odd > zeb.ab * 1.04;
+        linhas.push(["📉", `Desde a abertura: ${mov.join(" · ")}.${favCaiu ? ` O dinheiro está entrando no ${h(fav.rot)}${zebSubiu ? ", e isso empurrou a odd do " + h(zeb.rot) + " para cima" : ""}.` : ""}`]);
+      } else linhas.push(["📉", "As odds quase não mexeram desde a abertura."]);
+    }
+    // bet365 contra a média das casas (quando o site tem as duas)
+    const om = ((DADOS.competicoes[code] || {}).odds || {})[p.i];
+    if (o.fonte === "bet365" && om && om.c && om.f) {
+      const cmp = [[res[0], om.c], [res[2], om.f]].filter(([r, mo]) => Math.abs(r.odd / mo - 1) >= 0.03)
+        .map(([r, mo]) => `${r.odd > mo ? "paga mais" : "paga menos"} que a média no ${h(r.rot)} (${fNum(r.odd, 2)} contra ${fNum(mo, 2)})`);
+      if (cmp.length) linhas.push(["⚖️", `A bet365 ${cmp.join(" e ")}.`]);
+    }
+    // por que a projeção discorda
+    const porque = [];
+    const gm = geralDe(melhor.k), pm5 = gm ? pts5(gm) : null;
+    if (poucos) porque.push(`a projeção tem poucos jogos para se apoiar (${h(nH)}: ${gH.j}, ${h(nA)}: ${gA.j})`);
+    if (gm && pm5 != null && pm5 <= 4) porque.push(`o ${h(melhor.rot)} vem mal (${pm5} ${pm5 === 1 ? "ponto" : "pontos"} nos últimos 5). A projeção usa a temporada toda, e a casa costuma pesar mais a fase atual`);
+    if (gm && pm5 != null && pm5 >= 10) porque.push(`o ${h(melhor.rot)} vem bem (${pm5} pontos nos últimos 5) e mesmo assim a casa paga mais: ela pode estar atrasada`);
+    const out = melhor.k !== "x" ? geralDe(melhor.k === "h" ? "a" : "h") : null, po5 = out ? pts5(out) : null;
+    if (out && po5 != null && po5 >= 10) porque.push(`o adversário vem em boa fase (${po5} pontos nos últimos 5), o que a casa pode estar valorizando`);
+    // conclusão
+    let veredito;
+    const favPesado = fav.mk - (fav.k === "h" ? proj.p1 : proj.p2) >= 0.06;
+    const favCaiu = fav.ab && fav.odd < fav.ab * 0.96;
+    if (melhor.v < 5) veredito = ["✅", "Odds e projeção concordam: não há valor claro neste jogo."];
+    else if (poucos) veredito = ["⚠️", `O "valor" no ${h(melhor.rot)} provavelmente é falta de dado da projeção, não erro da casa.`];
+    else if (melhor.ab && melhor.odd < melhor.ab * 0.96) veredito = ["📌", `O mercado está indo na direção da projeção: a odd do ${h(melhor.rot)} caiu de ${fNum(melhor.ab, 2)} para ${fNum(melhor.odd, 2)}. O valor existe, mas está diminuindo${gm && pm5 != null && pm5 <= 4 ? `; só pese que o ${h(melhor.rot)} vem mal na fase atual` : ""}.`];
+    else if (gm && pm5 != null && pm5 <= 4) veredito = ["⚠️", melhor !== fav && (favPesado || favCaiu)
+      ? `A casa pesou a mão no ${h(fav.rot)} (${P(fav.mk)} contra ${P(fav.k === "h" ? proj.p1 : proj.p2)} da projeção${favCaiu ? `; a odd caiu de ${fNum(fav.ab, 2)} para ${fNum(fav.odd, 2)}` : ""}), mas tem motivo: o ${h(melhor.rot)} vem muito mal. O valor no ${h(melhor.rot)} tende a ser exagero da projeção, não erro da casa.`
+      : `Cuidado: a casa provavelmente está considerando a má fase do ${h(melhor.rot)}. O valor pode ser exagero da projeção.`];
+    else if (melhor !== fav && (favPesado || favCaiu)) veredito = ["🎯", `A casa pesou a mão no favorito: deu ${P(fav.mk)} ao ${h(fav.rot)}, contra ${P(fav.k === "h" ? proj.p1 : proj.p2)} da projeção. O valor no ${h(melhor.rot)} vem do preço apertado do outro lado.`];
+    else veredito = ["🔍", `Nada na forma, no movimento ou na margem explica a diferença: a casa pode ter errado no ${h(melhor.rot)}. Mas lembre que a casa sabe de lesões e escalações e o site não.`];
+    // over 2,5 (quando tem a odd)
+    let over = "";
+    if (o.o25 && o.o25[0] && o.o25[1]) {
+      const mo = 1 / o.o25[0] + 1 / o.o25[1], qo = 1 / o.o25[0] / mo, vo = pctValor(o.o25[0], proj.ov[2]), vu = pctValor(o.o25[1], 1 - proj.ov[2]);
+      over = `<li><span>⚽</span><span>Mais de 2,5 gols: a casa paga ${fNum(o.o25[0], 2)} (${P(qo)} sem a margem); a projeção dá ${P(proj.ov[2])}.${vo >= 8 ? ` Valor no over (+${Math.round(vo)}%).` : vu >= 8 ? ` Valor no under (+${Math.round(vu)}%).` : ""}</span></li>`;
+    }
+    const tab = `<table class="odds-tab"><thead><tr><th></th><th>Odd</th><th title="Chance que a odd indica, já tirando a margem da casa">Casa (sem margem)</th><th>Projeção</th><th>Diferença</th></tr></thead><tbody>
+      ${res.map((r) => `<tr class="${r === melhor && r.v >= 5 ? "dest" : ""}"><td>${h(r.rot)}</td><td>${fNum(r.odd, 2)}</td><td>${P(r.mk)}</td><td>${P(r.pr)}</td>
+        <td class="${r.pr - r.mk >= 0.03 ? "mais" : r.mk - r.pr >= 0.03 ? "menos" : ""}">${pp(r.pr - r.mk)} p.p.${r.v >= 5 ? ` · valor +${Math.round(r.v)}%` : ""}</td></tr>`).join("")}</tbody></table>`;
+    return `<section class="pre-col pre-odds"><h4><span>🔎 Entendendo as odds</span><small>${h(casa)}${o.ab ? " · abertura e atual" : ""}</small></h4>
+      ${tab}
+      <ul class="odds-lista">${linhas.map(([ic, t]) => `<li><span>${ic}</span><span>${t}</span></li>`).join("")}${over}
+        ${porque.length ? `<li><span>🧠</span><span>Por que a projeção pode discordar: ${porque.join("; ")}.</span></li>` : ""}</ul>
+      <div class="odds-veredito"><span>${veredito[0]}</span><span>${veredito[1]}</span></div></section>`;
   }
   // aba "Pré-jogo" na página do jogo (primeira aba; abre sozinha nos jogos que ainda não começaram)
   const temAbaPre = (code, p) => !!(p && p.h && p.a && preps[code] && ["SCHEDULED", "TIMED"].includes(p.s));
   function abaPre(code, p) {
     const av = avisosPre(code, p);
     const fH = projecaoDo(code, p).foto, jH = fH && fH.h ? fH.h.geral.j : 0, jA = fH && fH.a ? fH.a.geral.j : 0;
-    if (!av.length) {
+    const odds = analiseOdds(code, p);
+    if (!av.length && !odds) {
       const motivo = jH < MIN_J_PRE || jA < MIN_J_PRE
         ? `Poucos jogos nesta competição para avisos confiáveis (${h(nomeTime(p.h))}: ${jH}, ${h(nomeTime(p.a))}: ${jA}; o mínimo é ${MIN_J_PRE} de cada).`
         : "Nada fora do comum neste jogo: nenhum dos números passou do ponto que vira aviso.";
@@ -2196,11 +2346,13 @@
         <h4>${escudo(tid)}<span>${h(nomeTime(tid))}</span><small>${l === "h" ? "mandante" : "visitante"} · ${lista.length ? `${lista.length} ${lista.length === 1 ? "aviso" : "avisos"}` : "nada a destacar"}</small></h4>
         ${lista.map(card).join("") || `<p class="sub pre-nada">Nenhum número fora do comum.</p>`}</section>`;
     };
-    const doJogo = av.filter((x) => !x.l);
+    const doJogo = av.filter((x) => !x.l && x.k !== "odds");
+    const nAv = av.filter((x) => x.k !== "odds").length;
     return `<div class="painel-corpo pre-aba">
-      <div class="pre-cab"><h3>O que chama atenção antes da bola rolar</h3><span class="sub">${av.length} ${av.length === 1 ? "aviso" : "avisos"}</span></div>
-      <div class="pre-times">${doTime("h")}${doTime("a")}</div>
+      <div class="pre-cab"><h3>O que chama atenção antes da bola rolar</h3><span class="sub">${nAv} ${nAv === 1 ? "aviso" : "avisos"}</span></div>
+      ${nAv ? `<div class="pre-times">${doTime("h")}${doTime("a")}</div>` : `<p class="sub">${jH < MIN_J_PRE || jA < MIN_J_PRE ? `Poucos jogos nesta competição para avisos confiáveis (${h(nomeTime(p.h))}: ${jH}, ${h(nomeTime(p.a))}: ${jA}; o mínimo é ${MIN_J_PRE} de cada).` : "Nada fora do comum nos números dos times."}</p>`}
       ${doJogo.length ? `<section class="pre-col pre-geral"><h4><span>O jogo</span><small>vale para os dois times</small></h4><div class="pre-grade">${doJogo.map(card).join("")}</div></section>` : ""}
+      ${odds}
       <p class="sub nota">Cada aviso só aparece quando os dois times têm pelo menos ${MIN_J_PRE} jogos na competição. Os números são da temporada; a forma, dos últimos jogos. Use como referência, não como garantia.</p>
     </div>`;
   }
@@ -2225,14 +2377,15 @@
     // aguardando resultado: mostra o último placar conhecido (a foto do robô) até o resultado chegar
     const aguarda = p.s === "AGUARDANDO";
     const placar = (g, g1) => (fim || vivo || aguarda ? `<b>${g ?? "–"}</b>${g1 != null ? ` <span>(${g1})</span>` : ""}` : "");
+    const mp = marcasPre(code, p);
     const marcaFav = (tid) => (favTimes.has(String(tid)) ? `<i class="fav-time" title="Time favorito">${ESTRELA_SVG(12)}</i>` : "");
     return `<div class="jogo-v2" role="link" tabindex="0" data-ir="jogo/${code}/${p.i}">
       ${botaoEstrela("data-fav", k, fav, "este jogo")}
       <span class="quando">${vivo && p.vv && p.vv.min ? `<span>${hora(p.d)}</span><b class="vivo-min">${h(p.vv.min)}</b>${(() => { const al = alertaPressao(p); return al ? `<i class="alerta-lista n${al.nivel} av-${al.tipo} ${al.l === "h" ? "c" : "f"}" title="${h(AV[al.tipo].nome)}: ${h(al.txt.replace(/<br>.*$/, "").replace(/<[^>]+>/g, ""))}">${al.ic}</i>` : ""; })()}` : aguarda ? `<span>${hora(p.d)}</span><b class="aguarda" title="Aguardando o resultado final">aguard.</b>` : `<span>${DIA_CURTO(p.d)}</span><b>${hora(p.d)}</b>`}</span>
       <span class="situacao">${ROT_STATUS(p)}</span>
-      <span class="equipes">${marcasPre(code, p)}
-        <span class="${vH ? "venc" : perdeu(vH, vA)}">${escudo(p.h)}<span>${h(nomeTime(p.h))}</span>${marcaVermelho(p, "h")}${marcaFav(p.h)}</span>
-        <span class="${vA ? "venc" : perdeu(vA, vH)}">${escudo(p.a)}<span>${h(nomeTime(p.a))}</span>${marcaVermelho(p, "a")}${marcaFav(p.a)}</span>
+      <span class="equipes">${mp.g}
+        <span class="${vH ? "venc" : perdeu(vH, vA)}">${escudo(p.h)}<span>${h(nomeTime(p.h))}</span>${marcaVermelho(p, "h")}${marcaFav(p.h)}${mp.h}</span>
+        <span class="${vA ? "venc" : perdeu(vA, vH)}">${escudo(p.a)}<span>${h(nomeTime(p.a))}</span>${marcaVermelho(p, "a")}${marcaFav(p.a)}${mp.a}</span>
       </span>
       <span class="chance" title="Chance de vitória do mandante, empate e visitante">${chance}</span>
       <span class="odds" title="Odd justa: 1 ÷ chance calculada. Não é a odd da casa de apostas.">${oddH ? `<span>${oddH}</span><span>${oddA}</span>` : ""}</span>
@@ -3650,7 +3803,7 @@
       if (i >= 0) l[i] = novo; else l.push(novo);
       guardar("filtros_lista", l); estado.filtro.nome = nome; salvarFiltro(); redesenharPainel(); return;
     }
-    if (alvo.id === "l-limpar") { estado.filtro = copiaFiltro(FILTRO_VAZIO); salvarFiltro(); redesenharPainel(); return; }
+    if (alvo.id === "l-limpar") { estado.filtro = copiaFiltro(FILTRO_VAZIO); estado.filtroPre.clear(); salvarFiltro(); redesenharPainel(); return; }
     if (ds.rkordem) { estado.rkOrdem = ds.rkordem; guardar("rk_ordem", estado.rkOrdem); manterRolagem(render); return; }
     if (ds.rkn) { estado.rkN = Number(ds.rkn); guardar("rk_n", estado.rkN); manterRolagem(render); return; }
     if (ds.rkfiltro) { estado.rkFiltro = ds.rkfiltro; manterRolagem(render); return; }
@@ -3826,13 +3979,13 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-06-5",
+    v: "2026-12-07-1",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["⏱️", "Gráfico nos acréscimos", "o gráfico acompanha os minutos de acréscimo e a prorrogação até o apito final (antes podia ficar vazio depois do 90+)."],
-      ["📈", "Estatísticas em todos os jogos", "nos dias com muitos jogos, os das nossas ligas não ficam mais sem faltas, defesas e xG."],
-      ["🧭", "Painel completo no intervalo", "o card de um jogo no intervalo já mostra os chutes, escanteios e cartões do 1º tempo, sem precisar abrir o jogo."],
-      ["⏸️", "Jogo interrompido", "jogo parado de vez aparece como suspenso, com o placar do momento, em vez de encerrado."],
+      ["🔎", "Avisos do pré-jogo", "os jogos que ainda vão começar ganham ícones na linha de cada time: favorito, má fase, sofre gols no fim, passa em branco e outros. Passe o mouse (ou segure o dedo) para ler."],
+      ["📋", "Aba Pré-jogo", "é a primeira aba de cada jogo: o que chama atenção em cada time e \"Entendendo as odds\", que explica se a odd tem valor e por quê."],
+      ["🎯", "Filtro pelos avisos", "no painel de Filtros dá para ver só os jogos com um tipo de aviso (jogo de over, favorito, má fase…)."],
+      ["🧰", "Barra da lista", "botões com nome e arrumação certa em qualquer tamanho de tela; saiu o \"Todas as competições\"."],
     ],
   };
   function mostrarNovidades(forcar) {
