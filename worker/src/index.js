@@ -11,7 +11,10 @@
  * - Em segundo plano, o "Coletor365" guarda minuto a minuto os ataques e passes do 365Scores (GET /h365).
  * - GET /fins: jogos encerrados nas últimas 12 h (placar final), vistos pela 5Dollar e pelo 365Scores. O site fecha
  *   com eles os jogos que a foto do robô ainda dá como rolando (sem pedir nada à ESPN).
+ * - /push/*: notificações com o site fechado (push.js). Enquanto algum jogo favoritado por alguém está rolando, o
+ *   servidor busca sozinho de 8 em 8 s e avisa cada lance na hora.
  */
+import { Avisador } from "./push.js";
 const API = "https://api.5dollarfootballapi.com/v1/";
 const INTERVALO = 8000;          // ms entre uma busca e outra, por página (1 página = 7,5 pedidos/min; limite da conta: 10,
                                  // e o robô do GitHub, com jogo ao vivo, usa só a sobra: 1 pedido a cada 75 s)
@@ -29,7 +32,7 @@ const ORIGENS = ["https://pdremilio.github.io", "http://localhost:8765", "http:/
 
 function cors(req) {
   const o = req.headers.get("Origin") || "";
-  const h = { "Access-Control-Allow-Methods": "GET, OPTIONS", "Access-Control-Max-Age": "86400", "Vary": "Origin", "Access-Control-Expose-Headers": "X-Agora" };
+  const h = { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400", "Vary": "Origin", "Access-Control-Expose-Headers": "X-Agora" };
   if (ORIGENS.includes(o)) h["Access-Control-Allow-Origin"] = o;
   return h;
 }
@@ -79,6 +82,12 @@ export class AoVivo {
     this.porPagina = POR_PAGINA;
     this.feitos = [];      // hora de cada pedido à 5Dollar no último minuto (trava dos 9 por minuto)
     this.diag = [];        // últimos pedidos: hora, duração e resultado (GET /ao-vivo?diag=1)
+    this.av = new Avisador(state, env); // notificações com o site fechado
+  }
+  ligarAlarme() {
+    if (this.alarmeLigado) return;
+    this.alarmeLigado = true;
+    try { Promise.resolve(this.state.storage.setAlarm(Date.now() + 50)).catch(() => { this.alarmeLigado = false; }); } catch (e) { this.alarmeLigado = false; }
   }
 
   // pode pedir agora sem passar de MAX_POR_MIN em 60 s? Se não, devolve a partir de quando pode
@@ -110,14 +119,20 @@ export class AoVivo {
     const url = new URL(typeof req === "string" ? req : (req && req.url) || "https://interno/ao-vivo");
     if (url.pathname === "/historico") return this.historico(url);
     if (url.pathname === "/fins") return new Response(JSON.stringify(await this.fins5()), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    if (url.pathname.startsWith("/push/")) {
+      const r = await this.av.rota(req, url);
+      if (this.av.precisa()) this.ligarAlarme(); // inscreveu com jogo rolando (ou começando): já começa a vigiar
+      return r;
+    }
     const agora = Date.now(), despertador = url.searchParams.has("despertador");
     if (!despertador) {
       this.pedidoEm = agora;
       // alguém olhando: o servidor passa a buscar sozinho no ritmo certo (alarme), sem esperar o próximo pedido
-      if (!this.alarmeLigado) {
-        this.alarmeLigado = true;
-        try { Promise.resolve(this.state.storage.setAlarm(agora + 50)).catch(() => { this.alarmeLigado = false; }); } catch (e) { this.alarmeLigado = false; }
-      }
+      this.ligarAlarme();
+    } else {
+      // despertador (a cada minuto): jogo favoritado de alguém começando ou rolando -> busca de 8 em 8 s
+      await this.av.carregar().catch(() => {});
+      if (this.av.precisa()) this.ligarAlarme();
     }
     const busca = this.disparar();
     // sem dado nenhum (ou muito velho): espera a busca (até 3 s). Com dado de até 60 s, responde NA HORA: quem
@@ -134,8 +149,17 @@ export class AoVivo {
 
   // alarme: enquanto alguém pediu nos últimos 90 s, busca a cada intervalo (o dado está sempre fresco quando o site pede)
   async alarm() {
-    if (Date.now() - (this.pedidoEm || 0) > ATIVO_MS) { this.alarmeLigado = false; return; }
+    await this.av.carregar().catch(() => {});
+    const push = this.av.precisa();
+    if (Date.now() - (this.pedidoEm || 0) > ATIVO_MS && !push) { this.alarmeLigado = false; return; }
     try { await this.disparar(); } catch (e) {}
+    // jogos seguidos que a 5Dollar não tem: lista dos jogos rolando do 365Scores (de 10 em 10 s)
+    if (push) {
+      try {
+        await this.av.processar365(async () => { const r = await json365(`games/allscores/?${Q365}&sports=1&onlyLiveGames=true`); return r && Array.isArray(r.games) ? r.games : null; });
+        await this.av.enviarFila();
+      } catch (e) {}
+    }
     const prox = Math.max(this.proxima(), Date.now() + 500);
     try { await this.state.storage.setAlarm(prox); } catch (e) { this.alarmeLigado = false; }
   }
@@ -193,6 +217,7 @@ export class AoVivo {
     this.erro = "";
     this.dadosTxt = JSON.stringify({ eventos: !this.semEventos, paginas, porPagina: this.porPagina, n: jogos.length, jogos });
     await this.registrar(jogos).catch(() => {});
+    await this.av.processar5d(jogos).catch(() => {}); // lances dos jogos favoritados -> notificações
   }
 
   // faxina (no máximo 1 vez por hora, pelo despertador): o minuto a minuto de jogos com mais de GUARDA_DIAS sai
@@ -474,6 +499,11 @@ export default {
     const h = cors(req);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
     const url = new URL(req.url);
+    if (url.pathname.startsWith("/push/")) {
+      const obj = env.AOVIVO.get(env.AOVIVO.idFromName("unico"));
+      const r = await obj.fetch(new Request("https://interno" + url.pathname + url.search, { method: req.method, body: req.method === "POST" ? await req.text() : undefined }));
+      return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h } });
+    }
     if (url.pathname === "/ao-vivo" || url.pathname === "/historico") {
       const obj = env.AOVIVO.get(env.AOVIVO.idFromName("unico"));
       const r = await obj.fetch("https://interno" + url.pathname + url.search);

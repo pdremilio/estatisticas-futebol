@@ -60,14 +60,30 @@ self.addEventListener("fetch", (e) => {
   );
 });
 
+// notificação que o servidor manda com o site fechado (lances dos jogos favoritos). Com o ScanBall aberto na tela
+// ela não aparece: lá dentro já estão os avisos do próprio site (o servidor também evita mandar nesse caso)
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { titulo: "ScanBall", corpo: e.data ? e.data.text() : "" }; }
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((lista) => {
+    if (!d.teste && lista.some((c) => c.visibilityState === "visible")) return;
+    return self.registration.showNotification(d.titulo || "ScanBall", {
+      body: d.corpo || "", icon: "icone-192.png", tag: d.tag || undefined, renotify: !!d.tag,
+      timestamp: Date.now(), data: { url: d.url || "./" },
+    });
+  }));
+});
+
 // toque numa notificação: abre (ou traz para frente) o ScanBall no jogo do aviso
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const alvo = (e.notification.data && e.notification.data.url) || "./";
+  // endereço relativo à pasta do site (teste.html#jogo/...), não à raiz do domínio; só "#jogo/...": na página já aberta
+  const bruto = (e.notification.data && e.notification.data.url) || "./";
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((lista) => {
-    for (const c of lista) {
-      if (new URL(c.url).origin === self.location.origin) { return c.focus().then((w) => (w && w.navigate ? w.navigate(new URL(alvo, self.location.origin).href) : w)).catch(() => {}); }
-    }
+    const doSite = lista.filter((c) => new URL(c.url).origin === self.location.origin);
+    const alvo = new URL(bruto.startsWith("#") && doSite[0] ? doSite[0].url.split("#")[0] + bruto : bruto, self.registration.scope).href;
+    const aberta = doSite.find((c) => new URL(c.url).pathname === new URL(alvo).pathname) || doSite[0];
+    if (aberta) return aberta.focus().then((w) => (w && w.navigate ? w.navigate(alvo) : w)).catch(() => self.clients.openWindow(alvo));
     return self.clients.openWindow(alvo);
   }));
 });
