@@ -1543,10 +1543,10 @@
           <span><small>No gol</small>${num(es, "alvo", 0)}<i>×</i>${num(es, "alvo", 1)}</span>
           <span><small>Escanteios</small>${num(es, "esc", 0)}<i>×</i>${num(es, "esc", 1)}</span>
           <span><small>Posse</small>${num(es, "posse", 0)}<i>×</i>${num(es, "posse", 1)}</span></div>` : "";
-      const fav = favoritos.has(chaveFav(x.code, p));
+      const fav = favoritos.has(chaveFav(x.code, p)), mp = marcasPre(x.code, p);
       return `<article class="painel painel-vivo-card" role="link" tabindex="0" data-ir="jogo/${x.code}/${p.i}">
-        <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${ESTRELA_SVG(12)}</i>` : ""}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${modoPv === "lista" ? botaoFix(x) : ""}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
-        <div class="pv-placar"><span class="pv-time c">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}</span><span class="pv-gols">${p.fh ?? "–"}<i>x</i>${p.fa ?? "–"}</span><span class="pv-time f">${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span></div>
+        <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${ESTRELA_SVG(12)}</i>` : ""}${mp.g}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${modoPv === "lista" ? botaoFix(x) : ""}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
+        <div class="pv-placar"><span class="pv-time c">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}${mp.h}</span><span class="pv-gols">${p.fh ?? "–"}<i>x</i>${p.fa ?? "–"}</span><span class="pv-time f">${mp.a}${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span></div>
         ${graficoPressao(p, true) || (temAoVivo(p) ? '<p class="sub pv-carregando">Carregando lances…</p>' : '<p class="sub pv-carregando">Sem dados ao vivo para este jogo.</p>')}
         ${est}${radarLances(p)}${ultimos ? `<ul class="pv-ev">${ultimos}</ul>` : ""}
       </article>`;
@@ -2128,8 +2128,10 @@
     ht: { ic: "⏱️", nome: "Gol no 1º tempo" }, esc: { ic: "🚩", nome: "Muitos escanteios" }, odds: { ic: "🔎", nome: "Entendendo as odds" },
   };
   const memoPre = new Map();
+  // o pré-jogo vale antes e durante o jogo (no ao vivo ele ajuda a ler o que está acontecendo); some no fim
+  const ST_PRE = ["SCHEDULED", "TIMED", "IN_PLAY", "PAUSED", "LIVE"];
   function avisosPre(code, p) {
-    if (!p || !p.h || !p.a || !preps[code] || !["SCHEDULED", "TIMED"].includes(p.s)) return [];
+    if (!p || !p.h || !p.a || !preps[code] || !ST_PRE.includes(p.s)) return [];
     const chave = code + ":" + p.i;
     if (memoPre.has(chave)) return memoPre.get(chave);
     let r = [];
@@ -2230,8 +2232,8 @@
   let ajAvPend = 0;
   function ajustarAvisos() {
     ajAvPend = 0;
-    for (const t of document.querySelectorAll(".equipes .pre-av.t")) {
-      const linha = t.parentElement, nome = linha.querySelector(":scope > span:not([class])");
+    for (const t of document.querySelectorAll(".equipes .pre-av.t, .pv-time .pre-av.t")) {
+      const linha = t.parentElement, nome = linha.querySelector(":scope > span:not([class]), :scope > b");
       const ic = [...t.querySelectorAll("i")], mais = t.querySelector("b");
       if (!nome || !mais || !ic.length || !linha.clientWidth) continue;
       ic.forEach((i) => { if (i.hidden) i.hidden = false; });
@@ -2327,7 +2329,7 @@
       <div class="odds-veredito"><span>${veredito[0]}</span><span>${veredito[1]}</span></div></section>`;
   }
   // aba "Pré-jogo" na página do jogo (primeira aba; abre sozinha nos jogos que ainda não começaram)
-  const temAbaPre = (code, p) => !!(p && p.h && p.a && preps[code] && ["SCHEDULED", "TIMED"].includes(p.s));
+  const temAbaPre = (code, p) => !!(p && p.h && p.a && preps[code] && ST_PRE.includes(p.s));
   function abaPre(code, p) {
     const av = avisosPre(code, p);
     const fH = projecaoDo(code, p).foto, jH = fH && fH.h ? fH.h.geral.j : 0, jA = fH && fH.a ? fH.a.geral.j : 0;
@@ -2889,8 +2891,9 @@
     const chaveJogo = code + ":" + p.i;
     if (estado.abaDoJogo !== chaveJogo) { estado.abaDoJogo = chaveJogo; estado.abaManual = false; }
     let aba = listaAbas.some((a) => a[0] === estado.abaJogo) ? estado.abaJogo : "inteiro";
-    if (!estado.abaManual && comPre) aba = "pre";
-    else if (!estado.abaManual && vivo && temAoVivo(p)) { aba = "aovivo"; estado.abaAuto = chaveJogo; }
+    // jogo rolando abre no Ao vivo (o Pré-jogo continua na primeira aba); antes do jogo, abre no Pré-jogo
+    if (!estado.abaManual && vivo && temAoVivo(p)) { aba = "aovivo"; estado.abaAuto = chaveJogo; }
+    else if (!estado.abaManual && comPre) aba = "pre";
     // o jogo acabou com a pessoa olhando o ao vivo: continua no gráfico (não pula para outra aba no apito final)
     else if (!estado.abaManual && estado.abaAuto === chaveJogo && listaAbas.some((a) => a[0] === "aovivo")) aba = "aovivo";
     estado.abaVista = aba;
@@ -3979,13 +3982,13 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-07-1",
+    v: "2026-12-07-2",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["🔎", "Avisos do pré-jogo", "os jogos que ainda vão começar ganham ícones na linha de cada time: favorito, má fase, sofre gols no fim, passa em branco e outros. Passe o mouse (ou segure o dedo) para ler."],
-      ["📋", "Aba Pré-jogo", "é a primeira aba de cada jogo: o que chama atenção em cada time e \"Entendendo as odds\", que explica se a odd tem valor e por quê."],
-      ["🎯", "Filtro pelos avisos", "no painel de Filtros dá para ver só os jogos com um tipo de aviso (jogo de over, favorito, má fase…)."],
-      ["🧰", "Barra da lista", "botões com nome e arrumação certa em qualquer tamanho de tela; saiu o \"Todas as competições\"."],
+      ["⏱️", "Ao vivo completo para quem chega no meio", "abriu o jogo depois do apito? O gráfico e os lances vêm desde o 1º minuto, sem buracos (antes o que aconteceu no começo e no minuto em que você abriu podia sumir)."],
+      ["🏆", "Lances antigos também nas copas", "nos jogos acompanhados só pelo 365Scores, chutes, escanteios, gols e cartões de antes de você abrir agora aparecem."],
+      ["🔎", "Pré-jogo durante o jogo", "os avisos do pré-jogo continuam na lista, nos cards do Ao vivo e na aba Pré-jogo enquanto a bola rola."],
+      ["🧰", "Barra da lista sem buracos", "com um jogo aberto ao lado, os botões ocupam a barra inteira em qualquer tamanho de tela."],
     ],
   };
   function mostrarNovidades(forcar) {

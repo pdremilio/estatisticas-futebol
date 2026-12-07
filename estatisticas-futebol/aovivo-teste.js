@@ -925,7 +925,36 @@
     const xgH = JSON.stringify(m.xg);
     if (xgH !== JSON.stringify(vv.xgHist || null) && (Object.keys(m.xg.h).length || Object.keys(m.xg.a).length)) { vv.xgHist = m.xg; mudou = true; }
     if (mudou) vv.h365 = { n: Object.keys(j.m).length, em: Date.now() };
+    if (lancesDo365(p, j)) mudou = true;
     return mudou;
+  }
+  // jogo só com o 365Scores (sem a 5Dollar): os lances dos minutos que este navegador não viu (abriu no meio, aba
+  // parada) saem das fotos do servidor — gols, chutes no gol, chutes para fora, trave, escanteios e cartões
+  function lancesDo365(p, j) {
+    const vv = p.vv;
+    if (!vv.pr || modoDe(p) !== "365" || !j || !j.m) return false;
+    const mapa = {};
+    for (const ch in j.m) {
+      const f = j.m[ch];
+      if (!f.tc && !f.ch && !f.g) continue; // foto antiga do servidor (só ataques e passes)
+      const [pe, disp] = ch.split("|"), sl = slotDe(disp, Number(pe));
+      if (!sl) continue;
+      const fora = f.tc && f.ch ? [0, 1].map((i) => Math.max(0, f.tc[i] - f.ch[i] - (f.tr ? f.tr[i] : 0))) : undefined;
+      mapa[sl.per + ":" + (sl.b + sl.ad)] = { g: f.g, ch: f.ch, tc: f.tc, cf: fora, tr: f.tr, esc: f.esc, am: f.am, vm: f.vm };
+    }
+    const chaves = Object.keys(mapa);
+    if (chaves.length < 1) return false;
+    const rap = (vv.rap = vv.rap || novoRap()), val = (x) => x.per * 1000 + x.m;
+    const maxFoto = Math.max(...chaves.map((k) => { const [pe, mi] = k.split(":").map(Number); return pe * 1000 + mi; }));
+    const faixas = [];
+    if (!vv.histL365) {
+      const base = rap.base365 ? val(rap.base365) : null;
+      faixas.push({ de: -1, ate: base != null ? base + 1 : 1e9 });
+      if (base == null || maxFoto >= base) vv.histL365 = true;
+    }
+    for (const b of rap.buracos || []) if (!b.feito && maxFoto >= val(b.ate) - 1) { b.feito = true; faixas.push({ de: val(b.de), ate: val(b.ate) }); }
+    if (rap.buracos) rap.buracos = rap.buracos.filter((b) => !b.feito);
+    return faixas.length ? lancesDoHistorico(p, mapa, faixas, "365") : false;
   }
   // ---------- xG no gráfico (365Scores): o 365Scores publica o xG com 1 a 2 min de atraso. O xG que entra vai
   // para o chute mais recente daquele time (até 4 min antes) que a API 1 (ou a 2) já contou: assim o chute
@@ -1035,12 +1064,14 @@
       rap.ult[fonte] = Object.assign({}, ult || {}, cur);
       // a partir deste minuto os lances da 5Dollar são contados aqui; os de antes vêm do histórico do servidor
       if (!ult && fonte === "5d" && sl && !rap.base5d) rap.base5d = minutoDe(sl);
+      if (!ult && fonte === "365" && sl && !rap.base365) rap.base365 = minutoDe(sl);
       if (!ult) conferirRapidos(p);
       return false;
     } // 1ª leitura (ou fonte de reserva parada): só o ponto de partida
     const agora = Date.now(), mm = minutoDe(sl);
     // esta fonte está contando os lances (a narração desses tipos só entra para dar o nome)
-    rap.contaEm = rap.contaEm || {}; rap.contaEm[fonte] = agora;
+    // (fonte que começou a contar agora: a trava passa a usar os totais dela, então os lances são conferidos de novo)
+    rap.contaEm = rap.contaEm || {}; const comecou = !rap.contaEm[fonte]; rap.contaEm[fonte] = agora;
     rap.contaDe = rap.contaDe || {}; if (mm && !rap.contaDe[fonte]) rap.contaDe[fonte] = mm;
     let mudou = false;
     const nova = (l, k) => rap.pend.push({ id: ++rap.id, l, k, per: mm.per, m: mm.m, r: sl.ad ? sl.b + "+" + sl.ad : String(sl.b), t: agora, src: { [fonte]: agora } });
@@ -1089,8 +1120,8 @@
     for (let sobra = rap.pend.filter((x) => !x.hist).length - 300, j = 0; sobra > 0 && j < rap.pend.length; ) {
       if (!rap.pend[j].hist) { rap.pend.splice(j, 1); sobra--; } else j++;
     }
-    if (mudou) conferirRapidos(p);
-    return mudou;
+    if (mudou || comecou) conferirRapidos(p);
+    return mudou || comecou;
   }
   // Regra: o CONTADOR (5Dollar; 365Scores quando ele é a reserva) é quem conta chutes, escanteios e cartões.
   // A narração (ESPN/365) desses tipos não entra sozinha: ela só "empresta" o nome do jogador (e o minuto exato)
@@ -1107,9 +1138,13 @@
     const u = (f && rap.ult && rap.ult[f]) || rap.histUlt;
     if (!u) return recs;
     const fora = new Set();
+    // a 5Dollar não tem contador de trave (a bola na trave entra no "no gol"); o 365Scores tem: aí cada um tem a sua trava
+    const grupos = Array.isArray(u.trave) ? [["alvo", ["alvo"]], ["trave", ["trave"]], ...GRUPOS.slice(1)] : GRUPOS;
     [["h", 0], ["a", 1]].forEach(([l, i]) => {
-      for (const [campo, ks] of GRUPOS) {
-        const v = u[campo];
+      for (const [campo, ks] of grupos) {
+        const v = campo === "fora" && !u.fora && Array.isArray(u.chutes) && Array.isArray(u.alvo)
+          ? [0, 1].map((k) => (u.chutes[k] == null || u.alvo[k] == null ? null : Math.max(0, u.chutes[k] - u.alvo[k] - (Array.isArray(u.trave) ? u.trave[k] || 0 : 0))))
+          : u[campo];
         if (!Array.isArray(v) || v[i] == null) continue;
         // "no gol" da 5Dollar inclui os gols (o gol tem a marca dele)
         const max = campo === "alvo" ? Math.max(0, v[i] - ((Array.isArray(u.gol) && u.gol[i]) || 0)) : v[i];
@@ -1625,13 +1660,17 @@
     if (pp.ok) passados.set(k, pp);
     return pp;
   }
+  // 1ª foto do servidor: se é do comecinho do jogo (até o 3º minuto), o que ela traz aconteceu desde o apito
+  // inicial e conta a partir do zero; se é do meio (o servidor começou a olhar tarde), só serve de ponto de partida
+  const ZERO_FOTO = { at: [0, 0], da: [0, 0], g: [0, 0], ch: [0, 0], cf: [0, 0], tc: [0, 0], tr: [0, 0], esc: [0, 0], am: [0, 0], vm: [0, 0] };
+  const baseInicial = (f) => (f && f.per === 1 && f.m <= 3 ? ZERO_FOTO : null);
   // "fotos" acumuladas por minuto (servidor) -> ataques e ataques perigosos de cada minuto do gráfico
   function fotosParaMinutos(mapa) {
     const chave = (per, m) => (per === 1 ? (m > 45 ? `1:45:${m - 45}` : `1:${m}:0`) : m > 90 ? `2:90:${m - 90}` : `2:${m}:0`);
     const fotos = Object.entries(mapa).map(([k, v]) => { const [per, m] = k.split(":").map(Number); return { per, m, v }; })
       .sort((a, b) => a.per - b.per || a.m - b.m);
     const out = { at: { h: {}, a: {} }, da: { h: {}, a: {} }, ult: null };
-    let ant = null;
+    let ant = baseInicial(fotos[0]);
     for (const f of fotos) {
       if (ant) for (const q of ["at", "da"]) {
         if (!f.v[q] || !ant[q]) continue;
@@ -1674,8 +1713,14 @@
       const val = (x) => x.per * 1000 + x.m;
       const maxFoto = Math.max(0, ...Object.keys(j.m).map((k) => { const [pe, mi] = k.split(":").map(Number); return pe * 1000 + mi; }));
       const faixas = [];
-      // minutos antes deste navegador começar a contar (uma vez por jogo)
-      if (!vv.histLances) { vv.histLances = true; faixas.push({ de: -1, ate: rap.base5d ? val(rap.base5d) : 1e9 }); }
+      // minutos antes deste navegador começar a contar, incluindo o próprio minuto em que ele começou (o que
+      // aconteceu nele antes da 1ª leitura só o servidor viu; se repetir com o contado aqui, a trava tira o repetido).
+      // Refaz a cada pedido (sem duplicar) até o servidor ter a foto desse minuto.
+      if (!vv.histLances) {
+        const base = rap.base5d ? val(rap.base5d) : null;
+        faixas.push({ de: -1, ate: base != null ? base + 1 : 1e9 });
+        if (base == null || maxFoto >= base) vv.histLances = true;
+      }
       // buracos (aba parada): só quando o servidor já tem as fotos até ali
       for (const b of rap.buracos || []) if (!b.feito && maxFoto >= val(b.ate) - 1) { b.feito = true; faixas.push({ de: val(b.de), ate: val(b.ate) }); }
       if (rap.buracos) rap.buracos = rap.buracos.filter((b) => !b.feito);
@@ -1684,7 +1729,7 @@
     return mudou;
   }
   // faixas: minutos (per*1000+m) que este navegador não contou: de < minuto < ate
-  function lancesDoHistorico(p, mapa, faixas) {
+  function lancesDoHistorico(p, mapa, faixas, fonteHist = "5d") {
     const vv = p.vv, pr = vv.pr, ch = chaveJogo(p);
     const rap = (vv.rap = vv.rap || novoRap());
     // gols da narração que já existem (o gol do contador só entra se a narração ainda não tem)
@@ -1692,7 +1737,7 @@
     // refaz os lances do histórico desses trechos (abrir o jogo de novo não pode duplicar)
     rap.pend = rap.pend.filter((x) => !(x.hist && faixas.some((fx) => valMin(x) > fx.de && valMin(x) < fx.ate)));
     const fotos = Object.entries(mapa).map(([k, v]) => { const [per, m] = k.split(":").map(Number); return { per, m, v }; }).sort((a, b) => a.per - b.per || a.m - b.m);
-    let ant = null, criou = false;
+    let ant = baseInicial(fotos[0]), criou = false;
     for (const f of fotos) {
       const v = f.per * 1000 + f.m, naoVisto = faixas.some((x) => v > x.de && v < x.ate);
       if (ant && naoVisto) {
@@ -1701,7 +1746,9 @@
           const dg = d("g"), novos = [];
           for (let n = 0; n < dg; n++) novos.push("gol");
           for (let n = 0; n < Math.max(0, d("ch") - dg); n++) novos.push("alvo");
-          for (let n = 0; n < d("cf"); n++) novos.push("fora");
+          const nFora = f.v.tc ? Math.max(0, d("tc") - Math.max(d("ch"), dg) - d("tr")) : d("cf");
+          for (let n = 0; n < nFora; n++) novos.push("fora");
+          for (let n = 0; n < d("tr"); n++) novos.push("trave");
           for (let n = 0; n < d("esc"); n++) novos.push("esc");
           for (let n = 0; n < d("am"); n++) novos.push("amarelo");
           for (let n = 0; n < d("vm"); n++) novos.push("vermelho");
@@ -1712,7 +1759,7 @@
             const x = k === "gol" && narr.find((y) => !y.usado && y.e.l === l && perto(y.me, mm));
             if (x) { x.usado = true; continue; }
             const r = f.per === 1 && f.m > 45 ? "45+" + (f.m - 45) : f.per === 2 && f.m > 90 ? "90+" + (f.m - 90) : String(f.m);
-            rap.pend.push({ id: ++rap.id, l, k, per: f.per, m: f.m, r, t: (f.per * 200 + f.m) * 1000, src: { "5d": 1 }, hist: true });
+            rap.pend.push({ id: ++rap.id, l, k, per: f.per, m: f.m, r, t: (f.per * 200 + f.m) * 1000, src: { [fonteHist]: 1 }, hist: true });
             criou = true;
           }
         }
@@ -1728,7 +1775,7 @@
     // a última foto do servidor: total de cada tipo (serve de trava quando não há contagem ao vivo, ex.: jogo encerrado)
     if (fotos.length) {
       const v = fotos[fotos.length - 1].v;
-      rap.histUlt = { gol: v.g, alvo: v.ch, fora: v.cf, esc: v.esc, amarelo: v.am, vermelho: v.vm };
+      rap.histUlt = { gol: v.g, alvo: v.ch, fora: v.cf, trave: v.tr, esc: v.esc, amarelo: v.am, vermelho: v.vm };
     }
     if (criou) conferirRapidos(p);
     return criou;

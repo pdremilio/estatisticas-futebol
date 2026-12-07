@@ -1485,6 +1485,8 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 /* avisos do time: na linha dele, logo depois do nome; avisos do jogo: coluna à direita, no meio das duas linhas */
 .equipes > span > .pre-av.t { display: inline-flex; gap: 2px; flex: none; overflow: visible; cursor: help; margin-left: 1px; }
 .pre-av [hidden] { display: none !important; }
+.pv-time > .pre-av.t { display: inline-flex; gap: 2px; flex: none; cursor: help; }
+.pv-topo > .pre-av.g { display: inline-flex; gap: 2px; flex: none; cursor: help; }
 .equipes:has(> .pre-av.g) { padding-right: 24px; }
 .equipes > .pre-av.g { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: grid; grid-template-columns: 20px; gap: 2px;
   justify-items: center; align-items: center; cursor: help; }
@@ -1558,7 +1560,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .compacta .tb-itens > .tb-linha { display: contents; }
 .compacta .tb-itens .nav-data { flex: 0 1 auto; }
 .compacta .tb-itens .sel-mini, .compacta #ocultar, .compacta #so-fav, .compacta #recolher, .compacta #abrir-filtros { flex: 1 0 auto; }
-.compacta .tb-itens .sel-mini select { flex: 1; max-width: none; }
+.compacta .tb-itens .sel-mini select { flex: 1; min-width: 0; max-width: none !important; } /* (o modo "jogo aberto" limitava a 132px) */
 .compacta .tb-itens .busca-caixa { flex: 999 1 220px; min-width: 0; }
 .compacta .tb-contagem { flex: none; }
 /* barra estreita: some o "Ordenar por" e a busca aceita ficar menor */

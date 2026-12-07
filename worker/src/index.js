@@ -314,7 +314,7 @@ export class AoVivo {
 // ao vivo das competições do site. Com ela o site desenha o gráfico do 365Scores desde o 1º minuto, mesmo
 // abrindo o jogo no meio. A API é pública (sem chave). Um pedido pela lista dos jogos rolando + 1 por jogo (no máximo
 // 40 por minuto, contando os que acabaram de sair da lista e são conferidos para guardar o placar final).
-//   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f], xg: [c, f] }, ... } }
+//   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f], xg: [c, f], g, ch, tc, tr, esc, am, vm }, ... } }
 //   /h365?vivos=1                         -> { ok, jogos: [ ...os de cima, só os que estão rolando ] }
 //   /h365?d=<data ISO>&h=<mandante>&a=<visitante> -> o jogo guardado daquele dia com esses times (jogos encerrados)
 const S365 = "https://webws.365scores.com/web/";
@@ -436,16 +436,22 @@ export class Coletor365 {
     const g = (r.games || [])[0] || g0, casa = (g.homeCompetitor || {}).id;
     const per = per365(g.statusText || g0.statusText), disp = String(g.gameTimeDisplay || g0.gameTimeDisplay || "");
     if (!per || !/\d/.test(disp)) return;
-    const tot = { at: [null, null], pa: [null, null], xg: [null, null] };
+    // at/pa/xg: gráfico; g/ch/tc/tr/esc/am/vm: os lances (gols, chutes no gol, total de chutes, trave, escanteios e
+    // cartões), para quem abrir no meio um jogo sem a 5Dollar ver também os lances de antes
+    const tot = { at: [null, null], pa: [null, null], xg: [null, null], ch: [null, null], tc: [null, null], tr: [null, null], esc: [null, null], am: [null, null], vm: [null, null] };
+    const LANCE = { "Chutes no gol": "ch", "Total de chutes": "tc", "Trave": "tr", "Escanteios": "esc", "Cartões amarelos": "am", "Cartões vermelhos": "vm" };
     for (const x of r.statistics) {
-      const k = x.name === "Ataque" ? "at" : x.name === "Total de passes" ? "pa" : x.name === "Gols esperados (xG)" ? "xg" : null;
+      const k = x.name === "Ataque" ? "at" : x.name === "Total de passes" ? "pa" : x.name === "Gols esperados (xG)" ? "xg" : LANCE[x.name] || null;
       if (!k) continue;
       // xG tem casas decimais ("0.43"); ataques e passes são inteiros
       const v = k === "xg" ? Number(String(x.value).replace(",", ".").replace(/[^\d.]/g, "")) : Number(String(x.value).replace(/[^\d]/g, ""));
       if (String(x.value).trim() !== "" && !isNaN(v)) tot[k][x.competitorId === casa ? 0 : 1] = v;
     }
     const foto = {};
-    for (const k of ["at", "pa", "xg"]) if (tot[k][0] != null && tot[k][1] != null) foto[k] = tot[k];
+    for (const k in tot) if (tot[k][0] != null && tot[k][1] != null) foto[k] = tot[k];
+    const gol = (c) => { const v = Number((c || {}).score); return isNaN(v) || v < 0 ? null : v; };
+    const gh = gol(g.homeCompetitor), ga = gol(g.awayCompetitor);
+    if (gh != null && ga != null) foto.g = [gh, ga];
     if (!foto.at && !foto.pa && !foto.xg) return;
     let h = await this.pegar(g0.id);
     if (!h) {
