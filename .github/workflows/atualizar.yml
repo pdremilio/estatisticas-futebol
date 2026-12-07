@@ -45,9 +45,13 @@ jobs:
           curl -sfL "${{ steps.pages.outputs.base_url }}/extra5d.js" -o extra5d.js || rm -f extra5d.js
           curl -sfL "${{ steps.pages.outputs.base_url }}/odds_casas.json" -o odds_casas.json || rm -f odds_casas.json
 
+      # Envio de código (push): pula a coleta de dados (ESPN, 5Dollar, odds) e publica o código novo com os dados que
+      # já estavam no ar, em ~1 min. A coleta roda normalmente na próxima rodada do robô.
+
       # Odds da média das casas (The Odds API), a 2ª fonte de odds (a 1ª é a bet365 da 5Dollar). Rápido: no
       # máximo 1 pedido por liga a cada 12 h. Se falhar, ficam as odds guardadas da vez anterior.
       - name: Odds da média das casas
+        if: github.event_name != 'push'
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -56,6 +60,7 @@ jobs:
 
       # Base do site: ESPN + FotMob (dados5.js). Se falhar, o site segue com a versão publicada da vez anterior.
       - name: Atualizar dados (ESPN + FotMob)
+        if: github.event_name != 'push'
         continue-on-error: true
         timeout-minutes: 15
         run: python3 atualizar_b5.py
@@ -77,6 +82,7 @@ jobs:
       # Números extras de pré-jogo (ataques, ataques perigosos, 1º tempo) pela 5DollarFootballAPI.
       # A chave fica no segredo FIVE_DOLLAR_KEY; sem ela, o passo não faz nada. Se falhar, o site segue normal.
       - name: Números extras (5DollarFootballAPI)
+        if: github.event_name != 'push'
         continue-on-error: true
         timeout-minutes: 10
         env:
