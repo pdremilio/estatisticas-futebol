@@ -80,6 +80,7 @@ LIGAS = {
     "TUR": (["turkey", "turkiye"], ["super lig", "superlig"], ["1. lig", "1 lig", "2. lig"]),
     "AUS": (["australia"], ["a-league", "a league", "aleague"], ["npl", "new south wales", "victoria", "queensland", "w-league"]),
     # copas nacionais (aqui "cup"/"copa" deixam de ser proibidas: são o próprio nome da competição)
+    "ICC": ([], ["intercontinental cup", "intercontinental"], ["u20", "u-20", "u21", "beach", "futsal"]),
     "CDB": (["brazil"], ["copa do brasil", "copa do brazil", "brazil cup"], ["sub-", "sub ", "u20", "feminino", "nordeste", "verde"]),
     "FAC": (["england"], ["fa cup"], ["women", "youth", "trophy", "vase"]),
     "EFL": (["england"], ["efl cup", "league cup", "carabao"], ["trophy", "women", "u21"]),

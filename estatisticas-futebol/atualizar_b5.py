@@ -56,6 +56,7 @@ COMPETICOES = [
     ("ACL", "afc.champions", "AFC Champions League", "Ásia", 525, "INT"),
     # beta 6: competições novas (ao vivo pela 5DollarFootballAPI; pré-jogo pela ESPN + FotMob, com o que tiver)
     ("UNL", "uefa.nations", "Nations League", "Europa", 9806, "INT"),
+    ("ICC", "fifa.intercontinental_cup", "Copa Intercontinental", "Mundo", 0, "INT"),
     ("SPL", "ksa.1", "Saudi Pro League", "Arábia Saudita", 536, "KSA"),
     ("BEL", "bel.1", "Pro League", "Bélgica", 40, "BEL"),
     ("TUR", "tur.1", "Süper Lig", "Turquia", 71, "TUR"),
@@ -67,7 +68,7 @@ COMPETICOES = [
     ("DEN", "den.1", "Superliga", "Dinamarca", 46, "DEN"),
     ("ECU", "ecu.1", "LigaPro", "Equador", 246, "ECU"),
 ]
-COPAS = {"CL", "UEL", "UECL", "LIB", "SUL", "UNL", "ACL", "CDB", "FAC", "EFL", "CDR", "CIT", "DFB"}
+COPAS = {"CL", "UEL", "UECL", "LIB", "SUL", "UNL", "ACL", "ICC", "CDB", "FAC", "EFL", "CDR", "CIT", "DFB"}
 # copas nacionais (só mata-mata): entra só o jogo que tem pelo menos um time de uma liga que o site cobre.
 # Jogo entre dois times de divisões que o site não tem (amadores, 4ª divisão...) fica de fora.
 COPAS_NACIONAIS = {"CDB", "FAC", "EFL", "CDR", "CIT", "DFB"}

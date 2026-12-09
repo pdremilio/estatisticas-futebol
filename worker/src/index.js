@@ -349,7 +349,7 @@ const Q365 = "appTypeId=5&langId=31&timezoneName=America/Sao_Paulo&userCountryId
 // Sul-Americana, Champions da Ásia, Liga das Nações, Arábia, Bélgica, Escócia, Japão, Noruega, Suécia, Dinamarca, Equador,
 // Turquia (78), Austrália (151))
 const COMP365 = new Set([113, 116, 115, 7, 1, 8, 9, 11, 13, 17, 20, 25, 26, 28, 35, 73, 57, 141, 104, 72, 135, 620,
-  572, 573, 7685, 102, 389, 623, 7016, 649, 98, 61, 147, 131, 122, 119, 5062, 78, 151]);
+  572, 573, 7685, 102, 389, 623, 7016, 649, 98, 61, 147, 131, 122, 119, 5062, 78, 151, 8268]);
 const MAX365 = 40;          // pedidos de estatística por rodada (o limite de sub-pedidos do Worker grátis é 50)
 const GUARDA365 = 3 * 86400e3; // guarda os jogos por 3 dias
 const per365 = (txt) => (/1.?t da prorroga/i.test(txt) ? 3 : /2.?t da prorroga/i.test(txt) ? 4 : /segundo/i.test(txt) ? 2 : /primeiro/i.test(txt) ? 1 : 0);

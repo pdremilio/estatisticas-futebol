@@ -28,7 +28,7 @@
     ACL: { nome: "AFC Champions League", pais: "Ásia" },
     CDB: { nome: "Copa do Brasil", pais: "Brasil" }, FAC: { nome: "FA Cup", pais: "Inglaterra" }, EFL: { nome: "Carabao Cup", pais: "Inglaterra" },
     CDR: { nome: "Copa del Rey", pais: "Espanha" }, CIT: { nome: "Coppa Italia", pais: "Itália" }, DFB: { nome: "DFB-Pokal", pais: "Alemanha" },
-    UNL: { nome: "Nations League", pais: "Europa" }, SPL: { nome: "Saudi Pro League", pais: "Arábia Saudita" }, BEL: { nome: "Pro League", pais: "Bélgica" },
+    UNL: { nome: "Nations League", pais: "Europa" }, ICC: { nome: "Copa Intercontinental", pais: "Mundo" }, SPL: { nome: "Saudi Pro League", pais: "Arábia Saudita" }, BEL: { nome: "Pro League", pais: "Bélgica" },
     SPR: { nome: "Premiership", pais: "Escócia" }, J1: { nome: "J1 League", pais: "Japão" }, NOR: { nome: "Eliteserien", pais: "Noruega" },
     SWE: { nome: "Allsvenskan", pais: "Suécia" }, DEN: { nome: "Superliga", pais: "Dinamarca" }, ECU: { nome: "LigaPro", pais: "Equador" },
     TUR: { nome: "Süper Lig", pais: "Turquia" }, AUS: { nome: "A-League", pais: "Austrália" },
@@ -59,10 +59,35 @@
   const app = document.getElementById("app");
   const preps = {};
   const comps = [];
+  // torneio curto sem histórico (Copa Intercontinental): cada time entra com os números da liga nacional dele. Os jogos
+  // encerrados de cada participante na liga dele entram por trás (estatísticas, listas de jogos, pré-jogo), mas não
+  // aparecem nas listas do dia nem contam como jogos do torneio (marcados com __ext e __c = código da liga)
+  const LIGA_DO_TIME_EM = new Set(["ICC"]);
+  function comLigasDosTimes(code, c) {
+    const ids = new Set(c.partidas.flatMap((p) => [String(p.h), String(p.a)]));
+    const conta = {};
+    for (const [lc, lcomp] of Object.entries(DADOS.competicoes)) {
+      if (lcomp.copa || lc === code) continue;
+      for (const p of lcomp.partidas || []) for (const t of [p.h, p.a]) {
+        if (!ids.has(String(t))) continue;
+        const m = (conta[t] = conta[t] || {});
+        m[lc] = (m[lc] || 0) + 1;
+      }
+    }
+    const extra = new Map();
+    for (const t in conta) {
+      const lc = Object.entries(conta[t]).sort((a, b) => b[1] - a[1])[0][0];
+      for (const p of DADOS.competicoes[lc].partidas) {
+        if (p.s === "FINISHED" && (String(p.h) === t || String(p.a) === t) && !extra.has(lc + ":" + p.i)) extra.set(lc + ":" + p.i, Object.assign({}, p, { __c: lc, __ext: 1 }));
+      }
+    }
+    return Object.assign({}, c, { partidas: c.partidas.concat([...extra.values()]) });
+  }
   if (DADOS && DADOS.competicoes) {
     for (const code of ORDEM.concat(Object.keys(DADOS.competicoes).filter((c) => !ORDEM.includes(c)))) {
-      const c = DADOS.competicoes[code];
-      if (!c || !c.partidas || !c.partidas.length || OCULTAS.has(code)) continue;
+      const c0 = DADOS.competicoes[code];
+      if (!c0 || !c0.partidas || !c0.partidas.length || OCULTAS.has(code)) continue;
+      const c = LIGA_DO_TIME_EM.has(code) ? comLigasDosTimes(code, c0) : c0;
       preps[code] = M.prepararCompeticao(c);
       comps.push(code);
     }
@@ -211,8 +236,30 @@
     memoProj.set(chave, r);
     return r;
   }
+  // projeção do torneio curto: cada time com a foto (e a média de gols) da liga dele
+  let ligaDoTimeMapa = null;
+  function ligaDoTime(tid) {
+    if (!ligaDoTimeMapa) {
+      const conta = new Map();
+      for (const [c, comp] of Object.entries(DADOS.competicoes)) {
+        if (comp.copa || !preps[c]) continue;
+        for (const p of comp.partidas || []) for (const t of [p.h, p.a]) {
+          if (!t) continue;
+          const m = conta.get(String(t)) || {};
+          m[c] = (m[c] || 0) + 1; conta.set(String(t), m);
+        }
+      }
+      ligaDoTimeMapa = new Map([...conta].map(([t, m]) => [t, Object.entries(m).sort((a, b) => b[1] - a[1])[0][0]]));
+    }
+    return ligaDoTimeMapa.get(String(tid)) || null;
+  }
   function projecaoCalc(code, p) {
     const prep = preps[code];
+    if (LIGA_DO_TIME_EM.has(code)) {
+      const lh = ligaDoTime(p.h), la = ligaDoTime(p.a);
+      const foto = { h: M.fotoAtual(lh ? preps[lh] : prep, p.h), a: M.fotoAtual(la ? preps[la] : prep, p.a), liga: (preps[lh] || preps[la] || prep).liga, ligas: [lh, la] };
+      return { foto, proj: M.projetar(foto.h, foto.a, foto.liga), previa: false };
+    }
     let foto = prep.fotos[p.i];
     if (!foto) {
       // jogo futuro: estado atual dos times + xG da temporada (FotMob), quando a liga tem
@@ -226,7 +273,7 @@
   function todasPartidas() {
     if (todasPartidas.cache) return todasPartidas.cache;
     const l = [];
-    for (const code of comps) for (const p of preps[code].partidas) l.push({ code, p, dia: diaDe(p.d) });
+    for (const code of comps) for (const p of preps[code].partidas) if (!p.__ext) l.push({ code, p, dia: diaDe(p.d) });
     l.sort((a, b) => (a.p.d < b.p.d ? -1 : a.p.d > b.p.d ? 1 : 0));
     return (todasPartidas.cache = l);
   }
@@ -2739,10 +2786,10 @@
       const casa = String(p.h) === String(tid);
       const gm = casa ? p.fh : p.fa, gs = casa ? p.fa : p.fh;
       const r = gm > gs ? "V" : gm === gs ? "E" : "D";
-      return `<li class="clicavel" data-ir="jogo/${code}/${p.i}" role="link" tabindex="0">
+      return `<li class="clicavel" data-ir="jogo/${p.__c || code}/${p.i}" role="link" tabindex="0">
         <span class="data">${dataCurta(p.d)}</span>
         <span class="conf"><span class="${casa ? "eu" : ""}">${h(nomeTime(p.h))}</span> <b>${p.fh} x ${p.fa}</b> <span class="${!casa ? "eu" : ""}">${h(nomeTime(p.a))}</span></span>
-        ${bolaPrimeiro(p, tid)}${botaoGraficoPassado(code, p)}
+        ${bolaPrimeiro(p, tid)}${botaoGraficoPassado(p.__c || code, p)}
         <span class="r ${r}">${r}</span></li>`;
     }).join("");
     return `<div class="lateral">
