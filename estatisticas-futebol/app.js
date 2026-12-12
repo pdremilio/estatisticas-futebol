@@ -4012,6 +4012,7 @@
   }
   function abrirMenuFav(anc, k, modo) {
     fecharMenuFav();
+    fmLarg = window.innerWidth;
     const r = anc.getBoundingClientRect();
     Object.assign(fm, { k, modo: modo || "jogo", novo: !favGrupos.length && modo === "editar", cor: CORES_GRUPO[favGrupos.length % CORES_GRUPO.length], pos: { l: r.left + window.scrollX, t: r.top + window.scrollY, b: r.bottom + window.scrollY, w: r.width } });
     fm.el = document.createElement("div");
@@ -4114,7 +4115,13 @@
     fecharMenuFav();
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && fm.el) fecharMenuFav(); });
-  window.addEventListener("resize", () => { if (fm.el) fecharMenuFav(); });
+  // no celular o teclado abrir também dispara "resize": o menu só se reposiciona (fechar aqui sumia com o menu ao digitar o nome)
+  let fmLarg = window.innerWidth;
+  window.addEventListener("resize", () => {
+    if (!fm.el) return;
+    if (Math.abs(window.innerWidth - fmLarg) > 80 && !fm.el.contains(document.activeElement)) { fmLarg = window.innerWidth; fecharMenuFav(); return; }
+    fmLarg = window.innerWidth; posicionarMenuFav();
+  });
   window.addEventListener("hashchange", () => { if (fm.el) fecharMenuFav(); });
 
   // ------------------------------------------------------------ eventos
