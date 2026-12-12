@@ -7,7 +7,7 @@
   const C = window.SB_CONFIG || {};
   const ATIVO = !!(C.url && C.anonKey);
   const URL_SITE = location.origin + location.pathname;
-  const CHAVES_SYNC = ["favoritos", "fav_times", "fav_ligas", "filtros_lista", "filtro_lista", "rk_ordem", "rk_n", "ordem", "ocultar", "tema", "comp", "avisos_cfg", "pv_filtro"];
+  const CHAVES_SYNC = ["favoritos", "fav_times", "fav_ligas", "filtros_lista", "filtro_lista", "rk_ordem", "rk_n", "ordem", "ocultar", "tema", "comp", "avisos_cfg", "pv_filtro", "fav_grupos", "fav_gjogos"];
   const CONJUNTOS = ["favoritos", "fav_times", "fav_ligas"];
   const K_SESSAO = "sb_sessao";
 
@@ -115,6 +115,14 @@
       if (CONJUNTOS.includes(k)) {
         const uniao = new Set([...(r[k] || []), ...(local[k] || [])].map(String));
         if (uniao.size) r[k] = [...uniao];
+      } else if (k === "fav_grupos") {
+        const lista = (Array.isArray(r[k]) ? r[k] : []).slice();
+        for (const g of local[k] || []) if (g && !lista.some((x) => x.id === g.id)) lista.push(g);
+        if (lista.length) r[k] = lista;
+      } else if (k === "fav_gjogos") {
+        const m = Object.assign({}, r[k] || {});
+        for (const [jk, ids] of Object.entries(local[k] || {})) m[jk] = [...new Set([...(m[jk] || []), ...(ids || [])])];
+        if (Object.keys(m).length) r[k] = m;
       } else if (k === "filtros_lista") {
         const lista = (r[k] || []).slice();
         for (const f of local[k] || []) if (!lista.some((x) => x.nome === f.nome)) lista.push(f);

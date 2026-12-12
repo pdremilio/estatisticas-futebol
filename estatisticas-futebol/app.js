@@ -95,9 +95,18 @@
   const TIMES = (DADOS && DADOS.times) || {};
   const favTimes = new Set(ler("fav_times", []).map(String));
   const favLigas = new Set(ler("fav_ligas", []));
-  const ESTRELA_SVG = (t) => `<svg viewBox="0 0 24 24" width="${t}" height="${t}" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" stroke-linejoin="round"/></svg>`;
-  function botaoEstrela(attr, valor, ativo, nome, t = 17, extra = "") {
-    return `<button class="estrela ${extra}" type="button" ${attr}="${h(valor)}" aria-pressed="${ativo}" aria-label="${ativo ? "Remover " + h(nome) + " dos favoritos" : "Favoritar " + h(nome)}" title="${ativo ? "Remover dos favoritos" : "Favoritar"}">${ESTRELA_SVG(t)}</button>`;
+  const P_ESTRELA = "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z";
+  const corOk = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "#E5484D");
+  const bordaCor = (c) => `color-mix(in srgb, ${corOk(c)} 72%, #000)`;
+  // cores: [] = estrela normal (amarela quando marcada); [c] = estrela da cor do grupo; [c1, c2, ...] = metade de cada uma das duas primeiras
+  const ESTRELA_SVG = (t, cores) => {
+    const ab = `<svg viewBox="0 0 24 24" width="${t}" height="${t}" aria-hidden="true">`;
+    if (!cores || !cores.length) return `${ab}<path d="${P_ESTRELA}" stroke-linejoin="round"/></svg>`;
+    if (cores.length === 1) return `${ab}<path d="${P_ESTRELA}" stroke-linejoin="round" style="fill:${corOk(cores[0])};stroke:${bordaCor(cores[0])}"/></svg>`;
+    return `${ab}<path d="M12 3L9.3 8.6 3.2 9.5 7.6 13.8 6.6 19.9 12 17z" style="fill:${corOk(cores[0])};stroke:none"/><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17z" style="fill:${corOk(cores[1])};stroke:none"/><path d="${P_ESTRELA}" stroke-linejoin="round" style="fill:none;stroke:${bordaCor(cores[0])}"/></svg>`;
+  };
+  function botaoEstrela(attr, valor, ativo, nome, t = 17, extra = "", cores) {
+    return `<button class="estrela ${extra}" type="button" ${attr}="${h(valor)}" aria-pressed="${ativo}" aria-label="${ativo ? "Remover " + h(nome) + " dos favoritos" : "Favoritar " + h(nome)}" title="${ativo ? "Remover dos favoritos" : "Favoritar"}">${ESTRELA_SVG(t, cores)}</button>`;
   }
   const estrelaTime = (tid, t = 17, extra = "") => botaoEstrela("data-favtime", tid, favTimes.has(String(tid)), nomeTime(tid), t, extra);
   const estrelaLiga = (code, t = 17) => botaoEstrela("data-favliga", code, favLigas.has(code), nomeComp(code), t);
@@ -105,7 +114,7 @@
   const estado = {
     comp: comps.includes(ler("comp", "")) ? ler("comp", "") : comps[0],
     dia: null, compJogos: "todas", vistaTabela: "TOTAL",
-    ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, busca: "",
+    ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, favGrupo: "todos", busca: "",
     abaJogo: "inteiro", recorte: "lado", ultimos: 5, subClass: "tabela", tempo: 1,
     rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"),
   };
@@ -325,6 +334,30 @@
   const normal = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const favoritos = new Set(ler("favoritos", []));
   const chaveFav = (code, p) => code + ":" + p.i;
+  // ---------- grupos de favoritos (só jogos): fav_grupos = [{id, nome, cor}], fav_gjogos = {chaveFav: [ids]}
+  //            um jogo pode estar em vários grupos; estar num grupo também deixa o jogo nos favoritos
+  const CORES_GRUPO = ["#E5484D", "#F76B15", "#30A46C", "#0090FF", "#8E4EC6", "#D6409F", "#12A594", "#AD7F58", "#5B5BD6", "#8B8D98"];
+  let favGrupos = [], favGJogos = {};
+  function lerGrupos() {
+    const g = ler("fav_grupos", []);
+    favGrupos = Array.isArray(g) ? g.filter((x) => x && x.id && x.nome).map((x) => ({ id: String(x.id), nome: String(x.nome).slice(0, 30), cor: corOk(x.cor) })) : [];
+    const m = ler("fav_gjogos", {});
+    favGJogos = m && typeof m === "object" && !Array.isArray(m) ? m : {};
+  }
+  lerGrupos();
+  const salvarGrupos = () => { guardar("fav_grupos", favGrupos); guardar("fav_gjogos", favGJogos); };
+  const grupoPorId = (id) => favGrupos.find((g) => g.id === id);
+  // grupos do jogo, na ordem em que os grupos foram criados
+  const gruposDoJogo = (k) => { const ids = favGJogos[k] || []; return favoritos.has(k) ? favGrupos.filter((g) => ids.includes(g.id)) : []; };
+  const coresDoJogo = (k) => gruposDoJogo(k).map((g) => g.cor);
+  const estrelaJogoSvg = (k, t) => ESTRELA_SVG(t, coresDoJogo(k));
+  const botaoEstrelaJogo = (k, t = 17, extra = "") => botaoEstrela("data-fav", k, favoritos.has(k), "este jogo", t, extra, coresDoJogo(k));
+  function noGrupo(k, id, on) {
+    const ids = (favGJogos[k] || []).filter((x) => x !== id && grupoPorId(x));
+    if (on) { ids.push(id); favoritos.add(k); }
+    if (ids.length) favGJogos[k] = ids; else delete favGJogos[k];
+  }
+  function tirarDosFavoritos(k) { favoritos.delete(k); delete favGJogos[k]; }
   const recolhidas = new Set();
   const ROT_STATUS = (p) => (aoVivo(p) ? (p.vv && p.vv.min ? `<span class="vivo-min">${h(p.vv.min)}</span>` : `<span class="vivo">${STATUS[p.s]}</span>`) : STATUS[p.s] || p.s);
 
@@ -1593,7 +1626,7 @@
           <span><small>Posse</small>${num(es, "posse", 0)}<i>×</i>${num(es, "posse", 1)}</span></div>` : "";
       const fav = favoritos.has(chaveFav(x.code, p)), mp = marcasPre(x.code, p);
       return `<article class="painel painel-vivo-card" role="link" tabindex="0" data-ir="jogo/${x.code}/${p.i}">
-        <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${ESTRELA_SVG(12)}</i>` : ""}${mp.g}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${modoPv === "lista" ? botaoFix(x) : ""}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
+        <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${estrelaJogoSvg(chaveFav(x.code, p), 12)}</i>` : ""}${mp.g}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${modoPv === "lista" ? botaoFix(x) : ""}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
         <div class="pv-placar"><span class="pv-time c">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}${mp.h}</span><span class="pv-gols">${p.fh ?? "–"}<i>x</i>${p.fa ?? "–"}</span><span class="pv-time f">${mp.a}${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span></div>
         ${graficoPressao(p, true) || (temAoVivo(p) ? '<p class="sub pv-carregando">Carregando lances…</p>' : '<p class="sub pv-carregando">Sem dados ao vivo para este jogo.</p>')}
         ${est}${radarLances(p)}${ultimos ? `<ul class="pv-ev">${ultimos}</ul>` : ""}
@@ -1646,7 +1679,7 @@
         const fixo = estado.pvFix.includes(chaveFix(x));
         return `<tr data-ir="jogo/${x.code}/${p.i}" class="${avs.length ? "com-aviso" : ""}${fixo ? " fixo" : ""}">
           <td class="pvl-jogo"><span class="pvl-j-min">${botaoFix(x)}${min}${avs.map((a) => h(icAv(a.tipo, a))).join("")}</span><span class="pvl-j-t">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}<em>${p.fh ?? "–"}</em></span><span class="pvl-j-t">${escudo(p.a)}<b>${h(nomeTime(p.a))}</b>${marcaVermelho(p, "a")}<em>${p.fa ?? "–"}</em></span></td>
-          <td class="pvl-av">${fav ? `<i class="fav-time">${ESTRELA_SVG(11)}</i>` : ""}${avs.map((a) => `<span title="${h(a.txt || AV[a.tipo].nome || "")}">${h(icAv(a.tipo, a))}</span>`).join("")}</td>
+          <td class="pvl-av">${fav ? `<i class="fav-time">${estrelaJogoSvg(chaveFav(x.code, p), 11)}</i>` : ""}${avs.map((a) => `<span title="${h(a.txt || AV[a.tipo].nome || "")}">${h(icAv(a.tipo, a))}</span>`).join("")}</td>
           <td class="pvl-liga" title="${h(nomeComp(x.code))}">${seloComp(x.code)}<span>${h(nomeComp(x.code))}</span></td>
           <td class="pvl-min">${min}</td>
           <td class="pvl-casa"><span>${marcaVermelho(p, "h")}<b>${h(nomeTime(p.h))}</b>${escudo(p.h)}</span></td>
@@ -1821,6 +1854,7 @@
       if (estado.compJogos !== "todas" && x.code !== estado.compJogos) return false;
       if (estado.ocultarEncerrados && (encerrada(x.p) || ["CANCELLED", "AWARDED"].includes(x.p.s))) return false;
       if (estado.soFavoritos && !(favoritos.has(chaveFav(x.code, x.p)) || favTimes.has(String(x.p.h)) || favTimes.has(String(x.p.a)) || favLigas.has(x.code))) return false;
+      if (estado.soFavoritos && estado.favGrupo !== "todos" && !gruposDoJogo(chaveFav(x.code, x.p)).some((g) => g.id === estado.favGrupo)) return false;
       if (termo) {
         const alvo = normal(nomeLongo(x.p.h) + " " + nomeTime(x.p.h) + " " + nomeLongo(x.p.a) + " " + nomeTime(x.p.a) + " " + nomeComp(x.code) + " " + (DADOS.competicoes[x.code].nome || ""));
         if (!alvo.includes(termo)) return false;
@@ -2001,6 +2035,7 @@
               <span class="tb-contagem" id="tb-contagem" aria-live="polite"></span>
             </div>
             </div>
+            <div id="fav-barra" hidden></div>
             <div id="painel-filtros" ${estado.painelFiltro ? "" : "hidden"}>${estado.painelFiltro ? painelFiltros() : ""}</div>
           </div>
           <div id="lista-jogos-corpo"></div>
@@ -2090,10 +2125,24 @@
     });
   }
 
+  function barraGrupos() {
+    const el = document.getElementById("fav-barra");
+    if (!el) return;
+    if (estado.favGrupo !== "todos" && !grupoPorId(estado.favGrupo)) estado.favGrupo = "todos";
+    el.hidden = !estado.soFavoritos;
+    if (!estado.soFavoritos) { if (el.innerHTML) el.innerHTML = ""; return; }
+    const doDia = todasPartidas().filter((x) => x.dia === estado.dia);
+    const n = (id) => doDia.filter((x) => gruposDoJogo(chaveFav(x.code, x.p)).some((g) => g.id === id)).length;
+    morfar(el, `<div class="chips fav-grupos" role="group" aria-label="Grupos de favoritos">
+      <button type="button" class="chip" data-favgrupo="todos" aria-pressed="${estado.favGrupo === "todos"}">${ESTRELA_SVG(14, [])} Todos</button>
+      ${favGrupos.map((g) => `<button type="button" class="chip" data-favgrupo="${h(g.id)}" aria-pressed="${estado.favGrupo === g.id}">${ESTRELA_SVG(14, [g.cor])} ${h(g.nome)} <small>${n(g.id)}</small></button>`).join("")}
+      <button type="button" class="chip chip-gerir" data-favgerir>${favGrupos.length ? "✎ Grupos" : "+ Criar grupo"}</button></div>`);
+  }
   function renderListaJogos() {
     const corpo = document.getElementById("lista-jogos-corpo");
     if (!corpo) return;
     barraPre();
+    barraGrupos();
     const lista = jogosVisiveis();
     const totalDia = todasPartidas().filter((x) => x.dia === estado.dia).length;
     const rec = document.getElementById("recolher");
@@ -2430,7 +2479,7 @@
     const mp = marcasPre(code, p);
     const marcaFav = (tid) => (favTimes.has(String(tid)) ? `<i class="fav-time" title="Time favorito">${ESTRELA_SVG(12)}</i>` : "");
     return `<div class="jogo-v2" role="link" tabindex="0" data-ir="jogo/${code}/${p.i}">
-      ${botaoEstrela("data-fav", k, fav, "este jogo")}
+      ${botaoEstrelaJogo(k)}
       <span class="quando">${vivo && p.vv && p.vv.min ? `<span>${hora(p.d)}</span><b class="vivo-min">${h(p.vv.min)}</b>${(() => { const al = alertaPressao(p); return al ? `<i class="alerta-lista n${al.nivel} av-${al.tipo} ${al.l === "h" ? "c" : "f"}" title="${h(AV[al.tipo].nome)}: ${h(al.txt.replace(/<br>.*$/, "").replace(/<[^>]+>/g, ""))}">${al.ic}</i>` : ""; })()}` : aguarda ? `<span>${hora(p.d)}</span><b class="aguarda" title="Aguardando o resultado final">aguard.</b>` : `<span>${DIA_CURTO(p.d)}</span><b>${hora(p.d)}</b>`}</span>
       <span class="situacao">${ROT_STATUS(p)}</span>
       <span class="equipes">${mp.g}
@@ -2903,7 +2952,7 @@
     const pj = temTimes ? projecaoDo(code, p) : null;
     const posH = temTimes ? posicaoNaTabela(code, p.h) : null, posA = temTimes ? posicaoNaTabela(code, p.a) : null;
     const k = chaveFav(code, p), fav = favoritos.has(k);
-    const estrela = (extra) => `<span class="fav-jogo">${botaoEstrela("data-fav", k, fav, "este jogo", 18, extra)}<span class="sub">favoritar jogo</span></span>`;
+    const estrela = (extra) => `<span class="fav-jogo">${botaoEstrelaJogo(k, 18, extra)}<span class="sub">${fav ? (gruposDoJogo(k).length ? h(gruposDoJogo(k).map((g) => g.nome).join(" · ")) : "nos favoritos") : "favoritar jogo"}</span></span>`;
     const oddsJ = oddsDo(code, p);
     const ladoTime = (tid, pos, prob, cls, oddCasa) => `<div class="cab-time ${cls}">
         <div class="cab-time-nome"><a href="#time/${code}/${tid}"><h2>${h(nomeLongo(tid))}</h2></a>${estrelaTime(tid, 18)}</div>
@@ -3934,9 +3983,143 @@
       <path d="${d}" fill="none" stroke="${final >= 0 ? "var(--vitoria)" : "var(--derrota)"}" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
   }
 
+  // ------------------------------------------------------------ menu da estrela (grupos de favoritos)
+  // Sem grupos criados: a estrela favorita/desfavorita na hora, como sempre (ao favoritar, o menu abre oferecendo criar um grupo).
+  // Com grupos: a estrela abre o menu para marcar em quais grupos o jogo fica (pode ser mais de um).
+  const fm = { el: null, k: null, modo: "jogo", novo: false, cor: CORES_GRUPO[0], paleta: null, apagar: null, pos: null };
+  function atualizarEstrelasJogo(k) {
+    const on = favoritos.has(k);
+    document.querySelectorAll("[data-fav]").forEach((b) => {
+      if (b.dataset.fav !== k) return;
+      const sv = b.querySelector("svg"), t = Number(sv && sv.getAttribute("width")) || 17;
+      b.setAttribute("aria-pressed", on);
+      b.setAttribute("aria-label", on ? "Remover dos favoritos" : "Adicionar aos favoritos");
+      b.innerHTML = estrelaJogoSvg(k, t);
+      const rot = b.parentElement && b.parentElement.classList.contains("fav-jogo") ? b.parentElement.querySelector(".sub") : null;
+      if (rot) rot.textContent = on ? (gruposDoJogo(k).length ? gruposDoJogo(k).map((g) => g.nome).join(" · ") : "nos favoritos") : "favoritar jogo";
+    });
+  }
+  function favMudou(k) {
+    guardar("favoritos", [...favoritos]);
+    salvarGrupos();
+    pushSincronizar();
+    if (k) atualizarEstrelasJogo(k); else new Set([...document.querySelectorAll("[data-fav]")].map((b) => b.dataset.fav)).forEach(atualizarEstrelasJogo);
+    if (estado.soFavoritos && document.getElementById("lista-jogos-corpo")) renderListaJogos();
+  }
+  function fecharMenuFav() {
+    if (fm.el) fm.el.remove();
+    Object.assign(fm, { el: null, k: null, novo: false, paleta: null, apagar: null });
+  }
+  function abrirMenuFav(anc, k, modo) {
+    fecharMenuFav();
+    const r = anc.getBoundingClientRect();
+    Object.assign(fm, { k, modo: modo || "jogo", novo: !favGrupos.length && modo === "editar", cor: CORES_GRUPO[favGrupos.length % CORES_GRUPO.length], pos: { l: r.left + window.scrollX, t: r.top + window.scrollY, b: r.bottom + window.scrollY, w: r.width } });
+    fm.el = document.createElement("div");
+    fm.el.className = "fav-menu";
+    fm.el.setAttribute("role", "dialog");
+    fm.el.setAttribute("aria-label", "Grupos de favoritos");
+    fm.el.addEventListener("click", cliqueMenuFav);
+    fm.el.addEventListener("input", (e) => {
+      const t = e.target;
+      if (t.dataset.fmrenomear) { const g = grupoPorId(t.dataset.fmrenomear); if (g && t.value.trim()) { g.nome = t.value.trim().slice(0, 30); salvarGrupos(); } }
+      if (t.dataset.fmcorlivre != null) { if (t.dataset.fmcorlivre) { const g = grupoPorId(t.dataset.fmcorlivre); if (g) { g.cor = corOk(t.value); salvarGrupos(); favMudou(null); } } else fm.cor = corOk(t.value); }
+    });
+    fm.el.addEventListener("change", (e) => { if (e.target.dataset.fmrenomear || e.target.dataset.fmcorlivre != null) { favMudou(null); desenharMenuFav(); } });
+    fm.el.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "fm-nome") { e.preventDefault(); criarGrupoFav(); } });
+    document.body.appendChild(fm.el);
+    desenharMenuFav();
+    if (fm.novo) { const i = fm.el.querySelector("#fm-nome"); if (i) i.focus(); }
+  }
+  function posicionarMenuFav() {
+    const el = fm.el, p = fm.pos;
+    if (!el || !p) return;
+    const w = el.offsetWidth, hh = el.offsetHeight, vw = document.documentElement.clientWidth;
+    let l = Math.min(Math.max(8 + window.scrollX, p.l + p.w / 2 - 28), window.scrollX + vw - w - 8);
+    let t = p.b + 4;
+    if (t + hh > window.scrollY + window.innerHeight - 8 && p.t - hh - 4 > window.scrollY + 8) t = p.t - hh - 4;
+    el.style.left = l + "px"; el.style.top = t + "px";
+  }
+  const swatches = (atual, alvo) => `<div class="fm-cores">${CORES_GRUPO.map((c) => `<button type="button" class="fm-cor" data-fmcor="${c}" data-fmalvo="${h(alvo)}" style="background:${c}" aria-label="Cor ${c}" aria-pressed="${c.toLowerCase() === String(atual).toLowerCase()}"></button>`).join("")}<label class="fm-cor fm-cor-livre" title="Outra cor" style="background:${CORES_GRUPO.includes(atual) ? "" : corOk(atual)}"><input type="color" value="${corOk(atual)}" data-fmcorlivre="${h(alvo)}" aria-label="Escolher outra cor"></label></div>`;
+  function formNovoGrupo() {
+    return `<div class="fm-form"><input id="fm-nome" type="text" maxlength="30" placeholder="Nome do grupo (ex.: Favorito claro)" autocomplete="off">
+      ${swatches(fm.cor, "")}
+      <div class="fm-acoes"><button type="button" class="fm-ok" data-fmcriar>Criar${fm.k ? " e colocar o jogo" : ""}</button><button type="button" class="fm-link" data-fmcancelar>Cancelar</button></div><p class="fm-msg" id="fm-msg"></p></div>`;
+  }
+  function desenharMenuFav() {
+    if (!fm.el) return;
+    const k = fm.k;
+    let html;
+    if (fm.modo === "jogo" && k) {
+      const on = favoritos.has(k), meus = (favGJogos[k] || []);
+      html = `<div class="fm-tit">${on ? "Jogo nos favoritos" : "Favoritar jogo"}</div>
+        <button type="button" class="fm-item" data-fmfav aria-pressed="${on}"><span class="fm-caixa"></span>${ESTRELA_SVG(16, [])}<span>${favGrupos.length ? "Nos favoritos" : "Favoritos"}</span></button>
+        ${favGrupos.length ? `<div class="fm-sub">Grupos</div>` + favGrupos.map((g) => `<button type="button" class="fm-item" data-fmg="${h(g.id)}" aria-pressed="${on && meus.includes(g.id)}"><span class="fm-caixa"></span>${ESTRELA_SVG(16, [g.cor])}<span>${h(g.nome)}</span></button>`).join("") : `<p class="fm-dica">Separe seus jogos em grupos (ex.: <b>Favorito claro</b>, <b>Overs</b>), cada um com a cor da estrela.</p>`}
+        ${fm.novo ? formNovoGrupo() : `<div class="fm-rodape"><button type="button" class="fm-link" data-fmnovo>+ Novo grupo</button>${favGrupos.length ? `<button type="button" class="fm-link" data-fmeditar>✎ Editar grupos</button>` : ""}</div>`}`;
+    } else {
+      html = `<div class="fm-tit">Grupos de favoritos</div>${favGrupos.length ? `<p class="fm-dica">Toque na estrela para trocar a cor e no nome para renomear.</p>` : ""}
+        ${favGrupos.length ? favGrupos.map((g) => fm.apagar === g.id
+          ? `<div class="fm-linha fm-apagar"><span>Apagar <b>${h(g.nome)}</b>? Os jogos continuam nos favoritos.</span><button type="button" class="fm-perigo" data-fmapagarsim="${h(g.id)}">Apagar</button><button type="button" class="fm-link" data-fmapagarnao>Não</button></div>`
+          : `<div class="fm-linha"><button type="button" class="fm-cor-btn" data-fmpaleta="${h(g.id)}" aria-expanded="${fm.paleta === g.id}" title="Trocar a cor">${ESTRELA_SVG(20, [g.cor])}</button><input type="text" maxlength="30" value="${h(g.nome)}" data-fmrenomear="${h(g.id)}" aria-label="Nome do grupo"><button type="button" class="fm-x" data-fmapagar="${h(g.id)}" title="Apagar grupo" aria-label="Apagar o grupo ${h(g.nome)}">🗑</button></div>
+             ${fm.paleta === g.id ? swatches(g.cor, g.id) : ""}`).join("") : `<p class="fm-dica">Crie grupos para separar seus jogos favoritos (ex.: <b>Favorito claro</b>, <b>Overs</b>). Cada grupo tem a sua cor de estrela.</p>`}
+        ${fm.novo ? formNovoGrupo() : `<div class="fm-rodape"><button type="button" class="fm-link" data-fmnovo>+ Novo grupo</button><button type="button" class="fm-ok" data-fmpronto>Pronto</button></div>`}`;
+    }
+    const foco = document.activeElement && fm.el.contains(document.activeElement) ? document.activeElement.id : null;
+    fm.el.innerHTML = html;
+    posicionarMenuFav();
+    if (foco) { const i = fm.el.querySelector("#" + foco); if (i) i.focus(); }
+  }
+  function criarGrupoFav() {
+    const i = fm.el && fm.el.querySelector("#fm-nome");
+    const nome = i ? i.value.trim().slice(0, 30) : "";
+    if (!nome) { const m = fm.el.querySelector("#fm-msg"); if (m) m.textContent = "Dê um nome ao grupo."; if (i) i.focus(); return; }
+    if (favGrupos.some((g) => g.nome.toLowerCase() === nome.toLowerCase())) { const m = fm.el.querySelector("#fm-msg"); if (m) m.textContent = "Já existe um grupo com esse nome."; return; }
+    const g = { id: "g" + Date.now().toString(36), nome, cor: corOk(fm.cor) };
+    favGrupos.push(g);
+    if (fm.k && fm.modo === "jogo") noGrupo(fm.k, g.id, true);
+    fm.novo = false;
+    favMudou(fm.k && fm.modo === "jogo" ? fm.k : null);
+    desenharMenuFav();
+  }
+  function cliqueMenuFav(e) {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const d = b.dataset, k = fm.k;
+    if (d.fmfav != null) { if (favoritos.has(k)) tirarDosFavoritos(k); else favoritos.add(k); favMudou(k); desenharMenuFav(); return; }
+    if (d.fmg) { const on = !(favoritos.has(k) && (favGJogos[k] || []).includes(d.fmg)); noGrupo(k, d.fmg, on); favMudou(k); desenharMenuFav(); return; }
+    if (d.fmnovo != null) { fm.novo = true; fm.cor = CORES_GRUPO[favGrupos.length % CORES_GRUPO.length]; desenharMenuFav(); const i = fm.el.querySelector("#fm-nome"); if (i) i.focus(); return; }
+    if (d.fmcancelar != null) { fm.novo = false; desenharMenuFav(); return; }
+    if (d.fmcriar != null) { criarGrupoFav(); return; }
+    if (d.fmcor) {
+      if (d.fmalvo) { const g = grupoPorId(d.fmalvo); if (g) { g.cor = d.fmcor; fm.paleta = null; salvarGrupos(); favMudou(null); } }
+      else { const nome = (fm.el.querySelector("#fm-nome") || {}).value || ""; fm.cor = d.fmcor; desenharMenuFav(); const i = fm.el.querySelector("#fm-nome"); if (i) { i.value = nome; i.focus(); } return; }
+      desenharMenuFav(); return;
+    }
+    if (d.fmeditar != null) { fm.modo = "editar"; fm.novo = false; desenharMenuFav(); return; }
+    if (d.fmpronto != null) { if (k) { fm.modo = "jogo"; fm.paleta = null; fm.apagar = null; desenharMenuFav(); } else fecharMenuFav(); return; }
+    if (d.fmpaleta) { fm.paleta = fm.paleta === d.fmpaleta ? null : d.fmpaleta; desenharMenuFav(); return; }
+    if (d.fmapagar) { fm.apagar = d.fmapagar; desenharMenuFav(); return; }
+    if (d.fmapagarnao != null) { fm.apagar = null; desenharMenuFav(); return; }
+    if (d.fmapagarsim) {
+      const id = d.fmapagarsim;
+      favGrupos = favGrupos.filter((g) => g.id !== id);
+      for (const kk of Object.keys(favGJogos)) noGrupo(kk, id, false);
+      if (estado.favGrupo === id) estado.favGrupo = "todos";
+      fm.apagar = null; favMudou(null); desenharMenuFav(); return;
+    }
+  }
+  document.addEventListener("pointerdown", (e) => {
+    if (!fm.el || fm.el.contains(e.target)) return;
+    const s = e.target.closest && e.target.closest("[data-fav],[data-favgerir]");
+    if (s && (s.dataset.fav === fm.k || (s.dataset.favgerir != null && !fm.k))) return; // o próprio botão fecha no clique
+    fecharMenuFav();
+  }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && fm.el) fecharMenuFav(); });
+  window.addEventListener("resize", () => { if (fm.el) fecharMenuFav(); });
+  window.addEventListener("hashchange", () => { if (fm.el) fecharMenuFav(); });
+
   // ------------------------------------------------------------ eventos
   app.addEventListener("click", (ev) => {
-    const alvo = ev.target.closest("[data-tempo],#abrir-filtros,[data-fquem],#l-add,[data-lremover],[data-lsalvo],[data-lapagar],#l-salvar,#l-limpar,[data-rkordem],[data-rkn],[data-rkfiltro],[data-favtime],[data-favliga],[data-subclass],[data-fav],[data-ir],[data-dia],[data-passo],[data-recolher],[data-ultimos],[data-recorte],[data-abajogo],[data-voltar],#ocultar,#so-fav,#recolher,[data-tabela],[data-fcomp],[data-remover],[data-preset],[data-salvo],[data-apagar],#f-add,#f-rodar,#f-salvar");
+    const alvo = ev.target.closest("[data-tempo],#abrir-filtros,[data-fquem],#l-add,[data-lremover],[data-lsalvo],[data-lapagar],#l-salvar,#l-limpar,[data-rkordem],[data-rkn],[data-rkfiltro],[data-favtime],[data-favliga],[data-subclass],[data-fav],[data-favgrupo],[data-favgerir],[data-ir],[data-dia],[data-passo],[data-recolher],[data-ultimos],[data-recorte],[data-abajogo],[data-voltar],#ocultar,#so-fav,#recolher,[data-tabela],[data-fcomp],[data-remover],[data-preset],[data-salvo],[data-apagar],#f-add,#f-rodar,#f-salvar");
     if (!alvo) return;
     const ds = alvo.dataset;
     const manterRolagem = (fn) => { const y = window.scrollY; fn(); window.scrollTo(0, y); };
@@ -3986,14 +4169,15 @@
     if (ds.subclass) { estado.subClass = ds.subclass; manterRolagem(render); return; }
     if (ds.fav) {
       ev.stopPropagation();
-      favoritos.has(ds.fav) ? favoritos.delete(ds.fav) : favoritos.add(ds.fav);
-      guardar("favoritos", [...favoritos]);
-      pushSincronizar();
-      const on = favoritos.has(ds.fav);
-      document.querySelectorAll(`[data-fav="${ds.fav}"]`).forEach((b) => { b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", on ? "Remover dos favoritos" : "Adicionar aos favoritos"); });
-      if (estado.soFavoritos) renderListaJogos();
+      const k = ds.fav;
+      if (fm.el && fm.k === k) { fecharMenuFav(); return; }
+      if (!favGrupos.length && favoritos.has(k)) { tirarDosFavoritos(k); favMudou(k); fecharMenuFav(); return; }
+      if (!favGrupos.length) { favoritos.add(k); favMudou(k); }
+      abrirMenuFav(alvo, k, "jogo");
       return;
     }
+    if (ds.favgrupo) { estado.favGrupo = ds.favgrupo; renderListaJogos(); return; }
+    if (ds.favgerir != null) { if (fm.el && !fm.k) { fecharMenuFav(); return; } abrirMenuFav(alvo, null, "editar"); return; }
     if (ds.ir) { ir(ds.ir); return; }
     if (ds.dia) { estado.dia = ds.dia; ir("jogos"); return; }
     if (ds.passo != null) { estado.dia = limitarDia(ds.passo === "0" ? hoje() : somarDias(estado.dia || hoje(), Number(ds.passo))); ir("jogos"); return; }
@@ -4156,9 +4340,10 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-07-4",
+    v: "2026-12-11-1",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["⭐", "Grupos de favoritos", "separe seus jogos favoritos em grupos (ex.: Favorito claro, Overs), cada um com a cor da estrela que você escolher. Um jogo pode ficar em mais de um grupo. Toque na estrela do jogo para criar o grupo e, no botão Favoritos da lista, filtre por grupo."],
       ["🌍", "Duas ligas novas", "Süper Lig (Turquia) e A-League (Austrália), com estatísticas, odds, pré-jogo, ao vivo e notificações, igual às outras."],
       ["🔔", "Notificações com o site fechado", "os lances dos seus jogos favoritos (⭐ no jogo, no time ou na liga) chegam no celular e no PC na hora, mesmo com o ScanBall fechado. Ligue em ⚙ Avisos e notificações."],
     ],
@@ -4269,6 +4454,7 @@
     encher(favTimes, ler("fav_times", []), String);
     encher(favLigas, ler("fav_ligas", []));
     encher(favoritos, ler("favoritos", []));
+    lerGrupos();
     estado.filtro = Object.assign(copiaFiltro(FILTRO_VAZIO), ler("filtro_lista", {}));
     estado.ordem = ler("ordem", estado.ordem);
     estado.ocultarEncerrados = ler("ocultar", estado.ocultarEncerrados);
