@@ -116,7 +116,7 @@
     dia: null, compJogos: "todas", vistaTabela: "TOTAL",
     ordem: ler("ordem", "hora"), ocultarEncerrados: ler("ocultar", false), soFavoritos: false, favGrupo: "todos", busca: "",
     abaJogo: "inteiro", recorte: "lado", ultimos: 5, subClass: "tabela", tempo: 1,
-    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"),
+    rkOrdem: ler("rk_ordem", "elo"), rkN: ler("rk_n", 5), rkFiltro: "todos", pvFiltro: ler("pv_filtro", "todos"), pvModo: ler("pv_modo", "cards"), pvOrd: ler("pv_ord", ""), pvOrdTipo: ler("pv_ordtipo", "soma"), pvFix: ler("pv_fix", []) || [], pvOrdem: ler("pv_ordem", "tempo"),
   };
 
   // ------------------------------------------------------------ utilidades
@@ -475,26 +475,37 @@
   }
   // "pressão nos últimos 5 min": parte de cada time nos pontos do gráfico (lances, ataques, domínio de passes e
   // lances provisórios) das 5 últimas barras. Funciona em todo jogo que tem o gráfico.
-  function pressaoMomento(p) {
+  function pressaoMomento(p, n = 5) {
     const pr = p.vv && p.vv.pr;
     if (!pr || pr.fim || p.s === "FINISHED") return null;
     const atual = pr.atual == null ? pr.ultimo : pr.atual;
     if (atual < 0) return null;
     const val = valoresPressao(pr, "minuto", p.vv.atk, p.vv.prov, p.vv.pas, p.vv);
     let sh = 0, sa = 0;
-    for (let i = Math.max(0, atual - 4); i <= atual; i++) { sh += val.h[i] || 0; sa += val.a[i] || 0; }
+    for (let i = Math.max(0, atual - (n - 1)); i <= atual; i++) { sh += val.h[i] || 0; sa += val.a[i] || 0; }
     return { tot: sh + sa, h: sh + sa ? Math.round((sh / (sh + sa)) * 100) : 50 };
   }
   function blocoPressao5(p, compacto) {
-    const pm = pressaoMomento(p);
-    if (!pm) return "";
-    const rot = `<small class="sub">pressão nos últimos 5 min</small>`;
+    const p5 = pressaoMomento(p, 5);
+    if (!p5) return "";
+    const p10 = pressaoMomento(p, 10);
     const ps = compacto ? null : posseRecente(p);
     const posse = ps == null ? "" : `<div class="pressao-posse" title="Parte de cada time nos passes dos últimos 10 minutos (365Scores)">
       <span>${h(nomeTime(p.h))} <b>${ps}%</b></span><span class="pp-barra"><i style="width:${ps}%"></i></span><span><b>${100 - ps}%</b> ${h(nomeTime(p.a))}</span><small class="sub">posse nos últimos 10 min</small></div>`;
-    if (pm.tot < 0.5) return `<div class="pressao-posse vazio${compacto ? " mini" : ""}">${rot}<small class="sub">sem lances</small></div>${posse}`;
-    return `<div class="pressao-posse${compacto ? " mini" : ""}" title="Parte de cada time nos pontos do gráfico (chutes e a qualidade deles, escanteios, gols, ataques e domínio de passes) nos últimos 5 minutos">
-      <span>${compacto ? "" : h(nomeTime(p.h)) + " "}<b>${pm.h}%</b></span><span class="pp-barra"><i style="width:${pm.h}%"></i></span><span><b>${100 - pm.h}%</b>${compacto ? "" : " " + h(nomeTime(p.a))}</span>${rot}</div>${posse}`;
+    const tit = (n) => `Parte de cada time nos pontos do gráfico (chutes e a qualidade deles, escanteios, gols, ataques e domínio de passes) nos últimos ${n} minutos`;
+    if (compacto) {
+      // nos cards: as duas janelas numa grade enxuta (5' em cima, 10' embaixo)
+      const lin = (n, pm) => !pm || pm.tot < 0.5
+        ? `<span class="pd-rot">${n}'</span><span class="pd-vazio sub">sem lances</span>`
+        : `<span class="pd-rot" title="${tit(n)}">${n}'</span><b>${pm.h}%</b><span class="pp-barra" title="${tit(n)}"><i style="width:${pm.h}%"></i></span><b>${100 - pm.h}%</b>`;
+      return `<div class="pressao-dupla" aria-label="Pressão nos últimos 5 e 10 minutos">${lin(5, p5)}${lin(10, p10)}<small class="sub">pressão nos últimos 5 e 10 min</small></div>`;
+    }
+    const barra = (n, pm) => {
+      const rot = `<small class="sub">pressão nos últimos ${n} min</small>`;
+      if (!pm || pm.tot < 0.5) return `<div class="pressao-posse vazio">${rot}<small class="sub">sem lances</small></div>`;
+      return `<div class="pressao-posse" title="${tit(n)}"><span>${h(nomeTime(p.h))} <b>${pm.h}%</b></span><span class="pp-barra"><i style="width:${pm.h}%"></i></span><span><b>${100 - pm.h}%</b> ${h(nomeTime(p.a))}</span>${rot}</div>`;
+    };
+    return barra(5, p5) + barra(10, p10) + posse;
   }
   // 5DollarFootballAPI (teste pessoal, só com a chave salva no navegador): cada ataque perigoso vale 0,6;
   // os ataques comuns (0,12 cada) só entram quando o 365Scores não tem o contador de ataques dele
@@ -1132,13 +1143,14 @@
     </div>`;
   }
   document.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-graffixo]");
+    const t = e.target.closest && e.target.closest(".pressao .mk, [data-propc], [data-prmodo], [data-prconfig], [data-prdev], [data-estper], [data-pvfiltro], [data-radargraf], [data-prtam], [data-pvpre], [data-pvmodo], [data-pvord], [data-pvordtipo], [data-graffixo]");
     if (!t) return;
     if (t.hasAttribute("data-pvpre")) { estado.cfgAv.pre = !usaPre(); salvarCfgAv(); aoVivoAtualizado(); return; }
     if (t.hasAttribute("data-graffixo")) { grafFixo = !grafFixo; try { localStorage.setItem("sb_graf_fixo", grafFixo ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.hasAttribute("data-radargraf")) { radarGrafico = !radarGrafico; try { localStorage.setItem("sb_radar_graf", radarGrafico ? "1" : "0"); } catch (err) {} aoVivoAtualizado(); return; }
     if (t.dataset.estper) { estado.estPer = t.dataset.estper; aoVivoAtualizado(); return; }
     if (t.dataset.pvmodo) { estado.pvModo = t.dataset.pvmodo; guardar("pv_modo", estado.pvModo); telaPainelVivo(); return; }
+    if (t.dataset.pvordtipo) { e.stopPropagation(); estado.pvOrdTipo = t.dataset.pvordtipo; guardar("pv_ordtipo", estado.pvOrdTipo); telaPainelVivo(); return; }
     if (t.dataset.pvord != null) { e.stopPropagation(); estado.pvOrd = estado.pvOrd === t.dataset.pvord ? "" : t.dataset.pvord; guardar("pv_ord", estado.pvOrd); telaPainelVivo(); return; }
     if (t.dataset.pvfiltro) { estado.pvFiltro = t.dataset.pvfiltro; guardar("pv_filtro", estado.pvFiltro); telaPainelVivo(); return; }
     if (t.classList.contains("mk")) {
@@ -1648,13 +1660,18 @@
       estado.estPer = "todo"; // na lista, sempre o jogo todo
       const es = estatPeriodo(v).es || v.es || null;
       estado.estPer = perSalvo;
-      const pm = pressaoMomento(p);
+      const pm = pressaoMomento(p, 5), pm10 = pressaoMomento(p, 10);
       return { x, p, es, ch: par(es, "chutes"), alvo: par(es, "alvo"), esc: par(es, "esc"), da: par(es, "da"), da10: da10(p), posse: par(es, "posse"), xg: par(es, "xg"),
-        pm: pm && pm.tot >= 0.5 ? pm.h : null, min: parseInt(String(v.min || "").replace(/\D.*$/, ""), 10) || 0 };
+        pm: pm && pm.tot >= 0.5 ? pm.h : null, pm10: pm10 && pm10.tot >= 0.5 ? pm10.h : null, min: parseInt(String(v.min || "").replace(/\D.*$/, ""), 10) || 0 };
     };
-    const COL_PV = [["min", "Min", (d) => d.min], ["ch", "Chutes", (d) => d.ch && d.ch[0] + d.ch[1]], ["alvo", "No gol", (d) => d.alvo && d.alvo[0] + d.alvo[1]],
-      ["esc", "Escanteios", (d) => d.esc && d.esc[0] + d.esc[1]], ["da", "Ataq. perigosos", (d) => d.da && d.da[0] + d.da[1]], ["da10", "AP 10'", (d) => d.da10 && d.da10[0] + d.da10[1]],
-      ["posse", "Posse", (d) => d.posse && Math.abs(d.posse[0] - 50)], ["xg", "xG", (d) => d.xg && d.xg[0] + d.xg[1]], ["pm", "Pressão 5'", (d) => (d.pm == null ? null : Math.abs(d.pm - 50))]];
+    // [chave, título, valor pela soma, valor pela diferença (null = a coluna já é uma diferença: posse e pressão medem o quanto um lado domina)]
+    const soma = (k) => (d) => d[k] && d[k][0] + d[k][1], dif = (k) => (d) => d[k] && Math.abs(d[k][0] - d[k][1]);
+    const domina = (k) => (d) => (d[k] == null ? null : Math.abs(d[k] - 50));
+    const COL_PV = [["min", "Min", (d) => d.min, null], ["ch", "Chutes", soma("ch"), dif("ch")], ["alvo", "No gol", soma("alvo"), dif("alvo")],
+      ["esc", "Escanteios", soma("esc"), dif("esc")], ["da", "Ataq. perigosos", soma("da"), dif("da")], ["da10", "AP 10'", soma("da10"), dif("da10")],
+      ["posse", "Posse", (d) => d.posse && Math.abs(d.posse[0] - 50), null], ["xg", "xG", soma("xg"), dif("xg")], ["pm", "Pressão 5'", domina("pm"), null], ["pm10", "Pressão 10'", domina("pm10"), null]];
+    const porDif = estado.pvOrdTipo === "dif";
+    const valorOrd = (c, d) => (porDif && c[3] ? c[3](d) : c[2](d));
     const celPar = (v, dec, suf = "") => {
       if (!v) return '<td class="pvl-n vazio">–</td>';
       const [a, b] = v, f = (n) => (dec ? fNum(n, dec) : Math.round(n)) + suf;
@@ -1665,17 +1682,18 @@
     const tabelaPv = (lista) => {
       const linhas = lista.map(dadosLinha);
       const ord = COL_PV.find((c) => c[0] === estado.pvOrd);
-      if (ord) linhas.sort((a, b) => (ord[2](b) ?? -1) - (ord[2](a) ?? -1));
+      if (ord) linhas.sort((a, b) => (valorOrd(ord, b) ?? -1) - (valorOrd(ord, a) ?? -1));
       const temXg = linhas.some((d) => d.xg);
       const cols = COL_PV.filter((c) => c[0] !== "xg" || temXg);
-      const cab = (c) => c[0] === "min" ? "" : `<th scope="col" class="pvl-n"><button type="button" data-pvord="${c[0]}" aria-pressed="${estado.pvOrd === c[0]}" title="Ordenar por ${c[1].toLowerCase()} (de novo para voltar à ordem normal)">${c[1]}${estado.pvOrd === c[0] ? " ▾" : ""}</button></th>`;
+      const seta = (c) => (estado.pvOrd !== c[0] ? "" : porDif && c[3] ? " Δ▾" : " ▾");
+      const cab = (c) => c[0] === "min" ? "" : `<th scope="col" class="pvl-n"><button type="button" data-pvord="${c[0]}" aria-pressed="${estado.pvOrd === c[0]}" title="Ordenar por ${c[1].toLowerCase()}${c[3] ? (porDif ? ": maior diferença entre os times" : ": maior soma dos dois times") : ": o time que mais domina"} (de novo para voltar à ordem normal)">${c[1]}${seta(c)}</button></th>`;
       const linha = (d) => {
         const { x, p } = d, v = p.vv || {}, o = oddsDo(x.code, p), avs = avDe.get(x) || [];
         const min = p.s === "PAUSED" ? '<span class="vivo">Int</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">•</span>';
         const ht = p.hh != null && p.ha != null && (v.per >= 2 || p.s === "PAUSED") ? `<small>(${p.hh}-${p.ha})</small>` : "";
         const fav = favoritos.has(chaveFav(x.code, p));
-        const pmCel = d.pm == null ? '<td class="pvl-n vazio">–</td>' : `<td class="pvl-pm" title="Pressão nos últimos 5 min: ${d.pm}% × ${100 - d.pm}%"><span class="pp-barra"><i style="width:${d.pm}%"></i></span><small>${d.pm}-${100 - d.pm}</small></td>`;
-        const celulas = cols.slice(1).map((c) => c[0] === "pm" ? pmCel : c[0] === "posse" ? celPar(d.posse, 0, "") : c[0] === "xg" ? celPar(d.xg, 2) : celPar(d[c[0]])).join("");
+        const pmCel = (v, n) => v == null ? '<td class="pvl-n vazio">–</td>' : `<td class="pvl-pm" title="Pressão nos últimos ${n} min: ${v}% × ${100 - v}%"><span class="pp-barra"><i style="width:${v}%"></i></span><small>${v}-${100 - v}</small></td>`;
+        const celulas = cols.slice(1).map((c) => c[0] === "pm" ? pmCel(d.pm, 5) : c[0] === "pm10" ? pmCel(d.pm10, 10) : c[0] === "posse" ? celPar(d.posse, 0, "") : c[0] === "xg" ? celPar(d.xg, 2) : celPar(d[c[0]])).join("");
         const fixo = estado.pvFix.includes(chaveFix(x));
         return `<tr data-ir="jogo/${x.code}/${p.i}" class="${avs.length ? "com-aviso" : ""}${fixo ? " fixo" : ""}">
           <td class="pvl-jogo"><span class="pvl-j-min">${botaoFix(x)}${min}${avs.map((a) => h(icAv(a.tipo, a))).join("")}</span><span class="pvl-j-t">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}<em>${p.fh ?? "–"}</em></span><span class="pvl-j-t">${escudo(p.a)}<b>${h(nomeTime(p.a))}</b>${marcaVermelho(p, "a")}<em>${p.fa ?? "–"}</em></span></td>
@@ -1694,7 +1712,7 @@
           <th scope="col" class="pvl-casa">Casa</th><th scope="col" class="pvl-placar">Placar</th><th scope="col" class="pvl-fora">Fora</th><th scope="col" class="pvl-odds">Odds pré</th>
           ${cols.slice(1).map(cab).join("")}<th scope="col"><span class="sr">Abrir</span></th></tr></thead>
         <tbody>${linhas.map(linha).join("")}</tbody></table></div>
-        <p class="sub nota pvl-nota">Números casa-fora. Fundo colorido: um time com bem mais que o outro (3 ou mais a mais e quase o dobro). AP 10' = ataques perigosos nos últimos 10 minutos. Toque no título de uma coluna para ordenar.</p></div>`;
+        <p class="sub nota pvl-nota">Números casa-fora. Fundo colorido: um time com bem mais que o outro (3 ou mais a mais e quase o dobro). AP 10' = ataques perigosos nos últimos 10 minutos. Toque no título de uma coluna para ordenar: pela <b>soma</b> dos dois times ou pela <b>diferença</b> entre eles (escolha acima da tabela). Posse e pressão sempre ordenam pelo time que mais domina.</p></div>`;
     };
     const modoPv = estado.pvModo === "lista" ? "lista" : "cards";
     const trocaOrdem = `<label class="pv-ordem"><span>Ordem</span><select data-pvordem aria-label="Ordem dos jogos">${[["tempo", "Tempo de jogo"], ["avisos", "Avisos primeiro"], ["liga", "Por liga"]].map(([k, r]) => `<option value="${k}"${ordemPv === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>`;
@@ -1708,8 +1726,9 @@
         // fixados seguem o mesmo filtro e a mesma ordem da lista (ordem escolhida ou coluna tocada)
         let fixos = vivos.filter((x) => estado.pvFix.includes(chaveFix(x)));
         const col = COL_PV.find((c) => c[0] === estado.pvOrd);
-        if (col) fixos = fixos.map((x) => [x, col[2](dadosLinha(x))]).sort((a, b) => (b[1] ?? -1) - (a[1] ?? -1)).map((z) => z[0]);
-        return (fixos.length ? `<div class="pv-fixos"><h3 class="pv-fixos-tit">${PINO_SVG} Fixados <span class="sub">${fixos.length} · toque no alfinete para soltar</span></h3><div class="pv-grade">${fixos.map(card).join("")}</div></div>` : "") + tabelaPv(vivos);
+        if (col) fixos = fixos.map((x) => [x, valorOrd(col, dadosLinha(x))]).sort((a, b) => (b[1] ?? -1) - (a[1] ?? -1)).map((z) => z[0]);
+        const tipoOrd = `<div class="pv-ordtipo" role="group" aria-label="Ao ordenar uma coluna, usar"><span class="sub">Ordenar colunas por</span>${[["soma", "Σ Soma"], ["dif", "Δ Diferença"]].map(([k, r]) => `<button type="button" class="chip" data-pvordtipo="${k}" aria-pressed="${(estado.pvOrdTipo === "dif" ? "dif" : "soma") === k}" title="${k === "dif" ? "Jogos com a maior diferença entre os times primeiro (ex.: 9-1 em chutes vem antes de 6-6)" : "Jogos com o maior total dos dois times primeiro (ex.: 6-6 em chutes vem antes de 9-1)"}">${r}</button>`).join("")}${col ? "" : `<span class="sub">· toque no título de uma coluna</span>`}</div>`;
+        return tipoOrd + (fixos.length ? `<div class="pv-fixos"><h3 class="pv-fixos-tit">${PINO_SVG} Fixados <span class="sub">${fixos.length} · toque no alfinete para soltar</span></h3><div class="pv-grade">${fixos.map(card).join("")}</div></div>` : "") + tabelaPv(vivos);
       })() : `<div class="pv-grade">${vivos.map(card).join("")}</div>`) : todosVivos.length ? `<div class="painel"><div class="vazio vazio-curto"><strong>Nenhum jogo com esse aviso agora</strong>Os jogos aparecem aqui sozinhos quando o aviso acender.</div></div>` : `<div class="painel"><div class="vazio"><strong>Nenhum jogo rolando agora</strong>Os jogos aparecem aqui assim que a bola rolar, com placar, minuto, gráfico de pressão e estatísticas.</div></div>`}
       ${proximos.length || encerradosHoje.length ? `<div class="pv-listas">
         ${proximos.length ? `<div class="painel"><div class="painel-cab"><h3>Próximos jogos</h3></div><ul class="lista-simples pv-lista">${proximos.map(linhaProx).join("")}</ul></div>` : ""}
