@@ -531,8 +531,9 @@
     const se = (j && j.season) || {};
     return { em: Date.now(), jog, temporada: se.displayName || "", ano: se.year, tipo: se.type };
   }
+  // com a bola rolando, só quando a pessoa abre a aba Escalações (uma vez por time; o elenco fica guardado)
   async function atualizarElencos(p) {
-    if (!p.vv || !p.vv.espn || !p.vv.tid || !espnPreJogo(p)) return false;
+    if (!p.vv || !p.vv.espn || !p.vv.tid || (!espnPreJogo(p) && abaDoJogo() !== "escalacoes")) return false;
     const lg = p.vv.espn.lg;
     let mudou = false;
     for (const l of ["h", "a"]) {
@@ -582,7 +583,7 @@
   const minBuscando = new Set();
   async function atualizarMinutos(p) {
     const aba = window.App && window.App.abaAberta && window.App.abaAberta();
-    if (aba !== "escalacoes" || !p || !p.vv || !p.vv.elenco || !p.vv.espn || !espnPreJogo(p)) return false;
+    if (aba !== "escalacoes" || !p || !p.vv || !p.vv.elenco || !p.vv.espn) return false; // só com a aba aberta (também ao vivo)
     const lg = p.vv.espn.lg;
     let mudou = false;
     for (const l of ["h", "a"]) {

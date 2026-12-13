@@ -1390,12 +1390,15 @@
     guardar("esc_ord", estado.escOrd);
     aoVivoAtualizado();
   });
-  function abaEscalacoes(p) {
+  function abaEscalacoes(p, code) {
     const e = p.vv && p.vv.esc;
     const ele = p.vv && p.vv.elenco;
     const temporada = ele && (ele.h || ele.a) && (ele.h || ele.a).temporada;
+    const avEsc = code ? blocoAvisosEsc(code, p) : "";
     if ((!e || (!e.h && !e.a)) && aoVivo(p)) {
-      return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto"><strong>Escalação só antes do jogo</strong>Com a bola rolando, o ScanBall não busca mais escalações (deixa o ao vivo mais leve). As substituições aparecem no Ao vivo, com os nomes.</div></div>`;
+      return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto">${ESC_URL && !(p.vv && p.vv.escServ === -1)
+        ? `<strong>Carregando a escalação…</strong>Com a bola rolando, ela vem resumida do servidor do ScanBall (atualiza a cada minuto com a aba aberta).`
+        : `<strong>Escalação indisponível</strong>A ESPN não divulgou a escalação deste jogo. As substituições aparecem no Ao vivo, com os nomes.`}</div></div>`;
     }
     if (!e || (!e.h && !e.a)) {
       const temElenco = ele && ((ele.h && Object.keys(ele.h.jog).length) || (ele.a && Object.keys(ele.a.jog).length));
@@ -1403,7 +1406,7 @@
       return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto"><strong>Escalações ainda não divulgadas</strong>Elas costumam sair cerca de 1 hora antes do jogo.${temElenco ? " Enquanto isso, veja os prováveis titulares e o elenco de cada time." : " Carregando os elencos…"}</div>
         ${temElenco ? `${(() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}) — é uma estimativa, não a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada.</p>` : ""}</div>`;
     }
-    return `<div class="painel-corpo">${avisoFonte()}${campinho(p, e)}
+    return `<div class="painel-corpo">${avisoFonte()}${avEsc}${campinho(p, e)}
       ${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div>
       <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu).</p></div>`;
   }
@@ -2308,6 +2311,43 @@
   setTimeout(buscarEscalacoes, 3000);
   setInterval(buscarEscalacoes, 45e3);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") buscarEscalacoes(); });
+  // aba Escalações com a bola rolando: a escalação inteira vem do servidor (~5 KB, de 60 em 60 s com a aba aberta),
+  // não do resumo da ESPN (~300 KB), que o ao vivo deixou de baixar para ficar leve
+  const escCompPedido = new Map();
+  function escalacaoAoVivo(code, p) {
+    const comp = DADOS.competicoes[code] || {};
+    if (!ESC_URL || !comp.espn || !p.vv || !aoVivo(p)) return;
+    const k = code + ":" + p.i;
+    if (Date.now() - (escCompPedido.get(k) || 0) < 60e3) return;
+    escCompPedido.set(k, Date.now());
+    const deNovo = () => escCompPedido.set(k, Date.now() - 45e3); // não veio: tenta de novo em 15 s
+    fetch(`${ESC_URL}?full=1&j=${encodeURIComponent(`${comp.espn}:${p.i}:${p.h}:${p.a}`)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        const d = r && r.jogos && r.jogos[String(p.i)];
+        if (!d) return deNovo();
+        const { full, ...resto } = d;
+        escInfo.set(k, resto); escPedido.set(k, Date.now());
+        if (full && (full.h || full.a)) { p.vv.esc = full; p.vv.escServ = Date.now(); }
+        else p.vv.escServ = p.vv.escServ || -1; // servidor respondeu, mas a escalação ainda não saiu
+        aoVivoAtualizado();
+      })
+      .catch(deNovo);
+  }
+  // avisos da escalação no alto da aba Escalações
+  function blocoAvisosEsc(code, p) {
+    const av = avisosEsc(code, p);
+    const e = escInfo.get(code + ":" + p.i);
+    if (!e || !e.temXI) return "";
+    const card = (a) => `<div class="pre-card ${a.l === "h" ? "c" : "f"}"><span class="pre-ic" aria-hidden="true">${a.ic}</span><div><b>${h(a.nome)}</b><p>${h(a.txt)}</p></div></div>`;
+    const col = (l) => {
+      const tid = l === "h" ? p.h : p.a, lista = av.filter((x) => x.l === l);
+      return `<section class="pre-col ${l === "h" ? "c" : "f"}"><h4>${escudo(tid)}<span>${h(nomeTime(tid))}</span><small>${l === "h" ? "mandante" : "visitante"}</small></h4>
+        ${lista.map(card).join("") || `<p class="sub pre-nada">${e[l] && e[l].base ? "Nada a destacar." : "Sem os titulares dos últimos jogos para comparar."}</p>`}</section>`;
+    };
+    return `<div class="pre-aba esc-avisos"><div class="pre-cab"><h3>O que a escalação diz</h3></div><div class="pre-times">${col("h")}${col("a")}</div>
+      <p class="sub nota">Compara os 11 com quem começou os últimos 5 jogos do time (✅ titular, 🧩 mesclado, 🔄 reserva) e mostra o goleiro titular (🧤) e o artilheiro (👟) fora do time. Com a bola rolando, as trocas mostram se o time ficou mais ofensivo (🚀 perdendo) ou mais defensivo (🧱 ganhando).</p></div>`;
+  }
   function avisosEsc(code, p) {
     const e = escInfo.get(code + ":" + p.i);
     if (!e || !e.temXI) return [];
@@ -2568,7 +2608,7 @@
   // aba "Pré-jogo" na página do jogo (primeira aba; abre sozinha nos jogos que ainda não começaram)
   const temAbaPre = (code, p) => !!(p && p.h && p.a && preps[code] && ST_PRE.includes(p.s));
   function abaPre(code, p) {
-    const av = avisosPre(code, p);
+    const av = avisosPre(code, p).filter((a) => !a.esc);
     const fH = projecaoDo(code, p).foto, jH = fH && fH.h ? fH.h.geral.j : 0, jA = fH && fH.a ? fH.a.geral.j : 0;
     const odds = analiseOdds(code, p);
     if (!av.length && !odds) {
@@ -2592,8 +2632,7 @@
       ${nAv ? `<div class="pre-times">${doTime("h")}${doTime("a")}</div>` : `<p class="sub">${jH < MIN_J_PRE || jA < MIN_J_PRE ? `Poucos jogos nesta competição para avisos confiáveis (${h(nomeTime(p.h))}: ${jH}, ${h(nomeTime(p.a))}: ${jA}; o mínimo é ${MIN_J_PRE} de cada).` : "Nada fora do comum nos números dos times."}</p>`}
       ${doJogo.length ? `<section class="pre-col pre-geral"><h4><span>O jogo</span><small>vale para os dois times</small></h4><div class="pre-grade">${doJogo.map(card).join("")}</div></section>` : ""}
       ${odds}
-      <p class="sub nota">Cada aviso só aparece quando os dois times têm pelo menos ${MIN_J_PRE} jogos na competição. Os números são da temporada; a forma, dos últimos jogos. Use como referência, não como garantia.
-        Escalação: os avisos de time titular, mesclado ou reserva aparecem quando sai a escalação oficial (cerca de 1 hora antes) e comparam os 11 com quem começou os últimos 5 jogos. Com a bola rolando, as substituições mostram se o time ficou mais ofensivo (🚀) ou mais defensivo (🧱).</p>
+      <p class="sub nota">Cada aviso só aparece quando os dois times têm pelo menos ${MIN_J_PRE} jogos na competição. Os números são da temporada; a forma, dos últimos jogos. Use como referência, não como garantia. Os avisos da escalação (time titular, mesclado ou reserva e as substituições) ficam na aba Escalações.</p>
     </div>`;
   }
   const PINO_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z" fill="currentColor"/></svg>';
@@ -3179,7 +3218,8 @@
         ? `<div class="painel-corpo"><p class="sub pv-carregando">Carregando o que aconteceu no jogo…</p></div>` : abaAoVivo(p, code);
     } else if (aba === "escalacoes") {
       garantirEscalacoes(code, p);
-      conteudo = p.vv ? abaEscalacoes(p) : `<div class="painel-corpo"><p class="sub pv-carregando">Carregando escalações e elencos…</p></div>`;
+      escalacaoAoVivo(code, p);
+      conteudo = p.vv ? abaEscalacoes(p, code) : `<div class="painel-corpo"><p class="sub pv-carregando">Carregando escalações e elencos…</p></div>`;
     } else if (aba === "proj") {
       conteudo = abaProjecoes(code, p, pj);
     } else if (aba === "tabela") {
