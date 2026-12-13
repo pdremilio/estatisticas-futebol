@@ -9,6 +9,8 @@
  *   - substituições com o grupo de quem entra e de quem sai (goleiro, defensor, meia, meia ofensivo/ponta, atacante).
  *     Quem sai titular usa a posição da escalação; quem vem do banco (a ESPN marca só "SUB") usa a do elenco.
  * Cada jogo é buscado no máximo a cada 3 min antes da escalação sair, 10 min depois dela e 90 s com a bola rolando.
+ * Com &full=1 (só o jogo aberto na aba Escalações), vem também a escalação inteira no formato que o site já desenha
+ * (~5 KB), para a aba funcionar com a bola rolando sem o celular baixar o resumo inteiro da ESPN.
  */
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/";
 const TITULARES = "https://pdremilio.github.io/estatisticas-futebol/titulares5.json";
@@ -38,6 +40,9 @@ export function grupo(pos) {
 }
 const valMin = (s) => { const m = String(s || "").match(/(\d+)(?:'?\s*\+\s*(\d+))?/); return m ? Number(m[1]) + (m[2] ? Number(m[2]) / 100 : 0) : null; };
 const conta1 = (s) => String(s || "").split("").filter((c) => c === "1").length;
+// a ESPN manda { didSub: false } para quem não foi substituído: só conta se for verdadeiro
+const trocou = (x) => x === true || !!(x && x.didSub === true);
+const estDe = (pl, n) => { const s = (pl.stats || []).find((x) => x.name === n); return s ? Number(s.value) || 0 : 0; };
 
 export class Escalador {
   constructor() { this.jogos = new Map(); this.elencos = new Map(); this.tit = null; }
@@ -80,17 +85,19 @@ export class Escalador {
     for (const x of pedidos) {
       const c = this.jogos.get(x[1]);
       if (c && agora - c.em < this.validade(c.d)) out[x[1]] = c.d;
-      else { if (c) out[x[1]] = c.d; if (buscar.length < MAX_NOVOS && !(c && c.buscando)) buscar.push(x); }
+      else { if (c && c.d) out[x[1]] = c.d; if (buscar.length < MAX_NOVOS && !(c && c.buscando)) buscar.push(x); }
     }
+    const comFull = url.searchParams.get("full") === "1";
     await Promise.all(buscar.map(async ([lg, id, th, ta]) => {
       const c = this.jogos.get(id) || { em: 0, d: null };
       c.buscando = true; this.jogos.set(id, c);
       try {
         const d = await this.resumo(lg, id, th, ta);
-        if (d) { c.d = d; c.em = Date.now(); } else c.em = Date.now() - this.validade(c.d) + 60e3; // falhou: de novo em 1 min
+        if (d) { c.full = d._full || null; delete d._full; c.d = d; c.em = Date.now(); } else c.em = Date.now() - this.validade(c.d) + 60e3; // falhou: de novo em 1 min
       } catch (e) { c.em = Date.now() - this.validade(c.d) + 60e3; } finally { c.buscando = false; }
       if (c.d) out[id] = c.d;
     }));
+    if (comFull) for (const id of Object.keys(out)) { const c = this.jogos.get(id); if (c && c.full) out[id] = Object.assign({}, out[id], { full: c.full }); }
     // faxina: jogos não pedidos há 8 h e elencos velhos
     if (this.jogos.size > 400) for (const [k, c] of this.jogos) if (agora - c.em > 8 * 3600e3) this.jogos.delete(k);
     if (this.elencos.size > 600) for (const [k, c] of this.elencos) if (agora - c.em > ELENCO_MS) this.elencos.delete(k);
@@ -119,7 +126,10 @@ export class Escalador {
       const jog = (ro.roster || []).filter((x) => x && x.athlete && x.athlete.id).map((x) => {
         const f = x.subbedInFor;
         const por = f ? String((f.athlete && f.athlete.id) || f.id || "") : "";
-        return { id: String(x.athlete.id), n: x.athlete.displayName || "", nc: x.athlete.shortName || x.athlete.displayName || "", pos: (x.position && x.position.abbreviation) || "", tit: !!x.starter, ent: !!x.subbedIn, por };
+        return { id: String(x.athlete.id), n: x.athlete.displayName || "", nc: x.athlete.shortName || x.athlete.displayName || "", pos: (x.position && x.position.abbreviation) || "", tit: !!x.starter, ent: trocou(x.subbedIn), por,
+          // para a aba Escalações (mesmo formato que o site monta do resumo da ESPN)
+          num: x.jersey || "", sai: trocou(x.subbedOut), ordem: Number(x.formationPlace) || 99,
+          g: estDe(x, "totalGoals"), a: estDe(x, "goalAssists"), am: estDe(x, "yellowCards"), vm: estDe(x, "redCards"), ch: estDe(x, "totalShots") };
       });
       const xi = jog.filter((j) => j.tit);
       if (xi.length >= 11) temXI = true;
@@ -127,6 +137,8 @@ export class Escalador {
     }
     const out = { st, temXI, em: Date.now() };
     if (!temXI) return out;
+    out._full = {};
+    for (const l of ["h", "a"]) if (lados[l]) out._full[l] = { form: lados[l].form, jog: lados[l].jog.map(({ id, n, nc, num, pos, tit, ent, sai, ordem, g, a, am, vm, ch }) => ({ id, n, nc, num, pos, tit, ent, sai, ordem, g, a, am, vm, ch })) };
     const tit = await this.titulares();
     for (const l of ["h", "a"]) {
       const L = lados[l];
