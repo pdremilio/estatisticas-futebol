@@ -11,10 +11,12 @@
  * - Em segundo plano, o "Coletor365" guarda minuto a minuto os ataques e passes do 365Scores (GET /h365).
  * - GET /fins: jogos encerrados nas últimas 12 h (placar final), vistos pela 5Dollar e pelo 365Scores. O site fecha
  *   com eles os jogos que a foto do robô ainda dá como rolando (sem pedir nada à ESPN).
+ * - GET /esc: escalações resumidas para os avisos (time titular/mesclado/reserva, substituições) — escalacoes.js.
  * - /push/*: notificações com o site fechado (push.js). Enquanto algum jogo favoritado por alguém está rolando, o
  *   servidor busca sozinho de 8 em 8 s e avisa cada lance na hora.
  */
 import { Avisador } from "./push.js";
+import { Escalador } from "./escalacoes.js";
 const API = "https://api.5dollarfootballapi.com/v1/";
 const INTERVALO = 8000;          // ms entre uma busca e outra, por página (1 página = 7,5 pedidos/min; limite da conta: 10,
                                  // e o robô do GitHub, com jogo ao vivo, usa só a sobra: 1 pedido a cada 75 s)
@@ -365,6 +367,12 @@ export class Coletor365 {
   constructor(state) { this.state = state; this.hist = new Map(); this.vistos = new Map(); this.vivos = []; this.erro = ""; this.em = 0; }
   async fetch(req) {
     const url = new URL(req.url);
+    if (url.pathname === "/esc") {
+      // escalações resumidas (escalacoes.js): fica neste objeto para não pesar na busca de 8 em 8 s do ao vivo
+      if (!this.esc) this.esc = new Escalador();
+      const d = await this.esc.rota(url).catch(() => ({}));
+      return new Response(JSON.stringify({ ok: 1, jogos: d }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (url.pathname === "/c365") { await this.coletar().catch((e) => { this.erro = String(e && e.message || e); }); return new Response("ok"); }
     const json = (o, seg = 30) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${seg}` } });
     // o objeto pode ser reiniciado pela Cloudflare entre um minuto e outro: a lista dos jogos rolando fica guardada
@@ -519,8 +527,12 @@ export default {
       const jogos = (Array.isArray(b.jogos) ? b.jogos : []).concat(Array.isArray(a) ? a : []);
       return new Response(JSON.stringify({ ok: 1, jogos }), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=30", ...h } });
     }
-    if (url.pathname === "/h365") {
+    if (url.pathname === "/esc") {
       const obj = env.C365.get(env.C365.idFromName("unico"));
+      const r = await obj.fetch("https://interno/esc" + url.search);
+      return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
+    }
+    if (url.pathname === "/h365") {
       const r = await obj.fetch("https://interno/h365" + url.search);
       return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h } });
     }
