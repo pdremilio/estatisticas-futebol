@@ -291,6 +291,21 @@
     if (!prep) return null;
     return prep.partidas.find((p) => String(p.i) === String(id)) || null;
   }
+  // colocação do time na lista de jogos (na liga do jogo; em copa, na liga nacional do time quando o site tem)
+  const posMemo = new WeakMap();
+  function posLista(code, tid) {
+    const comp = DADOS.competicoes[code];
+    if (!comp || !tid) return "";
+    const c = comp.copa ? ligaDoTime(String(tid)) : code;
+    if (!c || !preps[c]) return "";
+    let m = posMemo.get(preps[c]);
+    if (!m) { m = new Map(); posMemo.set(preps[c], m); }
+    if (!m.has(String(tid))) { let r = null; try { r = posicaoNaTabela(c, tid); } catch (e) { r = null; } m.set(String(tid), r); }
+    const r = m.get(String(tid));
+    if (!r || !r.pos) return "";
+    const onde = (comp.copa ? nomeComp(c) : nomeComp(code)) + (r.grupo ? " · " + r.grupo : "");
+    return `<small class="pos-tab" title="${h(r.pos + "º na " + onde + (r.pts != null ? " · " + r.pts + " pts" : ""))}">${r.pos}º</small>`;
+  }
   function posicaoNaTabela(code, tid) {
     const comp = DADOS.competicoes[code];
     const tabs = (comp.classificacao || []).filter((t) => t.tipo === "TOTAL");
@@ -2242,18 +2257,112 @@
     fav: { ic: "⭐", nome: "Favorito forte" }, fraco: { ic: "📉", nome: "Time em má fase" }, fase: { ic: "🔥", nome: "Time em boa fase" },
     final: { ic: "⏰", nome: "Gols no fim" }, casa: { ic: "🏠", nome: "Forte em casa" }, fora: { ic: "✈️", nome: "Fraco fora" }, branco: { ic: "🚫", nome: "Passa em branco" },
     ht: { ic: "⏱️", nome: "Gol no 1º tempo" }, esc: { ic: "🚩", nome: "Muitos escanteios" }, odds: { ic: "🔎", nome: "Entendendo as odds" },
+    titular: { ic: "✅", nome: "Time titular" }, mesclado: { ic: "🧩", nome: "Time mesclado" }, reserva: { ic: "🔄", nome: "Time reserva" },
+    goleiro: { ic: "🧤", nome: "Goleiro titular fora" }, artilheiro: { ic: "👟", nome: "Artilheiro fora" },
+    tudo: { ic: "🚀", nome: "Tudo ou nada" }, casinha: { ic: "🧱", nome: "Fechou a casinha" },
   };
+  // ---------- escalações nos avisos (servidor /esc, que resume a escalação da ESPN para todo mundo):
+  //   antes do jogo: time titular, mesclado ou reserva (comparando com quem começou os últimos 5), goleiro e artilheiro fora;
+  //   com a bola rolando: o sentido das substituições (perdendo e mais ofensivo = tudo ou nada; ganhando e mais defensivo = fechou a casinha)
+  const ESC_URL = PUSH_BASE() ? PUSH_BASE() + "/esc" : "";
+  function PUSH_BASE() { return String(((window.SB_CONFIG || {}).aoVivo5d) || "").replace(/\/+$/, ""); }
+  const escInfo = new Map(), escPedido = new Map();
+  const ESC_ANTES = 75 * 60e3, ESC_W = { D: 1, M: 2, AM: 2.5, A: 3 };
+  const ESC_GRUPO = { G: "goleiro", D: "defensor", M: "meia", AM: "meia ofensivo", A: "atacante" };
+  let escBuscando = false;
+  function jogosParaEscalacao() {
+    const agora = Date.now(), out = [];
+    for (const x of todasPartidas()) {
+      const p = x.p, comp = DADOS.competicoes[x.code] || {};
+      if (!comp.espn || !p.h || !p.a) continue;
+      const vivo = aoVivo(p), t = Date.parse(p.d);
+      if (!vivo && !((p.s === "SCHEDULED" || p.s === "TIMED") && t - agora <= ESC_ANTES && t - agora > -30 * 60e3)) continue;
+      const k = x.code + ":" + p.i, info = escInfo.get(k);
+      const cada = !info || !info.temXI ? 150e3 : vivo || info.st === "in" ? 95e3 : 600e3;
+      if (agora - (escPedido.get(k) || 0) >= cada) out.push({ k, ped: `${comp.espn}:${p.i}:${p.h}:${p.a}`, id: String(p.i), code: x.code });
+    }
+    return out;
+  }
+  async function buscarEscalacoes() {
+    if (!ESC_URL || escBuscando || document.visibilityState === "hidden") return;
+    const lista = jogosParaEscalacao();
+    if (!lista.length) return;
+    escBuscando = true;
+    let mudou = false;
+    try {
+      for (let i = 0; i < lista.length && i < 72; i += 24) {
+        const lote = lista.slice(i, i + 24);
+        const r = await fetch(`${ESC_URL}?j=${encodeURIComponent(lote.map((x) => x.ped).join(","))}`, { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+        if (!r || !r.jogos) break;
+        for (const x of lote) {
+          const d = r.jogos[x.id];
+          if (!d) continue; // o servidor ainda não buscou este: vai no próximo pedido
+          escPedido.set(x.k, Date.now());
+          const antes = escInfo.get(x.k);
+          if (!antes || JSON.stringify(antes) !== JSON.stringify(d)) { escInfo.set(x.k, d); mudou = true; }
+        }
+      }
+    } finally { escBuscando = false; }
+    if (mudou) aoVivoAtualizado();
+  }
+  setTimeout(buscarEscalacoes, 3000);
+  setInterval(buscarEscalacoes, 45e3);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") buscarEscalacoes(); });
+  function avisosEsc(code, p) {
+    const e = escInfo.get(code + ":" + p.i);
+    if (!e || !e.temXI) return [];
+    const out = [];
+    const add = (k, forca, txt, l, soAba) => out.push({ k, ic: AV_PRE[k].ic, nome: AV_PRE[k].nome, forca, txt, l, soAba: !!soAba, esc: 1 });
+    const ondeTxt = (o) => (o === "banco" ? "está no banco" : o === "entrou" ? "começou no banco e já entrou" : "está fora dos relacionados");
+    for (const l of ["h", "a"]) {
+      const d = e[l];
+      if (!d) continue;
+      const nome = nomeTime(l === "h" ? p.h : p.a);
+      if (d.base) {
+        const b = d.base;
+        const fora = (b.fora || []).filter((f) => f[0]).map((f) => `${f[0]} (${f[1] === "banco" ? "banco" : f[1] === "entrou" ? "entrou depois" : "fora"})`);
+        const txt = `${nome}: ${b.reg} dos 11 titulares começaram ao menos ${b.corte} dos últimos ${b.n} jogos${fora.length && b.est !== "titular" ? ` · ficaram fora do time: ${fora.join(", ")}` : fora.length ? ` · fora do time: ${fora.join(", ")}` : ""}`;
+        if (b.est === "reserva") add("reserva", 2.4, txt, l);
+        else if (b.est === "mesclado") add("mesclado", 2.2, txt, l);
+        else add("titular", 0.1, txt, l, true);
+      }
+      if (d.gk) add("goleiro", 2.0, `${nome}: ${d.gk.n}, que começou ${d.gk.t} dos últimos ${d.gk.de} jogos, ${ondeTxt(d.gk.onde)}`, l);
+      if (d.art) add("artilheiro", 1.9, `${nome}: ${d.art.n}, artilheiro do time na temporada (${d.art.g} gols), ${ondeTxt(d.art.onde)}`, l);
+      // ao vivo: soma do "peso ofensivo" de quem entrou menos o de quem saiu (defensor 1, meia 2, meia ofensivo 2,5, atacante 3)
+      if (aoVivo(p) && d.subs && d.subs.length && p.fh != null && p.fa != null) {
+        let saldo = 0;
+        const desc = [];
+        for (const [m, nIn, gIn, nOut, gOut] of d.subs) {
+          if (!ESC_W[gIn] || !ESC_W[gOut]) continue;
+          const dl = ESC_W[gIn] - ESC_W[gOut];
+          if (!dl) continue;
+          saldo += dl;
+          desc.push(`${m != null ? Math.floor(m) + "' " : ""}saiu ${ESC_GRUPO[gOut]} ${nOut}, entrou ${ESC_GRUPO[gIn]} ${nIn}`);
+        }
+        const gp = l === "h" ? p.fh : p.fa, gc = l === "h" ? p.fa : p.fh;
+        if (gp < gc && saldo >= 2) add("tudo", 2.6, `${nome} perdendo e mais ofensivo nas trocas: ${desc.join(" · ")}`, l);
+        else if (gp > gc && saldo <= -2) add("casinha", 2.5, `${nome} ganhando e mais defensivo nas trocas: ${desc.join(" · ")}`, l);
+      }
+    }
+    return out.sort((a, b) => b.forca - a.forca);
+  }
   const memoPre = new Map();
   // o pré-jogo vale antes e durante o jogo (no ao vivo ele ajuda a ler o que está acontecendo); some no fim
   const ST_PRE = ["SCHEDULED", "TIMED", "IN_PLAY", "PAUSED", "LIVE"];
   function avisosPre(code, p) {
     if (!p || !p.h || !p.a || !preps[code] || !ST_PRE.includes(p.s)) return [];
     const chave = code + ":" + p.i;
-    if (memoPre.has(chave)) return memoPre.get(chave);
+    if (memoPre.has(chave)) return comEsc(code, p, memoPre.get(chave));
     let r = [];
     try { r = calcAvisosPre(code, p); } catch (e) { r = []; }
     memoPre.set(chave, r);
-    return r;
+    return comEsc(code, p, r);
+  }
+  // os da escalação vêm na frente (e não entram no memo: mudam com a escalação, as trocas e o placar)
+  function comEsc(code, p, r) {
+    let e = [];
+    try { e = avisosEsc(code, p); } catch (x) { e = []; }
+    return e.length ? e.concat(r) : r;
   }
   function calcAvisosPre(code, p) {
     const { foto, proj } = projecaoDo(code, p);
@@ -2332,7 +2441,7 @@
   }
   // avisos na lista: os de cada time vão na linha do time (depois do nome); os do jogo (over, ambas marcam…) ficam à direita
   function marcasPre(code, p) {
-    const av = avisosPre(code, p);
+    const av = avisosPre(code, p).filter((a) => !a.soAba);
     const dicaDe = (lista) => h(lista.map((a) => `${a.ic} ${a.nome}: ${a.txt}`).join("\n"));
     // do time: vão todos; quando a linha aperta (jogo aberto, tela pequena) ajustarAvisos esconde os últimos e mostra o "+N"
     const doTime = (lista) => (lista.length ? `<span class="pre-av t" title="${dicaDe(lista)}" aria-label="${dicaDe(lista)}">${lista.map((a) => `<i>${a.ic}</i>`).join("")}<b hidden></b></span>` : "");
@@ -2346,8 +2455,20 @@
   // Avisos do time na lista: mostra todos quando cabem na linha; se apertar, troca os últimos por "+N",
   // medindo o nome de cada time (nome curto deixa espaço para mais ícones). Roda quando a lista muda ou a tela muda de tamanho.
   let ajAvPend = 0;
+  // a colocação na tabela (3º) só fica quando não corta o nome do time: em tela estreita ela sai primeiro
   function ajustarAvisos() {
     ajAvPend = 0;
+    const pos = [...document.querySelectorAll(".equipes .pos-tab")];
+    pos.forEach((e) => { if (e.hidden) e.hidden = false; });
+    encaixarIcones();
+    let tirou = false;
+    for (const e of pos) {
+      const nome = e.parentElement.querySelector(":scope > span:not([class])");
+      if (nome && nome.scrollWidth > nome.clientWidth + 1) { e.hidden = true; tirou = true; }
+    }
+    if (tirou) encaixarIcones();
+  }
+  function encaixarIcones() {
     for (const t of document.querySelectorAll(".equipes .pre-av.t, .pv-time .pre-av.t")) {
       const linha = t.parentElement, nome = linha.querySelector(":scope > span:not([class]), :scope > b");
       const ic = [...t.querySelectorAll("i")], mais = t.querySelector("b");
@@ -2471,7 +2592,8 @@
       ${nAv ? `<div class="pre-times">${doTime("h")}${doTime("a")}</div>` : `<p class="sub">${jH < MIN_J_PRE || jA < MIN_J_PRE ? `Poucos jogos nesta competição para avisos confiáveis (${h(nomeTime(p.h))}: ${jH}, ${h(nomeTime(p.a))}: ${jA}; o mínimo é ${MIN_J_PRE} de cada).` : "Nada fora do comum nos números dos times."}</p>`}
       ${doJogo.length ? `<section class="pre-col pre-geral"><h4><span>O jogo</span><small>vale para os dois times</small></h4><div class="pre-grade">${doJogo.map(card).join("")}</div></section>` : ""}
       ${odds}
-      <p class="sub nota">Cada aviso só aparece quando os dois times têm pelo menos ${MIN_J_PRE} jogos na competição. Os números são da temporada; a forma, dos últimos jogos. Use como referência, não como garantia.</p>
+      <p class="sub nota">Cada aviso só aparece quando os dois times têm pelo menos ${MIN_J_PRE} jogos na competição. Os números são da temporada; a forma, dos últimos jogos. Use como referência, não como garantia.
+        Escalação: os avisos de time titular, mesclado ou reserva aparecem quando sai a escalação oficial (cerca de 1 hora antes) e comparam os 11 com quem começou os últimos 5 jogos. Com a bola rolando, as substituições mostram se o time ficou mais ofensivo (🚀) ou mais defensivo (🧱).</p>
     </div>`;
   }
   const PINO_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z" fill="currentColor"/></svg>';
@@ -2502,8 +2624,8 @@
       <span class="quando">${vivo && p.vv && p.vv.min ? `<span>${hora(p.d)}</span><b class="vivo-min">${h(p.vv.min)}</b>${(() => { const al = alertaPressao(p); return al ? `<i class="alerta-lista n${al.nivel} av-${al.tipo} ${al.l === "h" ? "c" : "f"}" title="${h(AV[al.tipo].nome)}: ${h(al.txt.replace(/<br>.*$/, "").replace(/<[^>]+>/g, ""))}">${al.ic}</i>` : ""; })()}` : aguarda ? `<span>${hora(p.d)}</span><b class="aguarda" title="Aguardando o resultado final">aguard.</b>` : `<span>${DIA_CURTO(p.d)}</span><b>${hora(p.d)}</b>`}</span>
       <span class="situacao">${ROT_STATUS(p)}</span>
       <span class="equipes">${mp.g}
-        <span class="${vH ? "venc" : perdeu(vH, vA)}">${escudo(p.h)}<span>${h(nomeTime(p.h))}</span>${marcaVermelho(p, "h")}${marcaFav(p.h)}${mp.h}</span>
-        <span class="${vA ? "venc" : perdeu(vA, vH)}">${escudo(p.a)}<span>${h(nomeTime(p.a))}</span>${marcaVermelho(p, "a")}${marcaFav(p.a)}${mp.a}</span>
+        <span class="${vH ? "venc" : perdeu(vH, vA)}">${escudo(p.h)}<span>${h(nomeTime(p.h))}</span>${posLista(code, p.h)}${marcaVermelho(p, "h")}${marcaFav(p.h)}${mp.h}</span>
+        <span class="${vA ? "venc" : perdeu(vA, vH)}">${escudo(p.a)}<span>${h(nomeTime(p.a))}</span>${posLista(code, p.a)}${marcaVermelho(p, "a")}${marcaFav(p.a)}${mp.a}</span>
       </span>
       <span class="chance" title="Chance de vitória do mandante, empate e visitante">${chance}</span>
       <span class="odds" title="Odd justa: 1 ÷ chance calculada. Não é a odd da casa de apostas.">${oddH ? `<span>${oddH}</span><span>${oddA}</span>` : ""}</span>
@@ -4366,12 +4488,12 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-11-1",
+    v: "2026-12-13-1",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["🔄", "Escalações nos avisos", "quando sai a escalação, o site avisa se o time vem titular, mesclado ou reserva, e se o goleiro titular ou o artilheiro ficaram de fora. Com a bola rolando, as trocas mostram quando um time foi para o tudo ou nada (🚀) ou fechou a casinha (🧱)."],
+      ["🔢", "Colocação na lista", "a posição de cada time na tabela aparece ao lado do nome, quando cabe na tela."],
       ["⭐", "Grupos de favoritos", "separe seus jogos favoritos em grupos (ex.: Favorito claro, Overs), cada um com a cor da estrela que você escolher. Um jogo pode ficar em mais de um grupo. Toque na estrela do jogo para criar o grupo e, no botão Favoritos da lista, filtre por grupo."],
-      ["🌍", "Duas ligas novas", "Süper Lig (Turquia) e A-League (Austrália), com estatísticas, odds, pré-jogo, ao vivo e notificações, igual às outras."],
-      ["🔔", "Notificações com o site fechado", "os lances dos seus jogos favoritos (⭐ no jogo, no time ou na liga) chegam no celular e no PC na hora, mesmo com o ScanBall fechado. Ligue em ⚙ Avisos e notificações."],
     ],
   };
   function mostrarNovidades(forcar) {
