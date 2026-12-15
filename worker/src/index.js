@@ -533,6 +533,7 @@ export default {
       return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
     }
     if (url.pathname === "/h365") {
+      const obj = env.C365.get(env.C365.idFromName("unico"));
       const r = await obj.fetch("https://interno/h365" + url.search);
       return new Response(r.body, { status: r.status, headers: { ...Object.fromEntries(r.headers), ...h } });
     }
