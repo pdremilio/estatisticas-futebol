@@ -1650,3 +1650,11 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 
 /* colocação do time na lista de jogos */
 .equipes > span > .pos-tab { flex: none; font-size: 10.5px; font-weight: 700; color: var(--tinta-3); background: var(--superficie-2); border-radius: 5px; padding: 1px 4px; line-height: 1.3; font-variant-numeric: tabular-nums; cursor: help; }
+
+/* aba Escalações: trocas do jogo no bloco "Ao vivo" */
+.esc-vivo { margin-bottom: 12px; }
+.esc-trocas { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.esc-trocas li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 5px 8px; border-radius: 8px; background: var(--superficie-2); }
+.esc-trocas .sai { color: var(--derrota); }
+.esc-trocas .ent { color: var(--vitoria, #30A46C); }
+.esc-trocas small { font-size: 10.5px; font-weight: 700; opacity: .8; }

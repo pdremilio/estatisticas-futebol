@@ -2338,18 +2338,34 @@
       .catch(deNovo);
   }
   // avisos da escalação no alto da aba Escalações
+  // dois blocos separados: o que as trocas dizem (só com a bola rolando) e o que a escalação inicial diz
+  const ESC_VIVO = new Set(["tudo", "casinha"]);
+  const ESC_SIGLA = { G: "GOL", D: "DEF", M: "MEI", AM: "MEI-OF", A: "ATA" };
   function blocoAvisosEsc(code, p) {
     const av = avisosEsc(code, p);
     const e = escInfo.get(code + ":" + p.i);
     if (!e || !e.temXI) return "";
     const card = (a) => `<div class="pre-card ${a.l === "h" ? "c" : "f"}"><span class="pre-ic" aria-hidden="true">${a.ic}</span><div><b>${h(a.nome)}</b><p>${h(a.txt)}</p></div></div>`;
-    const col = (l) => {
-      const tid = l === "h" ? p.h : p.a, lista = av.filter((x) => x.l === l);
-      return `<section class="pre-col ${l === "h" ? "c" : "f"}"><h4>${escudo(tid)}<span>${h(nomeTime(tid))}</span><small>${l === "h" ? "mandante" : "visitante"}</small></h4>
-        ${lista.map(card).join("") || `<p class="sub pre-nada">${e[l] && e[l].base ? "Nada a destacar." : "Sem os titulares dos últimos jogos para comparar."}</p>`}</section>`;
+    const cab = (l) => { const tid = l === "h" ? p.h : p.a; return `<h4>${escudo(tid)}<span>${h(nomeTime(tid))}</span><small>${l === "h" ? "mandante" : "visitante"}</small></h4>`; };
+    const vivo = aoVivo(p) || av.some((a) => ESC_VIVO.has(a.k));
+    let html = "";
+    if (vivo) {
+      const colV = (l) => {
+        const lista = av.filter((x) => x.l === l && ESC_VIVO.has(x.k)), subs = (e[l] && e[l].subs) || [];
+        const trocas = subs.length ? `<ul class="esc-trocas">${subs.map(([m, nIn, gIn, nOut, gOut]) => `<li><span class="sub">${m != null ? Math.floor(m) + "'" : ""}</span> <span class="sai">▼ ${h(nOut || "?")}${gOut ? ` <small>${ESC_SIGLA[gOut] || ""}</small>` : ""}</span> <span class="ent">▲ ${h(nIn)}${gIn ? ` <small>${ESC_SIGLA[gIn] || ""}</small>` : ""}</span></li>`).join("")}</ul>` : "";
+        const nada = subs.length ? "As trocas não mudaram o jeito do time." : "Ainda sem substituições.";
+        return `<section class="pre-col ${l === "h" ? "c" : "f"}">${cab(l)}${lista.map(card).join("") || `<p class="sub pre-nada">${nada}</p>`}${trocas}</section>`;
+      };
+      html += `<div class="pre-aba esc-avisos esc-vivo"><div class="pre-cab"><h3>Ao vivo · o que as trocas dizem</h3></div><div class="pre-times">${colV("h")}${colV("a")}</div>
+        <p class="sub nota">Cada troca vale pela posição de quem entra e de quem sai (defensor 1, meia 2, meia ofensivo 2,5, atacante 3). 🚀 Tudo ou nada: time perdendo que ficou pelo menos 2 pontos mais ofensivo. 🧱 Fechou a casinha: time ganhando que ficou pelo menos 2 pontos mais defensivo.</p></div>`;
+    }
+    const colP = (l) => {
+      const lista = av.filter((x) => x.l === l && !ESC_VIVO.has(x.k));
+      return `<section class="pre-col ${l === "h" ? "c" : "f"}">${cab(l)}${lista.map(card).join("") || `<p class="sub pre-nada">${e[l] && e[l].base ? "Nada a destacar." : "Sem os titulares dos últimos jogos para comparar."}</p>`}</section>`;
     };
-    return `<div class="pre-aba esc-avisos"><div class="pre-cab"><h3>O que a escalação diz</h3></div><div class="pre-times">${col("h")}${col("a")}</div>
-      <p class="sub nota">Compara os 11 com quem começou os últimos 10 jogos do time, somando todas as competições (✅ titular, 🧩 mesclado, 🔄 reserva) e mostra o goleiro titular (🧤) e o artilheiro da temporada (👟) fora do time. Com a bola rolando, as trocas mostram se o time ficou mais ofensivo (🚀 perdendo) ou mais defensivo (🧱 ganhando).</p></div>`;
+    html += `<div class="pre-aba esc-avisos"><div class="pre-cab"><h3>Antes do jogo · o que a escalação diz</h3></div><div class="pre-times">${colP("h")}${colP("a")}</div>
+      <p class="sub nota">Compara os 11 com quem começou os últimos 10 jogos do time, somando todas as competições (✅ titular, 🧩 mesclado, 🔄 reserva), e mostra o goleiro titular (🧤) e o artilheiro da temporada (👟) fora do time.</p></div>`;
+    return html;
   }
   function avisosEsc(code, p) {
     const e = escInfo.get(code + ":" + p.i);
