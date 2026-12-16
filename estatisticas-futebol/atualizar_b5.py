@@ -83,7 +83,8 @@ PARALELO = 6
 PASTA = os.path.dirname(os.path.abspath(__file__))
 ARQ_SAIDA = os.path.join(PASTA, "dados5.js")
 ARQ_CACHE = os.path.join(PASTA, "cache5.json")
-ARQ_TIT = os.path.join(PASTA, "titulares5.json")   # titulares das últimas 5 partidas de cada time (aba Escalações)
+ARQ_TIT = os.path.join(PASTA, "titulares5.json")   # titulares das últimas 10 partidas de cada time (aba Escalações; o nome ficou do tempo das 5)
+N_TIT = 10                                          # quantas partidas entram na conta de "titular"
 ARQ_ODDS = os.path.join(PASTA, "odds_casas.json")   # odds da média das casas (atualizar_odds.py)
 
 try:
@@ -420,7 +421,7 @@ def resumir_detalhe(r, p):
         elif tp == "penalty---scored" and "p" not in fl:
             fl = "p" + fl
         gl.append([base, lt, fl, tp == "own-goal"])
-    # titulares de cada lado (para "titular nas últimas 5" na aba Escalações)
+    # titulares de cada lado (para "titular nas últimas 10" na aba Escalações e os avisos de escalação)
     tit = {}
     for ro in r.get("rosters") or []:
         lt = "h" if ro.get("homeAway") == "home" else "a" if ro.get("homeAway") == "away" else lado.get(str((ro.get("team") or {}).get("id")))
@@ -448,7 +449,7 @@ def aplicar_detalhe(p, det):
         p["gl"] = conferido
 
 
-def ultimos_jogos(todas, n=5):
+def ultimos_jogos(todas, n=N_TIT):
     """time -> os n últimos jogos encerrados dele (mais recente primeiro)."""
     por_time = {}
     for code, lg, p in sorted(todas, key=lambda x: x[2]["d"], reverse=True):
@@ -463,7 +464,7 @@ def ultimos_jogos(todas, n=5):
 
 def baixar_detalhes(todas, cache, agora):
     """Busca o detalhe dos jogos encerrados que ainda não estão no cache (os mais recentes primeiro) e, depois,
-    rebaixa os 5 últimos jogos de cada time que estão no cache sem os titulares (guardados a partir da beta 6)."""
+    rebaixa os últimos jogos (N_TIT) de cada time que estão no cache sem os titulares (guardados a partir da beta 6)."""
     faltam = [(code, lg, p) for code, lg, p in todas
               if p["s"] == "FINISHED" and p["i"] not in cache and iso_para_dt(p["d"]) < agora - timedelta(hours=2)]
     faltam.sort(key=lambda x: x[2]["d"], reverse=True)
@@ -692,8 +693,9 @@ def ler_js(caminho):
 
 
 def gravar_titulares(todas, cache, agora):
-    """titulares5.json: para cada time, os 5 últimos jogos e, de cada jogador, em quais deles começou jogando
-    ("10110" = titular no 1º, 3º e 4º jogo, do mais recente para o mais antigo). O site só baixa ao abrir Escalações."""
+    """titulares5.json: para cada time, os N_TIT (10) últimos jogos, de todas as competições, e de cada jogador em quais
+    deles começou jogando ("10110..." = titular no 1º, 3º e 4º jogo, do mais recente para o mais antigo). Cada jogo
+    leva a data, o adversário, o lado e o código da competição. O site só baixa ao abrir Escalações."""
     saida = {}
     for tid, jogos in ultimos_jogos(todas).items():
         com = [(c, lg, p) for c, lg, p in jogos if (cache.get(p["i"]) or {}).get("tit")]
@@ -703,14 +705,14 @@ def gravar_titulares(todas, cache, agora):
         lista_j = []
         for k, (c, lg, p) in enumerate(com):
             lado = "h" if str(p["h"]) == tid else "a"
-            lista_j.append([p["d"][:10], str(p["a"] if lado == "h" else p["h"]), lado])
+            lista_j.append([p["d"][:10], str(p["a"] if lado == "h" else p["h"]), lado, c])
             for aid, nome, pos in cache[p["i"]]["tit"].get(lado) or []:
                 x = jog.setdefault(aid, [nome, pos, ["0"] * len(com)])
                 x[2][k] = "1"
         saida[tid] = {"j": lista_j, "p": {aid: [n, pos, "".join(m)] for aid, (n, pos, m) in jog.items()}}
     with open(ARQ_TIT, "w", encoding="utf-8") as f:
         json.dump({"gerado_em": iso_curto(agora), "times": saida}, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"Titulares das últimas 5: {len(saida)} times ({os.path.getsize(ARQ_TIT) / 1024:.0f} KB, baixado só na aba Escalações)")
+    print(f"Titulares das últimas {N_TIT}: {len(saida)} times ({os.path.getsize(ARQ_TIT) / 1024:.0f} KB, baixado só na aba Escalações)")
 
 
 def ler_cache():

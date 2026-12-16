@@ -1,9 +1,10 @@
 /* ScanBall · escalações resumidas (GET /esc)
  *
- * O site pede  /esc?j=liga:idJogo:idMandante:idVisitante,...  (até 24 jogos: os que começam em até 75 min e os
- * que estão rolando). O servidor busca o resumo do jogo na ESPN uma vez para todo mundo, guarda e devolve só o
+ * O site pede  /esc?j=liga:idJogo:idMandante:idVisitante[:ligaMandante:ligaVisitante],...  (até 24 jogos: os que
+ * começam em até 75 min e os que estão rolando). As ligas nacionais (opcionais) servem para o artilheiro contar a
+ * temporada toda (liga + a competição do jogo) e não só a copa. O servidor busca o resumo do jogo na ESPN uma vez para todo mundo, guarda e devolve só o
  * que os avisos usam (poucos KB em vez dos ~300 KB do resumo inteiro):
- *   - quantos dos 11 titulares começaram ao menos 3 dos últimos 5 jogos do time (titulares5.json do robô do site)
+ *   - quantos dos 11 titulares começaram ao menos 60% dos últimos 10 jogos do time (titulares5.json do robô do site)
  *     → time titular, mesclado ou reserva;
  *   - goleiro que mais começou nos últimos 5 e o artilheiro da temporada, quando ficam no banco ou fora;
  *   - substituições com o grupo de quem entra e de quem sai (goleiro, defensor, meia, meia ofensivo/ponta, atacante).
@@ -80,7 +81,8 @@ export class Escalador {
 
   async rota(url) {
     const pedidos = String(url.searchParams.get("j") || "").split(",").slice(0, MAX_JOGOS).map((s) => s.split(":"))
-      .filter((x) => x.length === 4 && /^[a-z0-9._-]+$/i.test(x[0]) && /^\d+$/.test(x[1]) && /^\d+$/.test(x[2]) && /^\d+$/.test(x[3]));
+      .filter((x) => (x.length === 4 || x.length === 6) && /^[a-z0-9._-]+$/i.test(x[0]) && /^\d+$/.test(x[1]) && /^\d+$/.test(x[2]) && /^\d+$/.test(x[3])
+        && (x.length === 4 || (/^[a-z0-9._-]*$/i.test(x[4]) && /^[a-z0-9._-]*$/i.test(x[5]))));
     const agora = Date.now(), out = {}, buscar = [];
     for (const x of pedidos) {
       const c = this.jogos.get(x[1]);
@@ -88,11 +90,11 @@ export class Escalador {
       else { if (c && c.d) out[x[1]] = c.d; if (buscar.length < MAX_NOVOS && !(c && c.buscando)) buscar.push(x); }
     }
     const comFull = url.searchParams.get("full") === "1";
-    await Promise.all(buscar.map(async ([lg, id, th, ta]) => {
+    await Promise.all(buscar.map(async ([lg, id, th, ta, ligH, ligA]) => {
       const c = this.jogos.get(id) || { em: 0, d: null };
       c.buscando = true; this.jogos.set(id, c);
       try {
-        const d = await this.resumo(lg, id, th, ta);
+        const d = await this.resumo(lg, id, th, ta, { h: ligH || "", a: ligA || "" });
         if (d) { c.full = d._full || null; delete d._full; c.d = d; c.em = Date.now(); } else c.em = Date.now() - this.validade(c.d) + 60e3; // falhou: de novo em 1 min
       } catch (e) { c.em = Date.now() - this.validade(c.d) + 60e3; } finally { c.buscando = false; }
       if (c.d) out[id] = c.d;
@@ -104,7 +106,7 @@ export class Escalador {
     return out;
   }
 
-  async resumo(lg, id, th, ta) {
+  async resumo(lg, id, th, ta, ligas = {}) {
     const r = await json(`${ESPN}${lg}/summary?event=${id}`);
     if (!r) return null;
     const comp = (r.header && r.header.competitions && r.header.competitions[0]) || {};
@@ -143,7 +145,10 @@ export class Escalador {
     for (const l of ["h", "a"]) {
       const L = lados[l];
       if (!L) continue;
-      const el = (await this.elenco(lg, L.tid)) || {};
+      // elenco da competição do jogo + o da liga nacional do time (gols somados: o artilheiro é o da temporada)
+      const el = Object.assign({}, (await this.elenco(lg, L.tid)) || {});
+      const outra = ligas[l] && ligas[l] !== lg ? await this.elenco(ligas[l], L.tid) : null;
+      if (outra) for (const [aid, v] of Object.entries(outra)) el[aid] = el[aid] ? Object.assign({}, el[aid], { g: el[aid].g + v.g, pos: el[aid].pos || v.pos }) : v;
       out[l] = this.analisar(L, el, tit && tit.times && tit.times[L.tid], trocas);
     }
     return out;

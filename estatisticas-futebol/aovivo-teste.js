@@ -531,7 +531,48 @@
     const se = (j && j.season) || {};
     return { em: Date.now(), jog, temporada: se.displayName || "", ano: se.year, tipo: se.type };
   }
-  // com a bola rolando, só quando a pessoa abre a aba Escalações (uma vez por time; o elenco fica guardado)
+  // ---------- números da temporada de cada jogador: SOMA de todas as competições do time que o site cobre
+  //   (liga, copas nacionais e continentais). A ESPN só dá o elenco por competição, então busca um por competição
+  //   (geralmente 2 a 4), uma vez por time e guardado por 6 h. Com a bola rolando, só com a aba Escalações aberta.
+  function competicoesDoTime(id, lgJogo) {
+    const out = lgJogo ? [lgJogo] : [];
+    const comps = (dados && dados.competicoes) || {};
+    for (const c of Object.values(comps)) {
+      if (!c || !c.espn || out.includes(c.espn)) continue;
+      if ((c.partidas || []).some((x) => !x.__ext && (String(x.h) === String(id) || String(x.a) === String(id)))) out.push(c.espn);
+    }
+    return out.slice(0, 6);
+  }
+  const SOMA = ["jg", "g", "a", "cg", "ch", "am", "vm", "df", "gs"];
+  // junta os elencos de cada competição; nome, número e posição vêm da competição do jogo
+  function somarElencos(partes, lgJogo) {
+    const jog = {};
+    const ordem = partes.slice().sort((x, y) => (x.lg === lgJogo ? -1 : y.lg === lgJogo ? 1 : 0));
+    for (const { lg, e } of ordem) for (const [id, st] of Object.entries(e.jog || {})) {
+      let t = jog[id];
+      if (!t) { t = jog[id] = { n: st.n, nc: st.nc, num: st.num, pos: st.pos, semEst: true, porLiga: {} }; for (const k of SOMA) t[k] = 0; }
+      for (const k of SOMA) t[k] += st[k] || 0;
+      if (!st.semEst) t.semEst = false;
+      t.porLiga[lg] = { jg: st.jg || 0, semEst: !!st.semEst };
+    }
+    const base = (ordem.find((x) => x.lg === lgJogo) || ordem[0] || {}).e || {};
+    return { em: Date.now(), jog, temporada: base.temporada || "", ano: base.ano, tipo: base.tipo,
+      fontes: partes.map(({ lg, e }) => ({ lg, ano: e.ano, tipo: e.tipo })), nComp: partes.length };
+  }
+  async function elencoDaLiga(lg, id) {
+    const chave = lg + ":" + id;
+    let e = elencos.get(chave);
+    if (e && e.jog && !e.buscando && Date.now() - e.em < ELENCO_VALIDADE) return e;
+    if (e && e.buscando) return null;
+    elencos.set(chave, Object.assign(e || {}, { buscando: true, em: Date.now() }));
+    const j = await buscarJSON(`${BASE}${lg}/teams/${id}/roster`);
+    // se a busca falhar, tenta de novo em 1 minuto (sem apagar o que já tinha)
+    e = j ? lerElenco(j) : Object.assign(e && e.jog ? e : { jog: {}, temporada: "" }, { em: Date.now() - ELENCO_VALIDADE + 60e3 });
+    e.buscando = false;
+    elencos.set(chave, e);
+    return e;
+  }
+  const somados = new Map(); // "idTime" -> { chave das partes, elenco somado } (o mesmo objeto enquanto nada muda: guarda os minutos)
   async function atualizarElencos(p) {
     if (!p.vv || !p.vv.espn || !p.vv.tid || (!espnPreJogo(p) && abaDoJogo() !== "escalacoes")) return false;
     const lg = p.vv.espn.lg;
@@ -539,28 +580,22 @@
     for (const l of ["h", "a"]) {
       const id = p.vv.tid[l];
       if (!id) continue;
-      const chave = lg + ":" + id;
-      let e = elencos.get(chave);
-      if (!e || Date.now() - e.em > ELENCO_VALIDADE) {
-        if (e && e.buscando) continue;
-        elencos.set(chave, Object.assign(e || {}, { buscando: true, em: Date.now() }));
-        const j = await buscarJSON(`${BASE}${lg}/teams/${id}/roster`);
-        // se a busca falhar, tenta de novo em 1 minuto (sem apagar o que já tinha)
-        e = j ? lerElenco(j) : Object.assign(e && e.jog ? e : { jog: {}, temporada: "" }, { em: Date.now() - ELENCO_VALIDADE + 60e3, buscando: false });
-        elencos.set(chave, e);
-        if (!j && p.vv.elenco && p.vv.elenco[l] && Object.keys(p.vv.elenco[l].jog || {}).length) continue;
-      }
-      // outra busca deste elenco ainda está no meio do caminho: espera ela terminar
-      if (!e || !e.jog) continue;
+      const ligas = competicoesDoTime(id, lg);
+      const partes = (await Promise.all(ligas.map(async (x) => ({ lg: x, e: await elencoDaLiga(x, id) })))).filter((x) => x.e && x.e.jog && Object.keys(x.e.jog).length);
+      // a competição do jogo ainda não chegou: espera (outra busca está no caminho)
+      if (!partes.some((x) => x.lg === lg)) continue;
+      const chave = partes.map((x) => x.lg + "@" + x.e.em).join("|");
+      let sm = somados.get(String(id));
+      if (!sm || sm.chave !== chave) { sm = { chave, e: somarElencos(partes, lg) }; somados.set(String(id), sm); }
       p.vv.elenco = p.vv.elenco || {};
-      const atual = p.vv.elenco[l];
-      if (atual !== e && !(atual && Object.keys(atual.jog || {}).length && !Object.keys(e.jog || {}).length)) { p.vv.elenco[l] = e; mudou = true; }
+      if (p.vv.elenco[l] !== sm.e) { p.vv.elenco[l] = sm.e; mudou = true; }
     }
     return mudou;
   }
 
-  // minutos jogados na temporada: a ESPN só dá por atleta (1 consulta cada), então só busca com a aba
-  // Escalações aberta, só para os relacionados do jogo (ou o elenco, antes de sair a escalação) e uma vez por sessão
+  // minutos jogados na temporada: a ESPN só dá por atleta e por competição (1 consulta cada), então só busca com a
+  // aba Escalações aberta, só para os relacionados do jogo (ou o elenco, antes de sair a escalação), só nas
+  // competições em que o jogador entrou em campo, e guarda o resultado de cada uma na sessão.
   const tiposCore = new Map(); // "liga:ano:tipo" -> número da fase na API "core" (1 = fase principal)
   function faseCore(lg, ano, tipo) {
     const k = lg + ":" + ano + ":" + tipo;
@@ -576,19 +611,28 @@
     })());
     return tiposCore.get(k);
   }
-  // min: undefined = ainda não buscou · null = buscando · número = minutos · -1 = a ESPN não tem esse número.
-  // Busca falhou (ESPN lenta ou limitando pedidos)? tenta de novo no próximo ciclo, até 3 vezes — antes, a falha
-  // virava "0 minutos" para sempre. Os relacionados do jogo são todos buscados (o "jogos" do elenco da ESPN às
-  // vezes vem atrasado ou vazio); antes da escalação, só quem tem jogos ou veio sem números no elenco.
+  // minutos de um atleta numa competição: número, -1 (a ESPN não tem) ou ausente (falhou: tenta de novo, até 3 vezes)
+  const minLiga = new Map(), minTent = new Map();
+  async function minutosNaLiga(f, id) {
+    const k = f.lg + ":" + f.ano + ":" + id;
+    if (minLiga.has(k)) return minLiga.get(k);
+    const n = await faseCore(f.lg, f.ano, f.tipo);
+    const j = await buscarJSON(`${CORE}${f.lg}/seasons/${f.ano}/types/${n}/athletes/${id}/statistics`);
+    if (!j) { const t = (minTent.get(k) || 0) + 1; minTent.set(k, t); if (t >= 3) { minLiga.set(k, -1); return -1; } return undefined; }
+    let m = null;
+    for (const c of (j.splits && j.splits.categories) || []) for (const x of c.stats || []) if (x.name === "minutes") m = Number(x.value) || 0;
+    minLiga.set(k, m != null ? m : -1);
+    return minLiga.get(k);
+  }
+  // min: undefined = ainda não buscou · null = buscando · número = minutos (soma das competições) · -1 = a ESPN não tem esse número
   const minBuscando = new Set();
   async function atualizarMinutos(p) {
     const aba = window.App && window.App.abaAberta && window.App.abaAberta();
     if (aba !== "escalacoes" || !p || !p.vv || !p.vv.elenco || !p.vv.espn) return false; // só com a aba aberta (também ao vivo)
-    const lg = p.vv.espn.lg;
     let mudou = false;
     for (const l of ["h", "a"]) {
       const e = p.vv.elenco[l];
-      if (!e || !e.ano || !e.jog) continue;
+      if (!e || !e.jog || !e.fontes) continue;
       const esc = p.vv.esc && p.vv.esc[l];
       const ids = (esc ? esc.jog.map((j) => String(j.id)) : Object.keys(e.jog)).filter((id) => e.jog[id] && e.jog[id].min === undefined);
       if (!ids.length) continue;
@@ -597,26 +641,27 @@
         const s = e.jog[id];
         if (esc || s.jg || s.semEst) { s.min = null; buscar.push(id); } else s.min = 0; // sem jogos na temporada
       }
-      if (buscar.length) {
-        const chave = lg + ":" + l + ":" + buscar[0];
-        if (minBuscando.has(chave)) continue;
-        minBuscando.add(chave);
-        try {
-          const n = await faseCore(lg, e.ano, e.tipo);
-          // de 4 em 4 (com um respiro), para a ESPN não recusar pedidos demais de uma vez
-          for (let i = 0; i < buscar.length; i += 4) {
-            await Promise.all(buscar.slice(i, i + 4).map(async (id) => {
-              const s = e.jog[id];
-              const j = await buscarJSON(`${CORE}${lg}/seasons/${e.ano}/types/${n}/athletes/${id}/statistics`);
-              if (!j) { s.tent = (s.tent || 0) + 1; s.min = s.tent >= 3 ? (s.jg ? -1 : 0) : undefined; return; }
-              let m = null;
-              for (const c of (j.splits && j.splits.categories) || []) for (const x of c.stats || []) if (x.name === "minutes") m = Number(x.value) || 0;
-              s.min = m != null ? m : s.jg ? -1 : 0;
-            }));
-            if (i + 4 < buscar.length) await new Promise((r) => setTimeout(r, 250));
-          }
-        } finally { minBuscando.delete(chave); }
-      }
+      if (!buscar.length) continue;
+      const chave = (p.vv.tid && p.vv.tid[l]) + ":" + buscar[0];
+      if (minBuscando.has(chave)) continue;
+      minBuscando.add(chave);
+      try {
+        // de 4 em 4 (com um respiro), para a ESPN não recusar pedidos demais de uma vez
+        for (let i = 0; i < buscar.length; i += 4) {
+          await Promise.all(buscar.slice(i, i + 4).map(async (id) => {
+            const s = e.jog[id];
+            // só as competições em que ele entrou em campo (ou em que a ESPN não mandou os números dele)
+            const fontes = e.fontes.filter((f) => { const q = s.porLiga && s.porLiga[f.lg]; return f.ano && q && (q.jg > 0 || q.semEst); });
+            if (!fontes.length) { s.min = s.jg ? -1 : 0; return; }
+            const ms = [];
+            for (const f of fontes) ms.push(await minutosNaLiga(f, id));
+            if (ms.some((m) => m === undefined)) { s.min = undefined; return; } // falhou: tenta no próximo ciclo
+            const ok = ms.filter((m) => m >= 0);
+            s.min = ok.length ? ok.reduce((a, b) => a + b, 0) : s.jg ? -1 : 0;
+          }));
+          if (i + 4 < buscar.length) await new Promise((r) => setTimeout(r, 250));
+        }
+      } finally { minBuscando.delete(chave); }
       mudou = true;
       redesenhar();
     }
@@ -1836,7 +1881,7 @@
     encerrados.set(k, prom);
     return prom;
   }
-  // aba Escalações em qualquer jogo: elenco da temporada (ESPN) + titulares das últimas 5 (robô do site)
+  // aba Escalações em qualquer jogo: elenco da temporada (ESPN, todas as competições) + titulares das últimas 10 (robô do site)
   let titulares = null;
   function carregarTitulares() {
     if (!titulares) titulares = fetch("titulares5.json?v=" + Math.floor(Date.now() / 600000), { cache: "default" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);

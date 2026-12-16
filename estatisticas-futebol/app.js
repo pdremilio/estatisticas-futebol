@@ -1309,7 +1309,7 @@
     };
     const cab = (l, tid) => `<div class="campo-cab ${l === "h" ? "c" : "f"}">${escudo(tid)}<b>${h(nomeTime(tid))}</b><span class="sub">${h((e[l] && e[l].form) || "")}${e[l] && e[l].prov ? " · provável" : ""}</span></div>`;
     return `<div class="campo-bloco">${cab("a", p.a)}<div class="campo">${metade("a")}<div class="campo-meio"></div>${metade("h")}</div>${cab("h", p.h)}
-      <p class="sub nota">Números de cada jogador na temporada desta competição: <b>G</b> gols · <b>A</b> assistências · <b>J</b> jogos. <span class="cj-num art">dourado</span> = artilheiro do time, <span class="cj-num gar">azul</span> = líder de assistências.</p></div>`;
+      <p class="sub nota">Números de cada jogador na temporada, somando todas as competições do time (liga, copas e continental): <b>G</b> gols · <b>A</b> assistências · <b>J</b> jogos. <span class="cj-num art">dourado</span> = artilheiro do time, <span class="cj-num gar">azul</span> = líder de assistências.</p></div>`;
   }
   // colunas da lista de jogadores (números na temporada); clicar no título ordena pela coluna
   const COLS_ESC = [
@@ -1317,7 +1317,7 @@
     ["cg", "CG", "Chutes no gol"], ["cart", "Cart.", "Cartões amarelos / vermelhos"],
   ];
   const ORD_ESC = [["pos", "Posição"], ["jg", "Jogos"], ["min", "Minutos"], ["t5", "Titular nas últ. 5"], ["g", "Gols"], ["a", "Assistências"], ["cg", "Chutes no gol"], ["cart", "Cartões"]];
-  // titular nas últimas 5 partidas (arquivo do robô, baixado só ao abrir a aba): "10110" -> 3
+  // titular nas últimas partidas (até 10, todas as competições; arquivo do robô, baixado só ao abrir a aba): "10110" -> 3
   const tit5De = (p, l, j) => { const t = p.vv && p.vv.tit5 && p.vv.tit5[l]; const x = t && j.id && t.p[String(j.id)]; return t ? (x ? x[2].split("").filter((c) => c === "1").length : 0) : null; };
   const nJogos5 = (p, l) => { const t = p.vv && p.vv.tit5 && p.vv.tit5[l]; return t ? t.j.length : 0; };
   // provável titular: o goleiro com mais minutos + os 10 jogadores de linha com mais minutos (enquanto os minutos
@@ -1394,6 +1394,7 @@
     const e = p.vv && p.vv.esc;
     const ele = p.vv && p.vv.elenco;
     const temporada = ele && (ele.h || ele.a) && (ele.h || ele.a).temporada;
+    const nComp = ele ? Math.max((ele.h && ele.h.nComp) || 0, (ele.a && ele.a.nComp) || 0) : 0;
     const avEsc = code ? blocoAvisosEsc(code, p) : "";
     if ((!e || (!e.h && !e.a)) && aoVivo(p)) {
       return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto">${ESC_URL && !(p.vv && p.vv.escServ === -1)
@@ -1404,11 +1405,11 @@
       const temElenco = ele && ((ele.h && Object.keys(ele.h.jog).length) || (ele.a && Object.keys(ele.a.jog).length));
       const t5 = p.vv && p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a);
       return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto"><strong>Escalações ainda não divulgadas</strong>Elas costumam sair cerca de 1 hora antes do jogo.${temElenco ? " Enquanto isso, veja os prováveis titulares e o elenco de cada time." : " Carregando os elencos…"}</div>
-        ${temElenco ? `${(() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}) — é uma estimativa, não a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada.</p>` : ""}</div>`;
+        ${temElenco ? `${(() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}) — é uma estimativa, não a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada, somando todas as competições do time.</p>` : ""}</div>`;
     }
     return `<div class="painel-corpo">${avisoFonte()}${avEsc}${campinho(p, e)}
       ${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div>
-      <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu).</p></div>`;
+      <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}, somando todas as competições do time${nComp > 1 ? ` (${nComp} competições)` : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu).</p></div>`;
   }
   // ---------- último lance (linha do card do painel) e textos do lance a lance
   const vistoRadar = {}; // jogo -> maior lance já mostrado (pisca só o que chegou agora)
@@ -2265,7 +2266,7 @@
     tudo: { ic: "🚀", nome: "Tudo ou nada" }, casinha: { ic: "🧱", nome: "Fechou a casinha" },
   };
   // ---------- escalações nos avisos (servidor /esc, que resume a escalação da ESPN para todo mundo):
-  //   antes do jogo: time titular, mesclado ou reserva (comparando com quem começou os últimos 5), goleiro e artilheiro fora;
+  //   antes do jogo: time titular, mesclado ou reserva (comparando com quem começou os últimos 10, de todas as competições), goleiro e artilheiro fora;
   //   com a bola rolando: o sentido das substituições (perdendo e mais ofensivo = tudo ou nada; ganhando e mais defensivo = fechou a casinha)
   const ESC_URL = PUSH_BASE() ? PUSH_BASE() + "/esc" : "";
   function PUSH_BASE() { return String(((window.SB_CONFIG || {}).aoVivo5d) || "").replace(/\/+$/, ""); }
@@ -2273,6 +2274,8 @@
   const ESC_ANTES = 75 * 60e3, ESC_W = { D: 1, M: 2, AM: 2.5, A: 3 };
   const ESC_GRUPO = { G: "goleiro", D: "defensor", M: "meia", AM: "meia ofensivo", A: "atacante" };
   let escBuscando = false;
+  const ligaEspn = (tid) => { const c = ligaDoTime(String(tid)); const comp = c && DADOS.competicoes[c]; return (comp && comp.espn) || ""; };
+  const pedidoEsc = (comp, p) => `${comp.espn}:${p.i}:${p.h}:${p.a}:${ligaEspn(p.h)}:${ligaEspn(p.a)}`;
   function jogosParaEscalacao() {
     const agora = Date.now(), out = [];
     for (const x of todasPartidas()) {
@@ -2282,7 +2285,7 @@
       if (!vivo && !((p.s === "SCHEDULED" || p.s === "TIMED") && t - agora <= ESC_ANTES && t - agora > -30 * 60e3)) continue;
       const k = x.code + ":" + p.i, info = escInfo.get(k);
       const cada = !info || !info.temXI ? 150e3 : vivo || info.st === "in" ? 95e3 : 600e3;
-      if (agora - (escPedido.get(k) || 0) >= cada) out.push({ k, ped: `${comp.espn}:${p.i}:${p.h}:${p.a}`, id: String(p.i), code: x.code });
+      if (agora - (escPedido.get(k) || 0) >= cada) out.push({ k, ped: pedidoEsc(comp, p), id: String(p.i), code: x.code });
     }
     return out;
   }
@@ -2321,7 +2324,7 @@
     if (Date.now() - (escCompPedido.get(k) || 0) < 60e3) return;
     escCompPedido.set(k, Date.now());
     const deNovo = () => escCompPedido.set(k, Date.now() - 45e3); // não veio: tenta de novo em 15 s
-    fetch(`${ESC_URL}?full=1&j=${encodeURIComponent(`${comp.espn}:${p.i}:${p.h}:${p.a}`)}`, { cache: "no-store" })
+    fetch(`${ESC_URL}?full=1&j=${encodeURIComponent(pedidoEsc(comp, p))}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((r) => {
         const d = r && r.jogos && r.jogos[String(p.i)];
@@ -2346,7 +2349,7 @@
         ${lista.map(card).join("") || `<p class="sub pre-nada">${e[l] && e[l].base ? "Nada a destacar." : "Sem os titulares dos últimos jogos para comparar."}</p>`}</section>`;
     };
     return `<div class="pre-aba esc-avisos"><div class="pre-cab"><h3>O que a escalação diz</h3></div><div class="pre-times">${col("h")}${col("a")}</div>
-      <p class="sub nota">Compara os 11 com quem começou os últimos 5 jogos do time (✅ titular, 🧩 mesclado, 🔄 reserva) e mostra o goleiro titular (🧤) e o artilheiro (👟) fora do time. Com a bola rolando, as trocas mostram se o time ficou mais ofensivo (🚀 perdendo) ou mais defensivo (🧱 ganhando).</p></div>`;
+      <p class="sub nota">Compara os 11 com quem começou os últimos 10 jogos do time, somando todas as competições (✅ titular, 🧩 mesclado, 🔄 reserva) e mostra o goleiro titular (🧤) e o artilheiro da temporada (👟) fora do time. Com a bola rolando, as trocas mostram se o time ficou mais ofensivo (🚀 perdendo) ou mais defensivo (🧱 ganhando).</p></div>`;
   }
   function avisosEsc(code, p) {
     const e = escInfo.get(code + ":" + p.i);
