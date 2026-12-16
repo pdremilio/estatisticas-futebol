@@ -44,6 +44,8 @@ jobs:
           curl -sfL "${{ steps.pages.outputs.base_url }}/cache5d.json" -o cache5d.json || rm -f cache5d.json
           curl -sfL "${{ steps.pages.outputs.base_url }}/extra5d.js" -o extra5d.js || rm -f extra5d.js
           curl -sfL "${{ steps.pages.outputs.base_url }}/odds_casas.json" -o odds_casas.json || rm -f odds_casas.json
+          # titulares das últimas 10 (aba Escalações e avisos de escalação): sem esta linha, o envio de código publicava o site sem ele
+          curl -sfL "${{ steps.pages.outputs.base_url }}/titulares5.json" -o titulares5.json || rm -f titulares5.json
 
       # Envio de código (push): pula a coleta de dados (ESPN, 5Dollar, odds) e publica o código novo com os dados que
       # já estavam no ar, em ~1 min. A coleta roda normalmente na próxima rodada do robô.
