@@ -498,6 +498,28 @@ def baixar_detalhes(todas, cache, agora):
 
 
 # ---------------------------------------------------------------- ESPN: classificação e artilharia
+# zonas da tabela (a ESPN manda em inglês, com uma cor por zona): vaga, repescagem, rebaixamento...
+ZONAS_PT = [
+    (r"round of 16", "Classifica direto às oitavas"), (r"playoffs? - seeded", "Repescagem (cabeça de chave)"),
+    (r"playoffs? - unseeded", "Repescagem"), (r"knockout.*playoff|playoff round", "Repescagem"),
+    (r"^eliminated", "Eliminado"), (r"relegation play", "Repescagem contra o rebaixamento"), (r"relegation", "Rebaixamento"),
+    (r"promotion play", "Repescagem de acesso"), (r"promotion", "Acesso"),
+    (r"champions league qualif", "Eliminatórias da Champions League"), (r"champions league", "Champions League"),
+    (r"europa league qualif", "Eliminatórias da Europa League"), (r"europa league", "Europa League"),
+    (r"conference league qualif", "Eliminatórias da Conference League"), (r"conference league", "Conference League"),
+    (r"libertadores.*(qualif|preliminar|prelim)", "Pré-Libertadores"), (r"libertadores", "Libertadores"),
+    (r"sudamericana", "Sul-Americana"), (r"afc champions league elite", "AFC Champions League Elite"), (r"afc champions", "AFC Champions League"),
+    (r"concacaf champions", "Concacaf Champions Cup"), (r"championship round|championship group", "Fase de campeão"),
+    (r"relegation round|relegation group", "Fase do rebaixamento"), (r"final series|finals?$", "Fase final"),
+    (r"quarter-?finals?", "Quartas de final"), (r"semi-?finals?", "Semifinal"), (r"knockout stage|next round|advance|qualif", "Classifica"),
+]
+def zona_pt(desc):
+    d = (desc or "").strip()
+    for padrao, pt in ZONAS_PT:
+        if re.search(padrao, d, re.I):
+            return pt
+    return d
+
 def baixar_classificacao(lg, times, copa):
     r = buscar(f"{ESPN_V2}{lg}/standings")
     if not r:
@@ -506,7 +528,7 @@ def baixar_classificacao(lg, times, copa):
     tabelas = []
     for g in grupos:
         entradas = ((g.get("standings") or {}).get("entries") or [])
-        linhas = []
+        linhas, zonas = [], []
         for e in entradas:
             t = e.get("team") or {}
             tid = str(t.get("id"))
@@ -518,11 +540,21 @@ def baixar_classificacao(lg, times, copa):
             linhas.append({"p": num("rank"), "t": tid, "j": num("gamesPlayed"), "v": num("wins"), "e": num("ties"),
                            "d": num("losses"), "gp": num("pointsFor"), "gc": num("pointsAgainst"),
                            "sg": num("pointDifferential"), "pts": num("points")})
+            nota = e.get("note") or {}
+            if nota.get("description"):
+                cor = "#" + str(nota.get("color") or "").lstrip("#")
+                z = [cor if re.fullmatch(r"#[0-9a-fA-F]{6}", cor) else "#9AA5B1", zona_pt(nota["description"])]
+                if z not in zonas:
+                    zonas.append(z)
+                linhas[-1]["z"] = zonas.index(z)
         linhas.sort(key=lambda x: (x["p"] is None, x["p"] or 0))
         if linhas:
             nome = g.get("name") or ""
-            tabelas.append({"fase": "LEAGUE_STAGE" if copa else "REGULAR_SEASON", "tipo": "TOTAL",
-                            "grupo": nome if len(grupos) > 1 else None, "tabela": linhas})
+            tb = {"fase": "LEAGUE_STAGE" if copa else "REGULAR_SEASON", "tipo": "TOTAL",
+                  "grupo": nome if len(grupos) > 1 else None, "tabela": linhas}
+            if zonas:
+                tb["zonas"] = zonas   # [[cor, descrição]]; cada linha leva "z" = índice da zona
+            tabelas.append(tb)
     return tabelas
 
 

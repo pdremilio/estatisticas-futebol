@@ -86,7 +86,7 @@ function parecido(a, b) {
   return (hits / Math.min(a.size, b.size) + Math.min(1, hits / Math.max(a.size, b.size))) / 2;
 }
 // melhor jogo da lista para o jogo do site j ({ko, h, a}); null se nenhum serve
-function parear(j, lista, ko, casa, fora) {
+export function parear(j, lista, ko, casa, fora) {
   const th = tokens(j.h), ta = tokens(j.a), quando = Date.parse(j.ko);
   let melhor = null, nota = 0;
   for (const g of lista) {

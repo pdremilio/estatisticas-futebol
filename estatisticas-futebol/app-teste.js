@@ -291,19 +291,19 @@
     if (!prep) return null;
     return prep.partidas.find((p) => String(p.i) === String(id)) || null;
   }
-  // colocação do time na lista de jogos (na liga do jogo; em copa, na liga nacional do time quando o site tem)
+  // colocação do time na lista de jogos: só nos jogos de liga (em copa não aparece)
   const posMemo = new WeakMap();
   function posLista(code, tid) {
     const comp = DADOS.competicoes[code];
-    if (!comp || !tid) return "";
-    const c = comp.copa ? ligaDoTime(String(tid)) : code;
+    if (!comp || !tid || comp.copa) return ""; // em copa não mostra (a colocação é só nos jogos da liga nacional)
+    const c = code;
     if (!c || !preps[c]) return "";
     let m = posMemo.get(preps[c]);
     if (!m) { m = new Map(); posMemo.set(preps[c], m); }
     if (!m.has(String(tid))) { let r = null; try { r = posicaoNaTabela(c, tid); } catch (e) { r = null; } m.set(String(tid), r); }
     const r = m.get(String(tid));
     if (!r || !r.pos) return "";
-    const onde = (comp.copa ? nomeComp(c) : nomeComp(code)) + (r.grupo ? " · " + r.grupo : "");
+    const onde = nomeComp(code) + (r.grupo ? " · " + r.grupo : "");
     return `<small class="pos-tab" title="${h(r.pos + "º na " + onde + (r.pts != null ? " · " + r.pts + " pts" : ""))}">${r.pos}º</small>`;
   }
   function posicaoNaTabela(code, tid) {
@@ -2868,7 +2868,8 @@
     else {
       const g = graficoPressao(pp, false);
       const semLances = !(pp.vv.pr && pp.vv.pr.ev && pp.vv.pr.ev.some((e) => e.k !== "gol" && e.k !== "amarelo" && e.k !== "vermelho" && e.k !== "sub"));
-      corpo = g ? g + (semLances && !pp.vv.d5 ? `<p class="sub mg-msg">Este jogo não tem narração: o gráfico mostra só gols e cartões.</p>` : "")
+      corpo = g ? g + (semLances && !pp.vv.d5 ? `<p class="sub mg-msg">Este jogo não tem narração: o gráfico mostra só gols e cartões.</p>`
+        : pp.vv.fonteLances === "365" ? `<p class="sub mg-msg">Lances do 365Scores: chutes, gols, cartões e substituições (sem escanteios).</p>` : "")
         : `<p class="sub mg-msg">Este jogo não tem os lances, então não dá para montar o gráfico.</p>`;
     }
     morfar(m.querySelector(".mg-corpo"), cab + corpo);
@@ -2946,41 +2947,54 @@
     const fim = jogos.filter(encerrada);
     const cont = [0, 0, 0, 0, 0, 0];
     for (const p of fim) cont[Math.min(5, p.fh + p.fa)]++;
-    const n = fim.length, max = Math.max(1, ...cont);
-    const linhas = cont.map((c, i) => `<div class="dist-linha"><span class="dist-rot">${i === 5 ? "5+" : i} ${i === 1 ? "gol" : "gols"}</span>
-      <div class="dist-trilho ${cls}"><span style="width:${(c / max) * 100}%"></span></div>
-      <span class="dist-val"><b>${n ? Math.round((100 * c) / n) : 0}%</b> <span class="sub">${c}</span></span></div>`).join("");
+    const n = fim.length;
+    const pct = (c) => (n ? Math.round((100 * c) / n) : 0);
+    const grafico = graficoColunas(cont.map((c, i) => ({ a: c, ia: `${pct(c)}%`, rot: `${i === 5 ? "5+" : i} ${i === 1 ? "gol" : "gols"}<small>${c} ${c === 1 ? "jogo" : "jogos"}</small>`,
+      dica: `${i === 5 ? "5 ou mais" : i} ${i === 1 ? "gol" : "gols"}: ${c} de ${n} jogos (${pct(c)}%)` })), cls, { min: 6 });
     const media = n ? fNum(fim.reduce((s, p) => s + p.fh + p.fa, 0) / n, 2) : "–";
     return `<div class="lateral">
       <div class="lateral-cab"><h3>${h(titulo)}</h3>${controleUltimos()}</div>
-      ${n ? `<div class="dist">${linhas}</div><p class="legenda-bolas"><span>${n} jogos · média de ${media} gols por jogo</span></p>` : `<p class="sub">Sem jogos encerrados antes desta partida.</p>`}
+      ${n ? `${grafico}<p class="legenda-bolas"><span>${n} jogos · média de ${media} gols por jogo</span></p>` : `<p class="sub">Sem jogos encerrados antes desta partida.</p>`}
     </div>`;
   }
 
   // ---------- painéis laterais com gráfico (no estilo do painel de Overs)
   const tituloLado = (lado, tid, txt) => `${txt} ${lado === "casa" ? "do mandante (casa)" : lado === "fora" ? "do visitante (fora)" : "de " + nomeTime(tid)}`;
-  // barras duplas: marcados (cor do time) e sofridos (cinza)
-  function barrasDuplas(rotulos, marc, sofr, cls) {
-    const max = Math.max(1, ...marc, ...sofr);
-    return `<div class="dist dist-dupla">${rotulos.map((rot, i) => `<div class="dist-linha">
-        <span class="dist-rot">${rot}</span>
-        <div class="dist-par"><div class="dist-trilho ${cls}"><span style="width:${(marc[i] / max) * 100}%"></span></div><div class="dist-trilho sofr"><span style="width:${(sofr[i] / max) * 100}%"></span></div></div>
-        <span class="dist-val"><b>${marc[i]}</b> <span class="sub">${sofr[i]}</span></span></div>`).join("")}</div>`;
+  // gráfico de colunas no estilo do Extras: a favor (cor do time) para cima, contra (cinza) para baixo, o número na
+  // ponta de cada barra e o nome da coluna embaixo. Coluna simples (só para cima) quando nenhuma tem "b".
+  //   cols: [{ a, b, ia, ib (texto do número, se não for o próprio valor), rot, dica, ir (abre um jogo), vazio }]
+  function graficoColunas(cols, cls, opt = {}) {
+    const duplo = cols.some((c) => c.b != null);
+    const max = Math.max(1, ...cols.map((c) => Math.max(c.a || 0, c.b || 0)));
+    const alt = duplo ? 74 : 80;
+    const comRot = cols.some((c) => c.rot);
+    const barra = (v, tipo, txt) => `<span class="ex-barra ${tipo}" style="height:${((v || 0) / max) * alt}%"><i>${txt}</i></span>`;
+    return `<div class="ex-grafico${duplo ? "" : " simples"}${comRot ? " com-rot" : ""}${opt.extra ? " " + opt.extra : ""}" style="--n:${Math.max(cols.length, opt.min || 5)}">${cols.map((c) => {
+      const tag = c.ir ? "button" : "div";
+      const at = c.ir ? ` type="button" data-ir="${h(c.ir)}"` : "";
+      const vaz = c.vazio;
+      return `<${tag} class="ex-col${vaz ? " vazio" : ""}${c.ir ? "" : " fixa"}"${at}${c.dica ? ` title="${h(c.dica)}" aria-label="${h(c.dica)}"` : ""}>
+        <span class="ex-cima">${vaz ? "" : barra(c.a, cls, c.ia != null ? c.ia : c.a)}</span>
+        ${duplo ? `<span class="ex-baixo">${vaz ? "" : barra(c.b, "sofr", c.ib != null ? c.ib : c.b)}</span>` : ""}
+        ${comRot ? `<span class="ex-rot">${c.rot || ""}</span>` : ""}</${tag}>`;
+    }).join("")}</div>`;
   }
   const legendaDupla = (cls, extra) => `<p class="legenda-bolas legenda-dupla"><span><i class="marcador ${cls}"></i>marcados</span><span><i class="marcador sofr"></i>sofridos</span>${extra ? `<span>${extra}</span>` : ""}</p>`;
   function painelPeriodos(tid, jogos, lado, cls) {
     const b = M.bucketDeJogos(jogos, tid);
     const corpo = b.jg ? (() => {
       const iM = b.pm.indexOf(Math.max(...b.pm)), iS = b.ps.indexOf(Math.max(...b.ps));
-      return barrasDuplas(PERIODOS, b.pm, b.ps, cls) + legendaDupla(cls, `mais marca: <b>${PERIODOS[iM]}</b> · mais sofre: <b>${PERIODOS[iS]}</b>`);
+      const cols = PERIODOS.map((rot, i) => ({ a: b.pm[i], b: b.ps[i], rot, dica: `${rot}: ${b.pm[i]} ${b.pm[i] === 1 ? "gol marcado" : "gols marcados"}, ${b.ps[i]} ${b.ps[i] === 1 ? "sofrido" : "sofridos"}` }));
+      return graficoColunas(cols, cls, { min: 6 }) + legendaDupla(cls, `mais marca: <b>${PERIODOS[iM]}</b> · mais sofre: <b>${PERIODOS[iS]}</b>`);
     })() : `<p class="sub">Ainda sem o minuto dos gols destes jogos.</p>`;
     return `<div class="lateral"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, "Gols por período"))}</h3>${controleUltimos()}</div>${corpo}</div>`;
   }
   function painelTipos(tid, jogos, lado, cls) {
     const b = M.bucketDeJogos(jogos, tid);
     const tipos = TIPOS_GOL.filter(([k]) => k !== "o");
-    const CURTO = { c: "Cabeça", e: "Escanteio", b: "Bola parada", f: "Falta direta", p: "Pênalti", k: "Contra-ataque", x: "Fora da área", r: "Cruzamento" };
-    const corpo = b.jg ? barrasDuplas(tipos.map(([k]) => CURTO[k]), tipos.map(([k]) => b.tm[k]), tipos.map(([k]) => b.ts[k]), cls)
+    const CURTO = { c: "Cabeça", e: "Escan&shy;teio", b: "Bola parada", f: "Falta direta", p: "Pênal&shy;ti", k: "Contra-&#8203;ataque", x: "Fora da área", r: "Cruza&shy;mento" };
+    const NOME = { c: "De cabeça", e: "Após escanteio", b: "Bola parada", f: "Falta direta", p: "Pênalti", k: "Contra-ataque", x: "De fora da área", r: "Após cruzamento" };
+    const corpo = b.jg ? graficoColunas(tipos.map(([k]) => ({ a: b.tm[k], b: b.ts[k], rot: CURTO[k], dica: `${NOME[k]}: ${b.tm[k]} marcados, ${b.ts[k]} sofridos` })), cls, { min: 8, extra: "tipos" })
       + legendaDupla(cls, `${b.tm.n} gols marcados e ${b.ts.n} sofridos nesses jogos`) : `<p class="sub">Ainda sem o detalhe dos gols destes jogos.</p>`;
     return `<div class="lateral lateral-tipos"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, "Tipos de gol"))}</h3>${controleUltimos()}</div>${corpo}</div>`;
   }
@@ -2999,20 +3013,17 @@
     };
     const itens = fim.map((p) => { const casa = String(p.h) === String(tid); return { p, casa, v: val(p, casa) }; });
     const com = itens.filter((x) => x.v);
-    const max = Math.max(1, ...com.map((x) => Math.max(x.v[0], x.v[1])));
     const colunas = itens.map(({ p, casa, v }) => {
       const adv = nomeTime(casa ? p.a : p.h), gm = casa ? p.fh : p.fa, gs = casa ? p.fa : p.fh;
       const dica = `${dataCurta(p.d)} ${casa ? "x" : "@"} ${adv} (${gm}-${gs})${v ? ` · ${rot.toLowerCase()}: ${v[0]} a favor, ${v[1]} contra` : " · sem estatísticas"}`;
-      return `<button type="button" class="ex-col${v ? "" : " vazio"}" data-ir="jogo/${code}/${p.i}" title="${h(dica)}" aria-label="${h(dica)}">
-        <span class="ex-cima"><span class="ex-barra ${cls}" style="height:${v ? (v[0] / max) * 82 : 0}%"></span>${v ? `<i>${v[0]}</i>` : ""}</span>
-        <span class="ex-baixo"><span class="ex-barra sofr" style="height:${v ? (v[1] / max) * 82 : 0}%"></span>${v ? `<i>${v[1]}</i>` : ""}</span></button>`;
-    }).join("");
+      return { a: v ? v[0] : 0, b: v ? v[1] : 0, vazio: !v, dica, ir: `jogo/${code}/${p.i}` };
+    });
     const med = (i) => (com.length ? fNum(com.reduce((s2, x) => s2 + x.v[i], 0) / com.length, 1) : "–");
     const medT = com.length ? fNum(com.reduce((s2, x) => s2 + x.v[0] + x.v[1], 0) / com.length, 1) : "–";
     const chips = `<div class="ex-chips" role="group" aria-label="Estatística do gráfico">${EX_LAT.map(([c, r]) => `<button type="button" class="chip" data-exlat="${c}" aria-pressed="${c === chave}">${r}</button>`).join("")}</div>`;
     return `<div class="lateral"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, rot))}</h3>${controleUltimos()}</div>
       ${chips}
-      ${fim.length ? `<div class="ex-grafico" style="--n:${Math.max(itens.length, 5)}">${colunas}</div>
+      ${fim.length ? `${graficoColunas(colunas, cls)}
         <div class="ex-medias"><span><small>A favor</small><b class="${cls}">${med(0)}</b></span><span><small>Contra</small><b>${med(1)}</b></span><span><small>No jogo</small><b>${medT}</b></span></div>
         ${legendaDupla(cls, `média por jogo · ${com.length} de ${fim.length} jogos com estatísticas · toque numa barra para abrir o jogo`).replace("marcados", "a favor").replace("sofridos", "contra")}`
         : `<p class="sub">Sem jogos encerrados antes desta partida.</p>`}
@@ -3186,6 +3197,9 @@
     const listaAbas = [...(comPre ? [["pre", "Pré-jogo"]] : []), ...ABAS_JOGO, ...(comEsc ? [["escalacoes", "Escalações"]] : []), ...(comVivo ? [["aovivo", vivo ? '<span class="vivo-min">Ao vivo</span>' : "Ao vivo"]] : [])];
     const chaveJogo = code + ":" + p.i;
     if (estado.abaDoJogo !== chaveJogo) { estado.abaDoJogo = chaveJogo; estado.abaManual = false; }
+    // a última aba escolhida vale para os próximos jogos (quem estuda os Overs abre o próximo jogo já nos Overs)
+    const abaFixa = ler("aba_jogo", "");
+    if (!estado.abaManual && abaFixa && listaAbas.some((a) => a[0] === abaFixa)) { estado.abaJogo = abaFixa; estado.abaManual = true; }
     let aba = listaAbas.some((a) => a[0] === estado.abaJogo) ? estado.abaJogo : "inteiro";
     // jogo rolando abre no Ao vivo (o Pré-jogo continua na primeira aba); antes do jogo, abre no Pré-jogo
     if (!estado.abaManual && vivo && temAoVivo(p)) { aba = "aovivo"; estado.abaAuto = chaveJogo; }
@@ -3374,11 +3388,11 @@
       ${tb.grupo ? `<h3 style="margin:8px 0 6px">${h(tb.grupo.replace("GROUP_", "Grupo "))}</h3>` : ""}
       <table class="dados"><thead><tr><th class="esq">#</th><th class="esq">Time</th><th>P</th><th>J</th><th>V</th><th>E</th><th>D</th>
         <th class="ocultar-celular">GP</th><th class="ocultar-celular">GC</th><th>SG</th><th class="esq ocultar-celular">Últimos 5</th></tr></thead>
-      <tbody>${tb.tabela.map((l) => `<tr class="clicavel ${clsTime(l.t)}" data-ir="time/${code}/${l.t}"><td class="esq"><span class="pos">${l.p}</span></td>
+      <tbody>${tb.tabela.map((l) => `<tr class="clicavel ${clsTime(l.t)}" data-ir="time/${code}/${l.t}"><td class="esq">${posZona(tb, l)}</td>
           <td class="esq"><span class="time-celula">${escudo(l.t)}<span>${h(nomeTime(l.t))}</span></span></td>
           <td class="forte">${l.pts}</td><td>${l.j}</td><td>${l.v}</td><td>${l.e}</td><td>${l.d}</td>
           <td class="ocultar-celular">${l.gp}</td><td class="ocultar-celular">${l.gc}</td><td>${l.sg > 0 ? "+" : ""}${l.sg}</td>
-          <td class="esq ocultar-celular">${forma(formaDe(l.t))}</td></tr>`).join("")}</tbody></table>`).join("")}</div></div>`;
+          <td class="esq ocultar-celular">${forma(formaDe(l.t))}</td></tr>`).join("")}</tbody></table>${legendaZonas(tb)}`).join("")}</div></div>`;
   }
 
   function itemJogoDoTime(code, p, tid) {
@@ -3398,6 +3412,17 @@
 
 
   // ------------------------------------------------------------ CLASSIFICAÇÃO
+  // zonas da tabela (vaga, repescagem, rebaixamento...), vindas da ESPN pelo robô: a posição ganha a cor da zona
+  // e uma legenda aparece embaixo da tabela. Só na tabela geral (casa/fora não têm zona).
+  const corZona = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "#9AA5B1");
+  function posZona(tb, l) {
+    const z = tb.zonas && l.z != null ? tb.zonas[l.z] : null;
+    return z ? `<span class="pos zona" style="--zc:${corZona(z[0])}" title="${h(z[1])}">${l.p}</span>` : `<span class="pos">${l.p}</span>`;
+  }
+  function legendaZonas(tb) {
+    if (!tb.zonas || !tb.zonas.length) return "";
+    return `<p class="legenda-zonas">${tb.zonas.map((z) => `<span><i style="background:${corZona(z[0])}"></i>${h(z[1])}</span>`).join("")}</p>`;
+  }
   function telaClassificacao(code) {
     code = comps.includes(code) ? code : estado.comp;
     estado.comp = code; guardar("comp", code);
@@ -3422,11 +3447,11 @@
         <thead><tr><th class="esq">#</th><th class="esq">Time</th><th>P</th><th>J</th><th>V</th><th>E</th><th>D</th>
           <th class="ocultar-celular">GP</th><th class="ocultar-celular">GC</th><th>SG</th><th class="esq ocultar-celular">Últimos 5</th></tr></thead>
         <tbody>${tb.tabela.map((l) => `<tr class="clicavel" data-ir="time/${code}/${l.t}">
-          <td class="esq"><span class="pos">${l.p}</span></td>
+          <td class="esq">${posZona(tb, l)}</td>
           <td class="esq"><span class="time-celula">${escudo(l.t)}<span>${h(nomeTime(l.t))}</span></span></td>
           <td class="forte">${l.pts}</td><td>${l.j}</td><td>${l.v}</td><td>${l.e}</td><td>${l.d}</td>
           <td class="ocultar-celular">${l.gp}</td><td class="ocultar-celular">${l.gc}</td><td>${l.sg > 0 ? "+" : ""}${l.sg}</td>
-          <td class="esq ocultar-celular">${forma(formaDe(l.t))}</td></tr>`).join("")}</tbody></table></div>`).join("");
+          <td class="esq ocultar-celular">${forma(formaDe(l.t))}</td></tr>`).join("")}</tbody></table></div>${legendaZonas(tb)}`).join("");
 
     app.innerHTML = `${chipsComp("classificacao", code)}${avisoIncompleto(code)}
       <section class="painel" style="margin-top:12px">
@@ -4397,7 +4422,7 @@
     if (alvo.id === "so-fav") { estado.soFavoritos = !estado.soFavoritos; manterRolagem(telaJogos); return; }
     if (ds.ultimos != null) { estado.ultimos = Number(ds.ultimos); manterRolagem(render); return; }
     if (ds.recorte) { estado.recorte = ds.recorte; manterRolagem(render); return; }
-    if (ds.abajogo) { estado.abaJogo = ds.abajogo; estado.abaManual = true; manterRolagem(render); return; }
+    if (ds.abajogo) { estado.abaJogo = ds.abajogo; estado.abaManual = true; guardar("aba_jogo", ds.abajogo); manterRolagem(render); return; }
     if (ds.voltar != null) { ir("jogos"); return; }
     if (ds.tabela) { estado.vistaTabela = ds.tabela; manterRolagem(render); return; }
     if (ds.fcomp) {
@@ -4547,12 +4572,12 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-13-1",
+    v: "2026-12-17-1",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["🔄", "Escalações nos avisos", "quando sai a escalação, o site avisa se o time vem titular, mesclado ou reserva, e se o goleiro titular ou o artilheiro ficaram de fora. Com a bola rolando, as trocas mostram quando um time foi para o tudo ou nada (🚀) ou fechou a casinha (🧱)."],
-      ["🔢", "Colocação na lista", "a posição de cada time na tabela aparece ao lado do nome, quando cabe na tela."],
-      ["⭐", "Grupos de favoritos", "separe seus jogos favoritos em grupos (ex.: Favorito claro, Overs), cada um com a cor da estrela que você escolher. Um jogo pode ficar em mais de um grupo. Toque na estrela do jogo para criar o grupo e, no botão Favoritos da lista, filtre por grupo."],
+      ["📊", "Gráficos no mesmo padrão", "tipos de gol, períodos dos gols e overs agora usam as colunas do Extras, com o número na ponta de cada barra."],
+      ["📌", "A aba fica onde você parou", "ao trocar de jogo, a página abre na mesma aba que você estava estudando (Overs, Jogo inteiro...)."],
+      ["📈", "Gráfico dos jogos passados", "jogos sem narração (ex.: Liga Saudita) agora mostram os chutes no gráfico de pressão, além de gols e cartões."],
     ],
   };
   function mostrarNovidades(forcar) {

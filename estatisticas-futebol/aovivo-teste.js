@@ -295,6 +295,10 @@
       if (k === "falta") { const fx = Number(pl.fieldPositionX); if (pl.fieldPositionX != null && !isNaN(fx) && 100 - fx >= 75) w = 1; }
       brutos.push({ s, l, k, w, j: j || "", x: extra, min: (c.time && c.time.displayValue) || "", seq: c.sequence });
     }
+    return pressaoDeBrutos(brutos, temLance, vv);
+  }
+  // monta o gráfico (minutos, pesos e marcas) a partir da lista de lances, venha da ESPN ou do 365Scores
+  function pressaoDeBrutos(brutos, temLance, vv) {
     const st = vv.st;
     if (!temLance && st !== "in" && st !== "post") return null;
     // acréscimos e prorrogação vistos (nos lances ou no relógio)
@@ -1690,6 +1694,26 @@
   // ---------- gráfico de um jogo que já acabou: narração da ESPN (buscada só quando alguém pede) + ataques e
   // ataques perigosos por minuto que o servidor do ScanBall registrou enquanto o jogo estava ao vivo
   const passados = new Map();
+  // jogo passado cuja narração (ESPN) não tem os chutes (ex.: Liga Saudita): os chutes, gols, cartões e trocas
+  // vêm do 365Scores, que o servidor acha pelo dia e pelos times, resume e guarda (cada jogo é buscado uma vez só)
+  const SO_CHUTE = { alvo: 1, fora: 1, bloq: 1, trave: 1 }; // chutes que não foram gol
+  async function lances365Encerrado(pp) {
+    const vv = pp.vv;
+    if (!WORKER5D) return false;
+    const temChutes = vv.pr && vv.pr.ev && vv.pr.ev.some((e) => SO_CHUTE[e.k]);
+    if (temChutes) return false;
+    const T = dados.times || {}, nome = (id) => (T[id] || {}).n || (T[id] || {}).c || "";
+    if (!nome(pp.h) || !nome(pp.a) || !pp.d) return false;
+    const j = await buscarJSON(`${WORKER5D}/g365?d=${encodeURIComponent(pp.d)}&h=${encodeURIComponent(nome(pp.h))}&a=${encodeURIComponent(nome(pp.a))}`);
+    if (!j || !j.ok || !Array.isArray(j.ev) || !j.ev.some((e) => SO_CHUTE[e[4]])) return false;
+    const brutos = j.ev.map(([per, b, ad, l, k, jog, sai]) => ({ s: { per, b, ad }, l, k, w: 0, j: jog || "", x: k === "sub" && sai ? "sai " + sai : "",
+      min: ad ? `${b}'+${ad}'` : `${b}'`, seq: 0 }));
+    const pr = pressaoDeBrutos(brutos, true, vv);
+    if (!pr) return false;
+    vv.pr = pr;
+    vv.fonteLances = "365";
+    return true;
+  }
   async function graficoPassado(code, p) {
     const comp = dados.competicoes[code] || {};
     const lg = comp.espn || ESPN[code];
@@ -1702,7 +1726,8 @@
     if (hist) aplicarHistorico(pp, hist);
     const h365 = await historico365Encerrado(pp).catch(() => false);
     pp.vv.st = "post";
-    pp.ok = !!(r || hist || h365);
+    const g365 = await lances365Encerrado(pp).catch(() => false);
+    pp.ok = !!(r || hist || h365 || g365);
     if (pp.ok) passados.set(k, pp);
     return pp;
   }

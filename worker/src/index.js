@@ -11,12 +11,14 @@
  * - Em segundo plano, o "Coletor365" guarda minuto a minuto os ataques e passes do 365Scores (GET /h365).
  * - GET /fins: jogos encerrados nas últimas 12 h (placar final), vistos pela 5Dollar e pelo 365Scores. O site fecha
  *   com eles os jogos que a foto do robô ainda dá como rolando (sem pedir nada à ESPN).
+ * - GET /g365: lances (chutes, gols, cartões, trocas) de um jogo encerrado pelo 365Scores — jogo365.js.
  * - GET /esc: escalações resumidas para os avisos (time titular/mesclado/reserva, substituições) — escalacoes.js.
  * - /push/*: notificações com o site fechado (push.js). Enquanto algum jogo favoritado por alguém está rolando, o
  *   servidor busca sozinho de 8 em 8 s e avisa cada lance na hora.
  */
 import { Avisador } from "./push.js";
 import { Escalador } from "./escalacoes.js";
+import { Jogos365 } from "./jogo365.js";
 const API = "https://api.5dollarfootballapi.com/v1/";
 const INTERVALO = 8000;          // ms entre uma busca e outra, por página (1 página = 7,5 pedidos/min; limite da conta: 10,
                                  // e o robô do GitHub, com jogo ao vivo, usa só a sobra: 1 pedido a cada 75 s)
@@ -373,6 +375,12 @@ export class Coletor365 {
       const d = await this.esc.rota(url).catch(() => ({}));
       return new Response(JSON.stringify({ ok: 1, jogos: d }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
+    if (url.pathname === "/g365") {
+      // lances de um jogo encerrado (gráfico dos jogos passados sem narração da ESPN) — jogo365.js
+      if (!this.g365) this.g365 = new Jogos365(this.state.storage);
+      const d = await this.g365.rota(url).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
+      return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (url.pathname === "/c365") { await this.coletar().catch((e) => { this.erro = String(e && e.message || e); }); return new Response("ok"); }
     const json = (o, seg = 30) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${seg}` } });
     // o objeto pode ser reiniciado pela Cloudflare entre um minuto e outro: a lista dos jogos rolando fica guardada
@@ -531,6 +539,11 @@ export default {
       const obj = env.C365.get(env.C365.idFromName("unico"));
       const r = await obj.fetch("https://interno/esc" + url.search);
       return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
+    }
+    if (url.pathname === "/g365") {
+      const obj = env.C365.get(env.C365.idFromName("unico"));
+      const r = await obj.fetch("https://interno/g365" + url.search);
+      return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=3600", ...h } });
     }
     if (url.pathname === "/h365") {
       const obj = env.C365.get(env.C365.idFromName("unico"));
