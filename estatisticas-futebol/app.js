@@ -232,7 +232,8 @@
   const aoVivo = (p) => ["IN_PLAY", "PAUSED", "LIVE"].includes(p.s);
 
   function chipsComp(rotaBase, atual, extra = "") {
-    return `<div class="chips" role="group" aria-label="Competição">${extra}${compsOrd().map((c) =>
+    const lista = rotaBase === "classificacao" ? compsOrd().filter((c) => !mataMata(c) || c === atual) : compsOrd();
+    return `<div class="chips" role="group" aria-label="Competição">${extra}${lista.map((c) =>
       `<button class="chip" type="button" data-ir="${rotaBase}/${c}" aria-pressed="${c === atual}">${seloComp(c)}${h(nomeComp(c))}</button>`).join("")}</div>`;
   }
 
@@ -306,7 +307,14 @@
     const onde = nomeComp(code) + (r.grupo ? " · " + r.grupo : "");
     return `<small class="pos-tab" title="${h(r.pos + "º na " + onde + (r.pts != null ? " · " + r.pts + " pts" : ""))}">${r.pos}º</small>`;
   }
+  // copa disputada só em mata-mata (Copa do Rei, Carabao, Copa do Brasil...): a ESPN não tem tabela, e uma tabela
+  // montada com os jogos não faria sentido — então não tem classificação nem colocação
+  function mataMata(code) {
+    const c = DADOS.competicoes[code];
+    return !!(c && c.copa && !(c.classificacao || []).some((t) => t.tabela && t.tabela.length));
+  }
   function posicaoNaTabela(code, tid) {
+    if (mataMata(code)) return null;
     const comp = DADOS.competicoes[code];
     const tabs = (comp.classificacao || []).filter((t) => t.tipo === "TOTAL");
     for (const t of tabs) {
@@ -3194,7 +3202,8 @@
 
     const comVivo = temAoVivo(p) || encerradoRecente(code, p), comEsc = temAoVivo(p) || podeEscalacoes(code, p);
     const comPre = temAbaPre(code, p);
-    const listaAbas = [...(comPre ? [["pre", "Pré-jogo"]] : []), ...ABAS_JOGO, ...(comEsc ? [["escalacoes", "Escalações"]] : []), ...(comVivo ? [["aovivo", vivo ? '<span class="vivo-min">Ao vivo</span>' : "Ao vivo"]] : [])];
+    const abasJogo = mataMata(code) ? ABAS_JOGO.map((a) => (a[0] === "tabela" ? ["tabela", "Artilharia"] : a)) : ABAS_JOGO;
+    const listaAbas = [...(comPre ? [["pre", "Pré-jogo"]] : []), ...abasJogo, ...(comEsc ? [["escalacoes", "Escalações"]] : []), ...(comVivo ? [["aovivo", vivo ? '<span class="vivo-min">Ao vivo</span>' : "Ao vivo"]] : [])];
     const chaveJogo = code + ":" + p.i;
     if (estado.abaDoJogo !== chaveJogo) { estado.abaDoJogo = chaveJogo; estado.abaManual = false; }
     // a última aba escolhida vale para os próximos jogos (quem estuda os Overs abre o próximo jogo já nos Overs)
@@ -3348,13 +3357,14 @@
   function abaClassificacao(code, p) {
     const comp = DADOS.competicoes[code];
     const prep = preps[code];
-    const art = estado.subClass === "art";
+    const soArt = mataMata(code);
+    const art = soArt || estado.subClass === "art";
     const alvo = [String(p.h), String(p.a)];
     const clsTime = (tid) => (String(tid) === String(p.h) ? "destaque-c" : String(tid) === String(p.a) ? "destaque-f" : "");
     const topo = `<div class="sub-abas">
-      <div class="alternar" role="group" aria-label="Mostrar">
+      ${soArt ? `<span class="sub">Copa em mata-mata: não tem classificação.</span>` : `<div class="alternar" role="group" aria-label="Mostrar">
         <button type="button" data-subclass="tabela" aria-pressed="${!art}">Classificação</button>
-        <button type="button" data-subclass="art" aria-pressed="${art}">Artilharia</button></div>
+        <button type="button" data-subclass="art" aria-pressed="${art}">Artilharia</button></div>`}
       ${!art ? `<div class="alternar" role="group" aria-label="Recorte da tabela">
         ${[["TOTAL", "Geral"], ["HOME", "Em casa"], ["AWAY", "Fora"]].map(([k, r]) => `<button type="button" data-tabela="${k}" aria-pressed="${estado.vistaTabela === k}">${r}</button>`).join("")}</div>` : ""}
       <span class="sub">${h(comp.nome || nomeComp(code))}</span></div>`;
@@ -3374,7 +3384,7 @@
     }
 
     const tipo = estado.vistaTabela;
-    let tabs = (comp.classificacao || []).filter((t) => t.tipo === tipo && t.tabela.length);
+    let tabs = (comp.classificacao || []).filter((t) => t.tipo === tipo && t.tabela.length).map((t) => (tipo === "TOTAL" ? aplicarZonasFixas(code, t) : t));
     if (!tabs.length) tabs = [{ tabela: M.tabela(prep, tipo) }];
     const comTimes = tabs.filter((t) => t.tabela.some((l) => alvo.includes(String(l.t))));
     const usar = comTimes.length ? comTimes : tabs;
@@ -3415,13 +3425,30 @@
   // zonas da tabela (vaga, repescagem, rebaixamento...), vindas da ESPN pelo robô: a posição ganha a cor da zona
   // e uma legenda aparece embaixo da tabela. Só na tabela geral (casa/fora não têm zona).
   const corZona = (c) => (/^#[0-9a-f]{6}$/i.test(c || "") ? c : "#9AA5B1");
+  // regra do campeonato quando a ESPN não manda as zonas (ex.: fim de temporada): [de, até, cor, nome];
+  // número negativo conta de baixo para cima (-4 = 4º pior). Só entra na tabela do tamanho esperado.
+  const ZONAS_FIXAS = {
+    BSA: { n: 20, z: [[1, 4, "#81D6AC", "Libertadores"], [5, 6, "#B5E7CE", "Pré-Libertadores"], [7, 12, "#B2BFD0", "Sul-Americana"], [-4, -1, "#FF7F84", "Rebaixamento"]] },
+    BSB: { n: 20, z: [[1, 4, "#81D6AC", "Acesso"], [-4, -1, "#FF7F84", "Rebaixamento"]] },
+    SPL: { n: 18, z: [[-3, -1, "#FF7F84", "Rebaixamento"]] },
+    AUS: { n: 12, z: [[1, 2, "#81D6AC", "Semifinal das finais"], [3, 6, "#B5E7CE", "Repescagem das finais"]] },
+    ARG: { n: 15, z: [[1, 8, "#81D6AC", "Mata-mata (oitavas)"]] },
+  };
+  function aplicarZonasFixas(code, tb) {
+    const r = ZONAS_FIXAS[code];
+    if (!r || tb.zonas || !tb.tabela || tb.tabela.length !== r.n) return tb;
+    const n = tb.tabela.length, zonas = r.z.map((z) => [z[2], z[3]]);
+    const pos = (x) => (x < 0 ? n + 1 + x : x);
+    const tabela = tb.tabela.map((l) => { const i = r.z.findIndex((z) => l.p >= pos(z[0]) && l.p <= pos(z[1])); return i >= 0 ? Object.assign({}, l, { z: i }) : l; });
+    return Object.assign({}, tb, { zonas, tabela, zonasFixas: true });
+  }
   function posZona(tb, l) {
     const z = tb.zonas && l.z != null ? tb.zonas[l.z] : null;
     return z ? `<span class="pos zona" style="--zc:${corZona(z[0])}" title="${h(z[1])}">${l.p}</span>` : `<span class="pos">${l.p}</span>`;
   }
   function legendaZonas(tb) {
     if (!tb.zonas || !tb.zonas.length) return "";
-    return `<p class="legenda-zonas">${tb.zonas.map((z) => `<span><i style="background:${corZona(z[0])}"></i>${h(z[1])}</span>`).join("")}</p>`;
+    return `<p class="legenda-zonas">${tb.zonas.map((z) => `<span><i style="background:${corZona(z[0])}"></i>${h(z[1])}</span>`).join("")}${tb.zonasFixas ? `<span class="sub">pela regra do campeonato</span>` : ""}</p>`;
   }
   function telaClassificacao(code) {
     code = comps.includes(code) ? code : estado.comp;
@@ -3429,7 +3456,13 @@
     const comp = DADOS.competicoes[code];
     const prep = preps[code];
     const tipo = estado.vistaTabela;
-    let tabelas = (comp.classificacao || []).filter((t) => t.tipo === tipo && t.tabela.length);
+    if (mataMata(code)) {
+      app.innerHTML = `${chipsComp("classificacao", code)}<section class="painel" style="margin-top:12px"><div class="painel-cab"><h2>${h(nomeComp(code))}</h2></div>
+        <div class="painel-corpo"><div class="vazio vazio-curto"><strong>Copa em mata-mata</strong>Esta competição não tem classificação: cada fase é decidida no confronto.
+        <p style="margin-top:10px"><button type="button" class="chip" data-ir="artilharia/${code}">Ver a artilharia</button></p></div></div></section>`;
+      return;
+    }
+    let tabelas = (comp.classificacao || []).filter((t) => t.tipo === tipo && t.tabela.length).map((t) => (tipo === "TOTAL" ? aplicarZonasFixas(code, t) : t));
     let origem = "api";
     if (!tabelas.length) {
       tabelas = [{ grupo: null, fase: null, tabela: M.tabela(prep, tipo) }];
