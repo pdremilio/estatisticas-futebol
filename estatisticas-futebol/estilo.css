@@ -1686,3 +1686,51 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .legenda-zonas { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 2px 4px; font-size: 12px; color: var(--tinta-2); }
 .legenda-zonas span { display: inline-flex; align-items: center; gap: 6px; }
 .legenda-zonas i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+
+/* ---------- Análise ScanBall */
+.analise .an-intro { margin: 2px 0 10px; }
+.an-selo-g { display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 3px; border-radius: 5px; background: var(--tinta); color: var(--superficie);
+  font-family: var(--fonte); font-size: 10px; font-weight: 800; letter-spacing: -.02em; vertical-align: 1px; }
+.an-metodos { margin-bottom: 8px; }
+.an-desc { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 12px; color: var(--tinta-2); font-size: 14px; }
+.an-oddmin { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.an-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.an-item { position: relative; border: 1px solid var(--linha); border-radius: var(--raio-p); padding: 10px 12px 10px 42px; background: var(--superficie); cursor: pointer; }
+.an-item:hover, .an-item:focus-visible { border-color: var(--tinta-3); }
+.an-pos { position: absolute; left: 10px; top: 11px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--superficie-2); color: var(--tinta-2); font-size: 12px; font-weight: 700; }
+.an-item:nth-child(-n+3) .an-pos { background: var(--tinta); color: var(--superficie); }
+.an-topo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.an-quando { font-size: 13px; min-width: 38px; }
+.an-quando .vivo-min { color: var(--derrota); }
+.an-topo .comp-sigla { width: 20px; height: 20px; }
+.an-jogo { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 230px; font-size: 15px; }
+.an-jogo b { font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.an-jogo > i { font-style: normal; color: var(--tinta-3); }
+.an-jogo .esc { width: 20px; height: 20px; }
+.an-placar { font-weight: 700; padding: 0 2px; white-space: nowrap; }
+.an-odd { font-size: 12.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--superficie-2); white-space: nowrap; }
+.an-nota { position: relative; display: inline-flex; align-items: center; flex: none; width: 58px; height: 22px; border-radius: 6px; background: var(--superficie-2); overflow: hidden; }
+.an-nota i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--vitoria) 38%, transparent); }
+.an-nota b { position: relative; width: 100%; text-align: center; font-size: 12.5px; }
+.an-tags { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.an-tags li { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 8px; border-radius: 6px; background: var(--superficie-2); color: var(--tinta-2); font-size: 12.5px; line-height: 1.35; }
+.an-tags li i { font-style: normal; flex: none; }
+.an-tags li.alerta { background: color-mix(in srgb, var(--derrota) 15%, transparent); color: var(--tinta); }
+.an-tags li.info { background: none; border: 1px dashed var(--linha); }
+.an-mais { margin: 10px 0 0; text-align: center; }
+.pre-av i.an-selo { background: var(--tinta); color: var(--superficie); font-family: var(--fonte); font-size: 9px; font-weight: 800; letter-spacing: -.02em; }
+.an-pre { margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--linha); border-radius: var(--raio-p); background: var(--superficie-2); }
+.an-pre .pre-cab { margin-bottom: 4px; }
+.an-pre .pre-cab h3 { display: flex; align-items: center; gap: 8px; }
+.an-pre-item { margin-top: 8px; }
+.an-pre-item h4 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 15px; }
+.an-pre-item h4 i { font-style: normal; }
+.an-pre-item h4 small { color: var(--tinta-3); font-weight: 500; font-size: 12.5px; }
+.an-pre .an-tags li { background: var(--superficie); }
+.an-pre-info { margin: 10px 0 0; }
+@media (max-width: 560px) {
+  .an-item { padding-left: 38px; }
+  .an-pos { left: 8px; }
+  .an-jogo { flex-basis: 100%; order: 3; font-size: 14px; }
+}
