@@ -2831,7 +2831,7 @@
     decisivos: "Conta só os pontos (sem saldo de gols nem confronto direto) e só entra nas últimas 5 rodadas. \"Pode\" quer dizer que a conta ainda permite, não que vai acontecer.",
     over: "Gol depois dos 75': porcentagem dos jogos de cada time que tiveram gol (de qualquer lado) depois dos 75 minutos. Over 2,5 e ambas marcam: temporada na competição.",
     back1: "Favorito pelas odds da bet365 (ou pela projeção do site, quando o jogo não tem odd). Jogo com a odd do favorito abaixo da mínima fica de fora. Marcou e sofreu no 1º tempo: no mando do jogo (em casa ou fora) quando o time tem pelo menos 5 jogos assim.",
-    fav2: "Para entrar ao vivo: back com o favorito empatando ou lay com ele perdendo, só se a zebra não estiver atacando (se a zebra cria chances, melhor ir para o gol). A lista mostra os jogos em que esse cenário tem mais cara de aparecer.",
+    fav2: "Fase: pontos nos últimos 5 jogos, em todas as competições, pesam na nota. Para entrar ao vivo: back com o favorito empatando ou lay com ele perdendo, só se a zebra não estiver atacando (se a zebra cria chances, melhor ir para o gol). A lista mostra os jogos em que esse cenário tem mais cara de aparecer.",
     lay10: "Chance do placar pela projeção do site, ajustada às odds da casa quando o jogo tem. Quanto mais tempo o jogo fica no 1x0, pior para quem fez o lay: veja quanto tempo o favorito costuma levar até o próximo gol.",
   };
   const AN_N = 8, AN_MAIS = 20;
@@ -2960,11 +2960,38 @@
     return { l, z: l === "h" ? "a" : "h", pf: Math.max(ph, pa), odd: o && o.c && o.f ? (l === "h" ? o.c : o.f) : null, fonte, temOdd: fonte !== "projeção do site" };
   }
 
+  // ---------- fase dos times: os últimos 5 jogos em todas as competições do site (o mais recente à direita)
+  let idxForma = null;
+  function formaRecente(tid) {
+    if (!idxForma) {
+      idxForma = new Map();
+      const agora = Date.now(), vistos = new Set();
+      for (const x of todasPartidas()) {
+        const p = x.p;
+        if (p.fh == null || p.fa == null || !encerrada(p) || Date.parse(p.d) > agora || vistos.has(p.i)) continue;
+        vistos.add(p.i);
+        for (const t of [String(p.h), String(p.a)]) { if (!idxForma.has(t)) idxForma.set(t, []); idxForma.get(t).push(p); }
+      }
+    }
+    const l = (idxForma.get(String(tid)) || []).slice(-5);
+    if (l.length < 3) return null;
+    let pts = 0, gm = 0, gs = 0, marcou = 0, seq = "";
+    for (const p of l) {
+      const casa = String(p.h) === String(tid), a = casa ? p.fh : p.fa, b = casa ? p.fa : p.fh;
+      gm += a; gs += b; if (a > 0) marcou++;
+      if (a > b) { pts += 3; seq += "V"; } else if (a === b) { pts += 1; seq += "E"; } else seq += "D";
+    }
+    return { n: l.length, pts, gm, gs, marcou, seq, f: pts / (3 * l.length) };
+  }
+  const txtForma = (nome, fo) => `${nome} ${fo.seq.split("").join(" ")} (${fo.pts} pts)`;
+
   // ---------- cada método: nota (0 a 100) e as etiquetas do "por quê"
   function analisarJogo(code, p) {
     const res = {};
     const nH = nomeTime(p.h), nA = nomeTime(p.a), nome = (l) => (l === "h" ? nH : nA);
     const rH = retaFinal(code, p.h), rA = retaFinal(code, p.a), reta = (l) => (l === "h" ? rH : rA);
+    const foH = formaRecente(p.h), foA = formaRecente(p.a), forma = (l) => (l === "h" ? foH : foA);
+    const tagFase = foH && foA ? ["📊", `fase (últimos 5, o mais recente à direita): ${txtForma(nH, foH)} · ${txtForma(nA, foA)}`] : null;
     // jogos decisivos
     if (rH || rA) {
       const fH = rH ? rH.forca : 0, fA = rA ? rA.forca : 0;
@@ -2984,6 +3011,7 @@
         }
         const R = (rH || rA).R;
         tags.push(["📅", R === 1 ? "última rodada" : `faltam ${R} rodadas, contando esta`]);
+        if (tagFase) tags.push(tagFase);
         res.decisivos = { nota, tags };
       }
     }
@@ -3010,6 +3038,11 @@
         let nota = (fv.pf >= 0.8 ? -6 : 0) + 100 * (0.45 * g75 + 0.25 * (ovH + ovA) / 2 + 0.15 * proj.ov[2] + 0.15 * (bH + bA) / 2);
         const tags = [["⏰", `gol depois dos 75' em ${anP(mH.g75)} dos jogos do ${nH} e ${anP(mA.g75)} do ${nA}`], ["📈", `over 2,5 em ${anP(ovH)} e ${anP(ovA)} dos jogos`], ["🥅", `ambas marcam em ${anP(bH)} e ${anP(bA)}`]];
         if (rH && rA && rH.forca >= 0.3 && rA.forca >= 0.3) { nota += 6; tags.push(["🔥", "os dois precisam do resultado: o jogo tende a se abrir no fim"]); }
+        if (foH && foA) { // fase: jogos recentes com muitos gols puxam a nota para cima
+          const gH = (foH.gm + foH.gs) / foH.n, gA = (foA.gm + foA.gs) / foA.n;
+          nota += 10 * an01(((gH + gA) / 2 - 2) / 1.6) - 3;
+          tags.push(["📊", `fase: ${fNum(gH, 1)} e ${fNum(gA, 1)} gols por jogo nos últimos 5 (somando os dois lados)`]);
+        }
         if (fv.pf >= 0.6) { const sp = F.g.spV + F.g.spE + F.g.spD; if (sp >= 3) tags.push(["↩️", `${nF} favorito: quando sofreu primeiro, não perdeu em ${anP((F.g.spV + F.g.spE) / sp)}`]); }
         if (infoLiga) tags.push(infoLiga);
         res.over = { nota: Math.min(100, nota), tags };
@@ -3028,9 +3061,10 @@
           ["⚽", `${nF} marcou no 1º tempo em ${anP(fm1)} dos jogos${F.lado ? " " + F.lado : ""} (${fNum(F.s.gm1 / F.s.j1, 1)} gol por jogo)`],
           ["🧱", `${nZ} sofreu gol no 1º tempo em ${anP(zs1)} dos jogos${Z.lado ? " " + Z.lado : ""}`]];
         if (motivo) tags.push(motivo);
+        if (forma(fv.l) && forma(fv.z)) { nota += 12 * (forma(fv.l).f - forma(fv.z).f); tags.push(tagFase); }
         if (tagEsc) { nota -= 15; tags.push(tagEsc); }
         if (infoLiga) tags.push(infoLiga);
-        res.back1 = comOdd({ nota: an01(nota / 100) * 100, tags });
+        res.back1 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l });
       }
     }
 
@@ -3046,9 +3080,10 @@
         tags.push(["🧱", `${nZ} não marcou em ${anP(zsm)} dos jogos${Z.lado ? " " + Z.lado : ""} (${fNum(zgm, 1)} gol por jogo)`]);
         if (Z.g.je >= 4) tags.push(["🎯", `${nZ} chuta ${fNum(Z.g.chF / Z.g.je, 1)} vezes por jogo`]);
         if (reac != null) tags.push(["↩️", `quando o ${nF} sofreu primeiro, não perdeu em ${anP(reac)} (${sp} jogos)`]);
+        if (forma(fv.l) && forma(fv.z)) { nota += 10 * (forma(fv.l).f - forma(fv.z).f); tags.push(tagFase); }
         if (tagEsc) { nota -= 10; tags.push(tagEsc); }
         if (infoLiga) tags.push(infoLiga);
-        res.fav2 = comOdd({ nota: an01(nota / 100) * 100, tags });
+        res.fav2 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l });
       }
     }
 
@@ -3066,12 +3101,15 @@
       const mF = minutosTime(F.src, F.tid), mZ = minutosTime(Z.src, Z.tid);
       const hist = mF && mZ ? (mF.fim10 + mZ.fim01) / 2 : null, held = mF && mF.abriu >= 4 ? mF.segurou : null;
       const pl = fv.l === "h" ? "1x0" : "0x1";
-      const nota = 100 * (0.4 * (1 - an01(p10 / 0.2)) + 0.25 * pZ + 0.15 * (hist != null ? 1 - an01(hist / 0.3) : 0.5) + 0.2 * (held != null ? 1 - held : 0.5));
+      let nota = 100 * (0.4 * (1 - an01(p10 / 0.2)) + 0.25 * pZ + 0.15 * (hist != null ? 1 - an01(hist / 0.3) : 0.5) + 0.2 * (held != null ? 1 - held : 0.5));
       const tags = [["🎯", `chance de terminar ${pl}: ${anP(p10)}${fv.temOdd ? " (ajustada às odds)" : ""}`], tagFav, ["🥅", `${nZ} marca: ${anP(pZ)}`], ["⚽", `${nF} faz 2 ou mais: ${anP(pF2)}`]];
       if (hist != null) tags.push(["📊", `vitória por 1 a 0 em ${anP(mF.fim10)} dos jogos do ${nF}; derrota por 1 a 0 em ${anP(mZ.fim01)} dos do ${nZ}`]);
       if (held != null) tags.push(["⏱️", `quando o ${nF} abriu o placar, ficou nisso até o fim em ${anP(held)} dos jogos${mF.ateProx != null ? `; nos outros, o próximo gol saiu em média ${Math.round(mF.ateProx)} min depois` : ""}`]);
+      const fz = forma(fv.z);
+      if (fz) { nota += 8 * (fz.marcou / fz.n - 0.5); tags.push(["🥅", `${nZ} marcou em ${fz.marcou} dos últimos ${fz.n} jogos`]); }
+      if (tagFase) tags.push(tagFase);
       if (infoLiga) tags.push(infoLiga);
-      res.lay10 = comOdd({ nota, tags });
+      res.lay10 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, pl });
     }
     return res;
   }
@@ -3081,6 +3119,7 @@
   function analiseDoDia(dia) {
     const m = memoAn.get(dia);
     if (m && Date.now() - m.t < 60e3) return m.r;
+    idxForma = null;
     const jogos = todasPartidas().filter((x) => x.dia === dia && x.p.h && x.p.a && ST_PRE.includes(x.p.s));
     const r = {};
     AN_METODOS.forEach(([id]) => (r[id] = []));
@@ -3096,7 +3135,128 @@
     }
     const out = { r, selos, n: jogos.length };
     memoAn.set(dia, { t: Date.now(), r: out });
+    if (dia === hoje() || dia === somarDias(hoje(), 1)) setTimeout(() => enviarAnalise(dia, out), 0);
     return out;
+  }
+  // ---------- arquivo da Análise (servidor do ScanBall): guarda as indicações de cada dia; o jogo que começa fica
+  // congelado com a indicação de antes do apito, para conferir o acerto (✅/❌) depois
+  const anEnvio = {};
+  function enviarAnalise(dia, A) {
+    if (!PUSH_BASE()) return;
+    const agora = Date.now(), jogos = {}, m = {};
+    for (const [id] of AN_METODOS) {
+      m[id] = A.r[id].map((x, i) => [x, i]).filter(([x]) => Date.parse(x.p.d) > agora && !aoVivo(x.p) && !encerrada(x.p)).slice(0, 12).map(([x, i]) => {
+        const k = x.code + ":" + x.p.i;
+        jogos[k] = { c: x.code, i: String(x.p.i), d: x.p.d, h: String(x.p.h), a: String(x.p.a) };
+        return { k, pos: i + 1, nota: Math.round(x.nota), odd: x.odd, fl: x.fl, pl: x.pl, tags: x.tags };
+      });
+    }
+    if (!Object.keys(jogos).length) return;
+    const corpo = JSON.stringify({ dia, jogos, m }), ult = anEnvio[dia];
+    if (ult && (ult.corpo === corpo || agora - ult.t < 10 * 60e3)) return;
+    anEnvio[dia] = { corpo, t: agora };
+    fetch(PUSH_BASE() + "/an", { method: "POST", headers: { "Content-Type": "application/json" }, body: corpo }).catch(() => {});
+  }
+  const anSalvo = new Map(); // dia -> { t, st: "carregando" | "ok" | "erro", an }
+  function salvoDoDia(dia) {
+    const c = anSalvo.get(dia);
+    if (!PUSH_BASE()) return { st: "erro", an: null };
+    const ttl = dia < hoje() ? 30 * 60e3 : 2 * 60e3;
+    if (c && (c.st === "carregando" || Date.now() - c.t < ttl)) return c;
+    const novo = { t: Date.now(), st: "carregando", an: c ? c.an : null };
+    anSalvo.set(dia, novo);
+    fetch(PUSH_BASE() + "/an?d=" + dia).then((r) => r.json()).then((j) => {
+      anSalvo.set(dia, { t: Date.now(), st: "ok", an: (j && j.an) || null });
+    }).catch(() => anSalvo.set(dia, { t: Date.now(), st: "erro", an: novo.an })).finally(redesenharAnalise);
+    return novo;
+  }
+  function redesenharAnalise() {
+    if (!/^#analise/.test(location.hash)) return;
+    const y = window.scrollY;
+    telaAnalise();
+    window.scrollTo(0, y);
+  }
+  // lista do dia num método: indicações guardadas dos jogos que já começaram (congeladas) + as de agora para os
+  // jogos que ainda não começaram
+  function listaDoDia(dia, met) {
+    const A = analiseDoDia(dia), S = salvoDoDia(dia).an, agora = Date.now();
+    const out = [], vistos = new Set();
+    for (const x of (S && S.m && S.m[met]) || []) {
+      const j = S.jogos && S.jogos[x.k];
+      if (!j) continue;
+      const p = acharPartida(j.c, j.i);
+      const comecou = Date.parse(j.d) <= agora || (p && (aoVivo(p) || encerrada(p)));
+      if (!comecou) continue;
+      vistos.add(x.k);
+      out.push({ code: j.c, p: p || { i: j.i, d: j.d, h: j.h, a: j.a, s: "?" }, nota: x.nota, tags: x.tags || [], odd: x.odd, fl: x.fl, pl: x.pl, salvo: true });
+    }
+    for (const x of A.r[met]) {
+      const k = x.code + ":" + x.p.i;
+      if (vistos.has(k)) continue;
+      if (S && (aoVivo(x.p) || Date.parse(x.p.d) <= agora)) continue; // já começou e não estava entre os guardados
+      out.push(x);
+    }
+    return out.sort((a, b) => b.nota - a.nota);
+  }
+  // acertou o método? (só com o jogo encerrado)
+  function resultadoAn(met, x) {
+    const p = x.p;
+    if (!p || p.fh == null || !encerrada(p)) return aoVivo(p) ? { ok: null, ic: "⏳", txt: "rolando agora" } : null;
+    const placar = `${p.fh}x${p.fa}`;
+    if (met === "over") {
+      if (!Array.isArray(p.gl)) return { ok: null, ic: "", txt: `terminou ${placar}` };
+      const fim = p.gl.filter((g) => g[0] > 75).map((g) => Math.round(g[0]) + "'");
+      return fim.length ? { ok: true, txt: `gol depois dos 75' (${fim.join(", ")}) · ${placar}` } : { ok: false, txt: `sem gol depois dos 75' · ${placar}` };
+    }
+    if ((met === "back1" || met === "fav2") && x.fl && p.hh != null) {
+      const g1 = x.fl === "h" ? p.hh : p.ha, g2 = (x.fl === "h" ? p.fh : p.fa) - g1, nf = nomeTime(x.fl === "h" ? p.h : p.a);
+      if (met === "back1") return g1 > 0 ? { ok: true, txt: `${nf} marcou no 1º tempo (${p.hh}x${p.ha} no intervalo)` } : { ok: false, txt: `${nf} não marcou no 1º tempo (${p.hh}x${p.ha} no intervalo)` };
+      return g2 > 0 ? { ok: true, txt: `${nf} marcou no 2º tempo · ${placar}` } : { ok: false, txt: `${nf} não marcou no 2º tempo · ${placar}` };
+    }
+    if (met === "lay10" && x.pl) {
+      const alvo = x.pl === "1x0" ? [1, 0] : [0, 1];
+      return p.fh === alvo[0] && p.fa === alvo[1] ? { ok: false, txt: `terminou ${placar}: deu o placar do lay` } : { ok: true, txt: `terminou ${placar}` };
+    }
+    return { ok: null, ic: "", txt: `terminou ${placar}` };
+  }
+  // desempenho dos métodos: últimos 7 e 30 dias guardados (busca no servidor a cada 10 min)
+  let anDesemp = { t: 0, st: "", dias: null };
+  function desempenhoAn() {
+    if (!PUSH_BASE()) return null;
+    if (anDesemp.st !== "carregando" && Date.now() - anDesemp.t > 10 * 60e3) {
+      anDesemp = { t: Date.now(), st: "carregando", dias: anDesemp.dias };
+      fetch(`${PUSH_BASE()}/an?de=${somarDias(hoje(), -30)}&ate=${hoje()}`).then((r) => r.json())
+        .then((j) => { anDesemp = { t: Date.now(), st: "ok", dias: (j && j.dias) || {} }; })
+        .catch(() => { anDesemp = { t: Date.now(), st: "erro", dias: anDesemp.dias }; }).finally(redesenharAnalise);
+    }
+    if (!anDesemp.dias) return null;
+    const lim7 = somarDias(hoje(), -7), conta = {};
+    for (const [id] of AN_METODOS) conta[id] = { d7: [0, 0], d30: [0, 0], alta: [0, 0] };
+    let primeiro = null;
+    for (const [dia, S] of Object.entries(anDesemp.dias)) {
+      if (!S || !S.m) continue;
+      primeiro = !primeiro || dia < primeiro ? dia : primeiro;
+      for (const [id] of AN_METODOS) for (const x of S.m[id] || []) {
+        const j = S.jogos && S.jogos[x.k], p = j && acharPartida(j.c, j.i);
+        if (!p || (x.pos || 99) > AN_N) continue; // conta só o que aparecia entre os 8 primeiros
+        const r = resultadoAn(id, { p, fl: x.fl, pl: x.pl });
+        if (!r || r.ok == null) continue;
+        const i = r.ok ? 0 : 1;
+        conta[id].d30[i]++;
+        if (dia > lim7) conta[id].d7[i]++;
+        if (x.nota >= 70) conta[id].alta[i]++;
+      }
+    }
+    return { conta, primeiro };
+  }
+  function painelDesempenho() {
+    const D = desempenhoAn();
+    if (!D) return anDesemp.st === "carregando" ? `<p class="sub an-desemp-vazio">Carregando o desempenho dos métodos…</p>` : "";
+    const cel = ([a, e]) => (a + e ? `<td><b>${Math.round((100 * a) / (a + e))}%</b><small>${a}✅ ${e}❌</small></td>` : `<td class="sub">–</td>`);
+    const linhas = AN_METODOS.filter(([id]) => id !== "decisivos").map(([id, ic, nome]) => `<tr><td class="esq"><i>${ic}</i> ${h(nome)}</td>${cel(D.conta[id].d7)}${cel(D.conta[id].d30)}${cel(D.conta[id].alta)}</tr>`).join("");
+    return `<details class="an-desemp"${ler("an_desemp", false) ? " open" : ""}><summary>📈 Desempenho dos métodos${D.primeiro ? ` <span class="sub">desde ${D.primeiro.split("-").reverse().slice(0, 2).join("/")}</span>` : ""}</summary>
+      <table class="dados an-desemp-tab"><thead><tr><th class="esq">Método</th><th>7 dias</th><th>30 dias</th><th title="Só os jogos com nota 70 ou mais (30 dias)">Nota 70+</th></tr></thead><tbody>${linhas}</tbody></table>
+      <p class="sub nota">Conta os 8 primeiros de cada método por dia, com o jogo encerrado. Acerto: <b>Over limite</b> = gol depois dos 75'; <b>Back favorito 1º tempo</b> = favorito marcou no 1º tempo; <b>Favorito no 2º tempo</b> = favorito marcou no 2º tempo; <b>Lay 1x0/0x1</b> = o jogo não terminou no placar mínimo do favorito. Jogos decisivos não têm acerto/erro (é um aviso de importância).</p></details>`;
   }
   function seloAnalise(code, p) {
     if (!p || !p.h || !p.a || !ST_PRE.includes(p.s)) return null;
@@ -3107,41 +3267,53 @@
   function tagsAn(tags) {
     return `<ul class="an-tags">${tags.map(([ic, t, cls]) => `<li${cls ? ` class="${cls}"` : ""}><i aria-hidden="true">${ic}</i><span>${h(t)}</span></li>`).join("")}</ul>`;
   }
-  function itemAnalise(x, i) {
-    const p = x.p, vivo = aoVivo(p);
-    const quando = vivo ? `<b class="vivo-min">${h((p.vv && p.vv.min) || "ao vivo")}</b>` : `<b>${hora(p.d)}</b>`;
-    const meio = vivo && p.fh != null ? `<span class="an-placar">${p.fh} × ${p.fa}</span>` : `<i>×</i>`;
-    return `<li class="an-item" data-ir="jogo/${x.code}/${p.i}" role="link" tabindex="0">
+  function itemAnalise(x, i, met) {
+    const p = x.p, vivo = aoVivo(p), fim = encerrada(p) && p.fh != null;
+    const quando = vivo ? `<b class="vivo-min">${h((p.vv && p.vv.min) || "ao vivo")}</b>` : fim ? `<b>Fim</b>` : `<b>${hora(p.d)}</b>`;
+    const meio = (vivo || fim) && p.fh != null ? `<span class="an-placar">${p.fh} × ${p.fa}</span>` : `<i>×</i>`;
+    const r = resultadoAn(met, x);
+    const marca = r && r.ok != null ? `<span class="an-res ${r.ok ? "ok" : "err"}" title="${r.ok ? "Acertou o método" : "Errou o método"}">${r.ok ? "✅" : "❌"}</span>` : "";
+    const linhaRes = r && r.txt ? `<p class="an-res-txt ${r.ok === true ? "ok" : r.ok === false ? "err" : ""}">${r.ic != null && r.ok == null ? r.ic + " " : ""}${h(r.txt)}</p>` : "";
+    return `<li class="an-item${r && r.ok != null ? (r.ok ? " acertou" : " errou") : ""}" data-ir="jogo/${x.code}/${p.i}" role="link" tabindex="0">${marca}
       <span class="an-pos">${i + 1}</span>
       <div class="an-topo"><span class="an-quando">${quando}</span>${seloComp(x.code)}
         <span class="an-jogo">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${meio}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span>
         ${x.odd ? `<span class="an-odd" title="Odd do favorito (${h(x.fonte)})">odd ${fNum(x.odd, 2)}</span>` : ""}
         <span class="an-nota" title="Nota do jogo neste método (0 a 100)"><i style="width:${Math.round(x.nota)}%"></i><b>${Math.round(x.nota)}</b></span></div>
-      ${tagsAn(x.tags)}</li>`;
+      ${linhaRes}${tagsAn(x.tags)}</li>`;
   }
   function telaAnalise() {
-    const base = hoje(), amanha = somarDias(base, 1);
-    if (estado.anDia !== base && estado.anDia !== amanha) estado.anDia = base;
-    const A = analiseDoDia(estado.anDia);
+    const base = hoje(), amanha = somarDias(base, 1), ontem = somarDias(base, -1);
+    if (![ontem, base, amanha].includes(estado.anDia)) estado.anDia = base;
+    const A = analiseDoDia(estado.anDia), sal = salvoDoDia(estado.anDia);
     const met = AN_METODOS.find((m) => m[0] === estado.anMetodo) || AN_METODOS[0];
-    const lista = A.r[met[0]], n = estado.anMais ? AN_MAIS : AN_N;
+    const listas = {};
+    for (const [id] of AN_METODOS) listas[id] = listaDoDia(estado.anDia, id);
+    const lista = listas[met[0]], n = estado.anMais ? AN_MAIS : AN_N;
+    const passado = estado.anDia === ontem;
+    const fins = lista.slice(0, n).map((x) => resultadoAn(met[0], x)).filter((r) => r && r.ok != null);
+    const placarDia = fins.length ? `<span class="an-placar-dia">${fins.filter((r) => r.ok).length} ✅ · ${fins.filter((r) => !r.ok).length} ❌</span>` : "";
     const oddBt = (v) => `<button type="button" data-anodd="${v}" aria-pressed="${Math.abs(estado.anOddMin - v) < 1e-9}">${fNum(v, 2)}</button>`;
-    const vazio = met[0] === "decisivos"
-      ? "Nenhum jogo deste dia está na reta final de uma liga (últimas 5 rodadas) com vaga, título ou rebaixamento em jogo."
-      : A.n ? "Nenhum jogo deste dia passou pelos critérios deste método." : "Não há jogos para analisar neste dia.";
+    const vazio = passado && !sal.an
+      ? (sal.st === "carregando" ? "Buscando as indicações guardadas deste dia…" : "Este dia não tem indicações guardadas. A Análise passou a ser guardada em 18/12/2026: a partir daí, cada dia fica registrado com o resultado.")
+      : met[0] === "decisivos"
+        ? "Nenhum jogo deste dia está na reta final de uma liga (últimas 5 rodadas) com vaga, título ou rebaixamento em jogo."
+        : A.n || sal.an ? "Nenhum jogo deste dia passou pelos critérios deste método." : "Não há jogos para analisar neste dia.";
     app.innerHTML = `<section class="painel analise">
       <div class="painel-cab"><h2>Análise ScanBall</h2>
-        <div class="alternar" role="group" aria-label="Dia">${[[base, "Hoje"], [amanha, "Amanhã"]].map(([d, r]) => `<button type="button" data-andia="${d}" aria-pressed="${estado.anDia === d}">${r}</button>`).join("")}</div></div>
+        <div class="alternar" role="group" aria-label="Dia">${[[ontem, "Ontem"], [base, "Hoje"], [amanha, "Amanhã"]].map(([d, r]) => `<button type="button" data-andia="${d}" aria-pressed="${estado.anDia === d}">${r}</button>`).join("")}</div></div>
       <div class="painel-corpo">
-        <p class="sub an-intro">Os jogos do dia que mais combinam com cada método, separados pelos números do site (${A.n} ${A.n === 1 ? "jogo analisado" : "jogos analisados"}). Os indicados ganham o selo <span class="an-selo-g">SB</span> na lista de jogos.</p>
-        <div class="chips an-metodos" role="group" aria-label="Método">${AN_METODOS.map(([id, ic, nome]) => `<button type="button" class="chip-av" data-anmet="${id}" aria-pressed="${id === met[0]}"><i>${ic}</i>${h(nome)}<b>${Math.min(A.r[id].length, AN_N)}</b></button>`).join("")}</div>
-        <div class="an-desc"><span>${h(met[3])}</span>${met[0] === "back1" ? `<span class="an-oddmin">odd mínima do favorito <span class="alternar" role="group" aria-label="Odd mínima">${oddBt(1.3)}${oddBt(1.4)}</span></span>` : ""}</div>
-        ${lista.length ? `<ol class="an-lista">${lista.slice(0, n).map(itemAnalise).join("")}</ol>
+        <p class="sub an-intro">${passado ? "Indicações de ontem, guardadas antes de cada jogo começar, com o resultado de cada uma." : `Os jogos do dia que mais combinam com cada método, separados pelos números do site (${A.n} ${A.n === 1 ? "jogo analisado" : "jogos analisados"}). Os indicados ganham o selo <span class="an-selo-g">SB</span> na lista de jogos.`} As indicações ficam guardadas: quando o jogo termina, aparece ✅ se o método deu certo ou ❌ se não deu.</p>
+        ${painelDesempenho()}
+        <div class="chips an-metodos" role="group" aria-label="Método">${AN_METODOS.map(([id, ic, nome]) => `<button type="button" class="chip-av" data-anmet="${id}" aria-pressed="${id === met[0]}"><i>${ic}</i>${h(nome)}<b>${Math.min(listas[id].length, AN_N)}</b></button>`).join("")}</div>
+        <div class="an-desc"><span>${h(met[3])}</span>${placarDia}${met[0] === "back1" ? `<span class="an-oddmin">odd mínima do favorito <span class="alternar" role="group" aria-label="Odd mínima">${oddBt(1.3)}${oddBt(1.4)}</span></span>` : ""}</div>
+        ${lista.length ? `<ol class="an-lista">${lista.slice(0, n).map((x, i) => itemAnalise(x, i, met[0])).join("")}</ol>
           ${lista.length > AN_N ? `<p class="an-mais"><button type="button" class="link" data-anmais>${estado.anMais ? "Mostrar só os 8 primeiros" : `Mostrar mais ${Math.min(lista.length, AN_MAIS) - AN_N}`}</button></p>` : ""}`
           : `<div class="vazio"><strong>Nenhum jogo neste método</strong>${vazio}</div>`}
         <p class="sub nota">${h(AN_NOTA[met[0]])} Use como ponto de partida para o seu estudo, não como garantia.</p>
       </div></section>`;
   }
+  app.addEventListener("toggle", (ev) => { if (ev.target.classList && ev.target.classList.contains("an-desemp")) guardar("an_desemp", ev.target.open); }, true);
   app.addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-anmet],[data-andia],[data-anodd],[data-anmais]");
     if (!b) return;
@@ -5045,13 +5217,13 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-18-1",
+    v: "2026-12-18-2",
     titulo: "O que mudou no ScanBall",
     itens: [
       ["⚽", "Campinho deitado", "nas Escalações, escolha entre o campinho em pé ou deitado (mandante à esquerda); as posições agora vêm em português (GOL, ZAG, VOL, MEI, CA...)."],
       ["🧠", "Análise ScanBall", "nova aba que separa todo dia os jogos que mais valem a pena em cada método: jogos decisivos, over limite / gol no final, back favorito no 1º tempo, favorito no 2º tempo e lay 1x0 / 0x1."],
       ["🏷️", "Selo SB", "os jogos indicados ganham o selo SB na lista, e a aba Pré-jogo explica por que cada um entrou."],
-      ["🏆", "Copas e classificação", "copas em mata-mata (Copa do Rei, Carabao...) mostram só a artilharia, e mais ligas ganharam as cores de vaga e rebaixamento."],
+      ["✅", "Análise com resultado", "a Análise ScanBall agora guarda as indicações de cada dia: em Ontem (e nos jogos já encerrados de hoje) aparece ✅ ou ❌ em cada método, e o painel Desempenho mostra o acerto dos últimos 7 e 30 dias. A fase dos times (últimos 5 jogos) também entrou na nota."],
     ],
   };
   function mostrarNovidades(forcar) {

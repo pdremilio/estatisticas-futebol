@@ -1755,3 +1755,18 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .campo.horiz .campo-linha .cj { flex: 0 0 auto; width: 62px; }
 .campo.horiz .cj-nome { max-width: 62px; }
 .campo.horiz .campo-metade .sub { align-self: center; flex: 1; }
+
+/* ---------- Análise: resultado (✅/❌), ontem e desempenho */
+.an-item.acertou { border-color: color-mix(in srgb, var(--vitoria) 55%, var(--linha)); }
+.an-item.errou { border-color: color-mix(in srgb, var(--derrota) 50%, var(--linha)); }
+.an-res { position: absolute; right: 10px; top: -9px; font-size: 15px; line-height: 1; background: var(--superficie); border-radius: 50%; padding: 1px; }
+.an-res-txt { margin: 8px 0 0; font-size: 13px; font-weight: 600; color: var(--tinta-2); }
+.an-res-txt.ok { color: var(--vitoria); } .an-res-txt.err { color: var(--derrota); }
+.an-placar-dia { margin-left: auto; font-weight: 700; color: var(--tinta); white-space: nowrap; }
+.an-desemp { margin: 0 0 12px; border: 1px solid var(--linha); border-radius: var(--raio-p); padding: 8px 12px; background: var(--superficie-2); }
+.an-desemp summary { cursor: pointer; font-weight: 700; }
+.an-desemp summary .sub { font-weight: 500; font-size: 12.5px; margin-left: 6px; }
+.an-desemp-tab { margin-top: 8px; }
+.an-desemp-tab td small { display: block; font-size: 11px; color: var(--tinta-3); }
+.an-desemp-tab td.esq i { font-style: normal; }
+.an-desemp-vazio { margin: 0 0 10px; }
