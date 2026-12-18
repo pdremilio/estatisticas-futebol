@@ -906,7 +906,9 @@ table.odds-tabela { margin-top: 14px; }
 .esc-tab td.esq { white-space: normal; line-height: 1.35; } .esc-tab .esc-ic { display: inline-block; }
 .esc-tab td, .esc-tab th { padding: 5px 5px; font-variant-numeric: tabular-nums; }
 .esc-tab td:first-child { color: var(--tinta-3); width: 26px; }
-.esc-tab .esc-pos { color: var(--tinta-3); font-size: 12px; width: 40px; }
+.esc-tab .esc-pos { color: var(--tinta-2); font-size: 11.5px; width: 46px; white-space: nowrap; }
+.esc-pos .pos-pt { text-decoration: none; font-weight: 600; letter-spacing: .01em; cursor: help; }
+.esc-pos .pos-pt.res { font-weight: 500; color: var(--tinta-3); }
 .esc-tab .esc-ic { white-space: nowrap; margin-left: 4px; }
 .esc-tab tr.apagado td { color: var(--tinta-3); }
 .selo-art, .selo-gar { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; margin-left: 4px; vertical-align: 1px; white-space: nowrap; }

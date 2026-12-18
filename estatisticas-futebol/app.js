@@ -1216,6 +1216,15 @@
   const FUNDO_OPTA = { GK: 0, RB: 1, RCB: 1, CB: 1, LCB: 1, LB: 1, RDM: 2, CDM: 2, LDM: 2, RWB: 2.5, LWB: 2.5, RM: 3, RCM: 3, CM: 3, LCM: 3, LM: 3, RW: 4, RAM: 4, CAM: 4, LAM: 4, LW: 4, SS: 4.5, RCF: 5, ST: 5, LCF: 5 };
   const LADO_OPTA = (n) => (/^(LB|LWB|LM|LW)$/.test(n) ? 0 : /^L/.test(n) ? 1 : /^(RB|RWB|RM|RW)$/.test(n) ? 4 : /^R/.test(n) ? 3 : 2);
   function linhasOpta(tit, nums) {
+    const com = optaConferido(tit, nums);
+    if (!com) return null;
+    const gol = com.filter((x) => x.n === "GK").map((x) => x.j);
+    const linha = com.filter((x) => x.n !== "GK").sort((a, b) => FUNDO_OPTA[a.n] - FUNDO_OPTA[b.n]);
+    const linhas = fatiar(linha, nums).map((l) => l.sort((a, b) => LADO_OPTA(a.n) - LADO_OPTA(b.n)).map((x) => x.j));
+    return [gol, ...linhas];
+  }
+  // cada titular com o nome Opta da sua posição (null se a numeração não for a padrão)
+  function optaConferido(tit, nums) {
     const mapa = OPTA_FORM[nums.join("")];
     if (!mapa || tit.length !== 11) return null;
     const nomes = mapa.split(" "), vistos = new Set();
@@ -1235,11 +1244,60 @@
       if ((pr === 1 && f <= 2.5) || (pr === 5 && f >= 3)) bate++;
     }
     if (conf >= 3 && bate / conf < 0.75) return null;
-    const gol = com.filter((x) => x.n === "GK").map((x) => x.j);
-    const linha = com.filter((x) => x.n !== "GK").sort((a, b) => FUNDO_OPTA[a.n] - FUNDO_OPTA[b.n]);
-    const linhas = fatiar(linha, nums).map((l) => l.sort((a, b) => LADO_OPTA(a.n) - LADO_OPTA(b.n)).map((x) => x.j));
-    return [gol, ...linhas];
+    return com;
   }
+  // ---------- posição de cada jogador em português (GOL, ZAG, LD, VOL, MEI, PD, CA...)
+  // Titulares: pela formação + número da posição (padrão Opta, conferido acima), que acerta mesmo quando a ESPN
+  // manda só "D", "M" ou "F". Senão, traduz a posição da ESPN. Reservas: a posição do jogador no elenco.
+  const POS_PT = {
+    GOL: "Goleiro", ZAG: "Zagueiro", LD: "Lateral direito", LE: "Lateral esquerdo", "ALA-D": "Ala direito", "ALA-E": "Ala esquerdo",
+    VOL: "Volante (meio defensivo)", MC: "Meio-campo central", MD: "Meia pela direita", ME: "Meia pela esquerda",
+    MEI: "Meia ofensivo", "MEI-D": "Meia ofensivo pela direita", "MEI-E": "Meia ofensivo pela esquerda",
+    PD: "Ponta direita", PE: "Ponta esquerda", SA: "Segundo atacante", CA: "Centroavante", ATA: "Atacante",
+    DEF: "Defensor", MEIO: "Meio-campista",
+  };
+  const OPTA_PT = { GK: "GOL", RB: "LD", LB: "LE", RCB: "ZAG", CB: "ZAG", LCB: "ZAG", RWB: "ALA-D", LWB: "ALA-E", RDM: "VOL", CDM: "VOL", LDM: "VOL",
+    RCM: "MC", CM: "MC", LCM: "MC", RM: "MD", LM: "ME", RW: "PD", LW: "PE", RAM: "MEI-D", CAM: "MEI", LAM: "MEI-E", SS: "SA", RCF: "ATA", LCF: "ATA", ST: "CA" };
+  function posEspnPT(pos) {
+    const p = String(pos || "").toUpperCase();
+    if (!p || p === "SUB") return "";
+    if (p === "G" || p === "GK") return "GOL";
+    if (p === "D") return "DEF";
+    if (p === "M") return "MEIO";
+    if (p === "F" || p === "FW") return "ATA";
+    if (/^(CD|CB|SW)(-|$)/.test(p)) return "ZAG";
+    if (p === "RB") return "LD";
+    if (p === "LB") return "LE";
+    if (p === "RWB") return "ALA-D";
+    if (p === "LWB") return "ALA-E";
+    if (/^DM/.test(p)) return "VOL";
+    if (/^CM/.test(p)) return "MC";
+    if (p === "RM") return "MD";
+    if (p === "LM") return "ME";
+    if (p === "AM-R") return "MEI-D";
+    if (p === "AM-L") return "MEI-E";
+    if (/^AM/.test(p)) return "MEI";
+    if (p === "RW" || p === "RF") return "PD";
+    if (p === "LW" || p === "LF") return "PE";
+    if (p === "RCF" || p === "LCF") return "SA";
+    if (p === "CF" || p === "ST") return "CA";
+    if (/^CF-/.test(p)) return "ATA";
+    return "";
+  }
+  const memoPosPT = new WeakMap();
+  function posicoesPT(t) {
+    if (!t || !t.jog) return new Map();
+    if (memoPosPT.has(t)) return memoPosPT.get(t);
+    const m = new Map();
+    let tit = t.jog.filter((j) => j.tit);
+    if (tit.length > 11) tit = tit.slice().sort((a, b) => a.ordem - b.ordem).slice(0, 11);
+    const nums = String(t.form || "").split("-").map(Number).filter((x) => x > 0 && x < 7);
+    const com = optaConferido(tit, nums);
+    if (com) for (const x of com) if (OPTA_PT[x.n]) m.set(x.j, { sig: OPTA_PT[x.n], fundo: FUNDO_OPTA[x.n], lado: LADO_OPTA(x.n) });
+    memoPosPT.set(t, m);
+    return m;
+  }
+  const celPos = (sig, reserva) => (sig ? `<abbr class="pos-pt${reserva ? " res" : ""}" title="${h(POS_PT[sig] || sig)}${reserva ? " (posição no elenco)" : ""}">${sig}</abbr>` : "");
   function fatiar(lista, tamanhos) {
     const out = []; let k = 0;
     tamanhos.forEach((q, i) => { const fim = i === tamanhos.length - 1 ? lista.length : k + q; if (fim > k) out.push(lista.slice(k, fim)); k = fim; });
@@ -1348,6 +1406,13 @@
     const top = destaquesElenco(p, l);
     const ord = estado.escOrd;
     const n5 = nJogos5(p, l), prov = e ? null : provaveisTitulares(p, l);
+    const posOf = e ? posicoesPT(e) : new Map();
+    const posDe = (j) => {
+      if (posOf.has(j)) return celPos(posOf.get(j).sig);
+      const sEle = ele && ele.jog && ele.jog[j.id];
+      if (j.pos && j.pos !== "SUB") return celPos(posEspnPT(j.pos), !!(e && !j.tit));
+      return celPos(sEle ? posEspnPT(sEle.pos) : "", true);
+    };
     const cols = n5 ? [...COLS_ESC.slice(0, 2), ["t5", "Tit.", `Titular nas últimas ${n5} partidas`], ...COLS_ESC.slice(2)] : COLS_ESC;
     const linha = (j, cls) => {
       const s = temporadaDe(p, l, j);
@@ -1360,7 +1425,7 @@
         const v = k === "t5" ? (t5 == null ? "–" : `${t5}/${n5}`) : !s ? "–" : k === "cart" ? (s.am + s.vm ? `${s.am}/${s.vm}` : "0") : k === "min" ? fMin(s.min) : s[k];
         return `<td class="c-${k}${k === ord ? " ord" : ""}${k === "t5" && t5 === n5 && n5 ? " t5-cheio" : ""}">${v}</td>`;
       };
-      return `<tr class="${cls}"><td>${h(j.num)}</td><td class="esq">${h(j.n)}${marca}${res}${pv}<span class="esc-ic">${noJogo}</span></td><td class="esc-pos">${h(j.pos === "SUB" ? "" : j.pos)}</td>${cols.map(([k]) => cel(k)).join("")}</tr>`;
+      return `<tr class="${cls}"><td>${h(j.num)}</td><td class="esq">${h(j.n)}${marca}${res}${pv}<span class="esc-ic">${noJogo}</span></td><td class="esc-pos">${posDe(j)}</td>${cols.map(([k]) => cel(k)).join("")}</tr>`;
     };
     const cabT = (rot) => `<thead><tr><th>#</th><th class="esq">${rot}</th><th></th>${cols.map(([k, r, t]) =>
       `<th class="c-${k}"><button type="button" class="esc-ord" data-escord="${k}" aria-pressed="${ord === k}" title="${t}: ordenar">${r}${ord === k ? "▾" : ""}</button></th>`).join("")}</tr></thead>`;
@@ -1368,7 +1433,8 @@
     let corpo;
     if (e) {
       if (ord === "pos") {
-        const tit = e.jog.filter((j) => j.tit).sort((a, b) => PROF(a.pos) - PROF(b.pos) || LADO(a.pos) - LADO(b.pos));
+        const ox = (j) => posOf.get(j);
+        const tit = e.jog.filter((j) => j.tit).sort((a, b) => (ox(a) && ox(b) ? ox(a).fundo - ox(b).fundo || ox(a).lado - ox(b).lado : PROF(a.pos) - PROF(b.pos) || LADO(a.pos) - LADO(b.pos)));
         const res = e.jog.filter((j) => !j.tit).sort((a, b) => (b.ent ? 1 : 0) - (a.ent ? 1 : 0));
         corpo = `<table class="dados esc-tab">${cabT("Titulares")}<tbody>${tit.map((j) => linha(j, "")).join("")}</tbody></table>
           ${res.length ? `<table class="dados esc-tab">${cabT("Reservas")}<tbody>${res.map((j) => linha(j, j.ent ? "" : "apagado")).join("")}</tbody></table>` : ""}`;
