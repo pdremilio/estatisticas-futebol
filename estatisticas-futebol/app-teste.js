@@ -396,7 +396,13 @@
   const pedidosEsc = new Set(), pedidosFim = new Set();
   function garantirEscalacoes(code, p) {
     const k = code + ":" + p.i;
-    if (pedidosEsc.has(k) || !window.AoVivo || !window.AoVivo.carregarEscalacoes) return;
+    if (pedidosEsc.has(k)) return;
+    if (!window.AoVivo || !window.AoVivo.carregarEscalacoes) {
+      // link direto para o jogo com a aba Escalações lembrada: o ao vivo ainda está carregando; tenta de novo já já
+      garantirEscalacoes.tent = (garantirEscalacoes.tent || 0) + 1;
+      if (garantirEscalacoes.tent < 20) setTimeout(() => { if (jogoAberto()) render(); }, 500);
+      return;
+    }
     if (p.vv && p.vv.elenco && p.vv.tit5) return;
     pedidosEsc.add(k);
     window.AoVivo.carregarEscalacoes(code, p).catch(() => {}).finally(() => setTimeout(() => pedidosEsc.delete(k), 60000));
@@ -1297,6 +1303,8 @@
     memoPosPT.set(t, m);
     return m;
   }
+  const ORDEM_SIG = { GOL: 0, LE: 1, "ALA-E": 1.1, ZAG: 1.5, DEF: 1.5, LD: 1.9, "ALA-D": 2, VOL: 3, ME: 3.4, MC: 3.5, MEIO: 3.5, MD: 3.6,
+    "MEI-E": 4, MEI: 4.1, "MEI-D": 4.2, PE: 5, SA: 5.1, CA: 5.2, ATA: 5.2, PD: 5.3 };
   const celPos = (sig, reserva) => (sig ? `<abbr class="pos-pt${reserva ? " res" : ""}" title="${h(POS_PT[sig] || sig)}${reserva ? " (posição no elenco)" : ""}">${sig}</abbr>` : "");
   function fatiar(lista, tamanhos) {
     const out = []; let k = 0;
@@ -1304,6 +1312,7 @@
     return out;
   }
   function linhasDaFormacao(t) {
+    if (t.linhas) return t.linhas; // já vem montada (provável do 365Scores e ideal do ScanBall)
     let tit = t.jog.filter((j) => j.tit);
     if (tit.length > 11) tit = tit.slice().sort((a, b) => a.ordem - b.ordem).slice(0, 11);
     let gol = tit.filter((j) => PROF(j.pos) === 0);
@@ -1342,6 +1351,258 @@
     }
     return out.h || out.a ? out : null;
   }
+  // ---------- escalação provável do 365Scores, desfalques e escalação ideal do ScanBall
+  // O servidor do ScanBall busca no 365Scores (rota /des) a provável, os lesionados, suspensos, dúvidas e pendurados.
+  // A provável é um PALPITE do 365Scores (o servidor mede quantos titulares ela acerta quando sai a oficial).
+  // A ideal é a conta do ScanBall: os melhores do elenco pelos números (titularidade, minutos e, no ataque, gols e
+  // assistências), na posição em que cada um mais joga, sem os desfalques — não é previsão.
+  const DES = new Map(); // "código:jogo" -> { t, st, d }
+  function desDoJogo(code, p) {
+    if (!PUSH_BASE() || !p || !p.h || !p.a || !p.d) return null;
+    const k = code + ":" + p.i, c = DES.get(k);
+    if (encerrada(p)) return c ? c.d : null;
+    const ttl = Date.parse(p.d) - Date.now() < 3 * 3600e3 ? 4 * 60e3 : 15 * 60e3;
+    if (c && (c.st === "carregando" || Date.now() - c.t < ttl)) return c.d;
+    DES.set(k, { t: Date.now(), st: "carregando", d: c ? c.d : null });
+    const nm = (id) => (TIMES[id] && TIMES[id].n) || nomeTime(id);
+    fetch(`${PUSH_BASE()}/des?d=${encodeURIComponent(p.d)}&h=${encodeURIComponent(nm(p.h))}&a=${encodeURIComponent(nm(p.a))}`)
+      .then((r) => r.json())
+      .then((j) => DES.set(k, { t: Date.now(), st: "ok", d: j && j.ok ? j : (c && c.d) || { ok: 0, erro: (j && j.erro) || "" } }))
+      .catch(() => DES.set(k, { t: Date.now(), st: "erro", d: c ? c.d : null }))
+      .finally(() => { if (jogoAberto()) aoVivoAtualizado(); });
+    return c ? c.d : null;
+  }
+  // nomes do 365Scores -> jogadores do elenco da ESPN (nome completo, inicial + sobrenome, sobrenome único)
+  const normNome = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  const memoIdx = new WeakMap();
+  function idxElenco(ele) {
+    if (memoIdx.has(ele)) return memoIdx.get(ele);
+    const cheio = new Map(), ini = new Map(), ult = new Map(), todos = [];
+    const por = (m, k, id) => { if (!k) return; if (!m.has(k)) m.set(k, new Set()); m.get(k).add(id); };
+    for (const [id, s] of Object.entries(ele.jog || {})) {
+      for (const nome of [s.n, s.nc]) {
+        const n = normNome(nome);
+        if (!n) continue;
+        const ps = n.split(" ");
+        por(cheio, n, id); por(ult, ps[ps.length - 1], id);
+        if (ps.length > 1) por(ini, ps[0][0] + " " + ps.slice(1).join(" "), id);
+      }
+      todos.push([id, normNome(s.n)]);
+    }
+    const r = { cheio, ini, ult, todos };
+    memoIdx.set(ele, r);
+    return r;
+  }
+  function idPorNome(ele, ...nomes) {
+    if (!ele || !ele.jog) return null;
+    const ix = idxElenco(ele), um = (set) => (set && set.size === 1 ? [...set][0] : null);
+    for (const nome of nomes) {
+      const n = normNome(nome);
+      if (!n) continue;
+      const ps = n.split(" ");
+      const r = um(ix.cheio.get(n)) || (ps.length > 1 && um(ix.ini.get(ps[0][0] + " " + ps.slice(1).join(" ")))) || um(ix.ult.get(ps[ps.length - 1]));
+      if (r) return r;
+      // todas as palavras de um nome aparecem no outro (ex.: "Michael Kayode" x "Michael Olamide Kayode")
+      const cand = ix.todos.filter(([, m]) => m && (ps.every((w) => m.split(" ").includes(w)) || m.split(" ").every((w) => ps.includes(w))));
+      if (cand.length === 1) return cand[0][0];
+    }
+    return null;
+  }
+  // situação de cada jogador do elenco: lesionado, suspenso, fora por outro motivo, dúvida, pendurado
+  const memoSit = new WeakMap();
+  function situacoes(p, l, D) {
+    const ele = p.vv && p.vv.elenco && p.vv.elenco[l], L = D && D.lados && D.lados[l];
+    if (!ele || !L) return new Map();
+    const chave = ele;
+    let porD = memoSit.get(L);
+    if (porD && porD.ele === chave) return porD.m;
+    const m = new Map();
+    for (const [nome, motivo, volta, tipo] of L.fora || []) { const id = idPorNome(ele, nome); if (id) m.set(id, { k: tipo || "outro", nome, motivo, volta }); }
+    for (const [nome, motivo, volta] of L.duvida || []) { const id = idPorNome(ele, nome); if (id && !m.has(id)) m.set(id, { k: "duvida", nome, motivo, volta }); }
+    for (const [nome, am] of L.pend || []) { const id = idPorNome(ele, nome); if (id && !m.has(id)) m.set(id, { k: "pend", nome, am }); }
+    memoSit.set(L, { ele: chave, m });
+    return m;
+  }
+  const SIT_IC = { lesao: "🚑", susp: "🟥", outro: "⛔", duvida: "❓", pend: "🟨" };
+  const sitTxt = (s) => (s.k === "pend" ? `pendurado${s.am ? ` (${s.am} amarelos)` : ""}: mais um amarelo e fica fora do próximo jogo`
+    : `${s.k === "duvida" ? "dúvida" : s.k === "susp" ? "suspenso" : s.k === "lesao" ? "lesionado" : "fora"}${s.motivo ? ` · ${s.motivo}` : ""}${s.volta && s.k !== "duvida" ? ` · previsão de volta (365Scores): ${s.volta}` : ""}`);
+
+  // posição em português pelas fileiras da formação (da defesa para o ataque, da esquerda para a direita)
+  function rotulosLinhas(nums) {
+    const n = nums.length, tres = nums[0] === 3, cheio = (q, x) => Array(q).fill(x);
+    return nums.map((q, i) => {
+      if (i === 0) return q === 4 ? ["LE", "ZAG", "ZAG", "LD"] : q === 5 ? ["ALA-E", "ZAG", "ZAG", "ZAG", "ALA-D"] : cheio(q, q <= 3 ? "ZAG" : "DEF");
+      if (i === n - 1) return q === 1 ? ["CA"] : q === 2 ? ["ATA", "ATA"] : q === 3 ? ["PE", "CA", "PD"] : cheio(q, "ATA");
+      const k = i - 1, nMeio = n - 2;
+      const largo4 = tres ? ["ALA-E", "MC", "MC", "ALA-D"] : ["ME", "MC", "MC", "MD"];
+      if (nMeio === 1) return q === 4 ? largo4 : q === 5 ? (tres ? ["ALA-E", "MC", "VOL", "MC", "ALA-D"] : ["ME", "MC", "VOL", "MC", "MD"]) : q === 3 ? ["MC", "VOL", "MC"] : cheio(q, "MC");
+      if (k === 0) return q === 1 ? ["VOL"] : q === 2 ? ["VOL", "VOL"] : q === 4 ? largo4 : q === 3 ? ["MC", "VOL", "MC"] : cheio(q, "MC");
+      if (k === nMeio - 1) return q === 1 ? ["MEI"] : q === 2 ? ["MEI-E", "MEI-D"] : q === 3 ? ["MEI-E", "MEI", "MEI-D"] : q === 4 ? ["ME", "MC", "MC", "MD"] : cheio(q, "MEI");
+      return q === 4 ? ["ME", "MC", "MC", "MD"] : cheio(q, "MC");
+    });
+  }
+  const GRUPO_SIG = { GOL: "G", ZAG: "D", LD: "D", LE: "D", "ALA-D": "D", "ALA-E": "D", DEF: "D", VOL: "M", MC: "M", MD: "M", ME: "M", MEIO: "M",
+    MEI: "M", "MEI-D": "M", "MEI-E": "M", PD: "A", PE: "A", SA: "A", CA: "A", ATA: "A" };
+  const PARECIDAS = { "LD|ALA-D": 0.9, "LE|ALA-E": 0.9, "ZAG|DEF": 0.9, "LD|DEF": 0.75, "LE|DEF": 0.75, "MC|VOL": 0.85, "MC|MEIO": 0.85, "VOL|MEIO": 0.8,
+    "MEI|MEI-D": 0.85, "MEI|MEI-E": 0.85, "MEI-D|MEI-E": 0.7, "MEI|MEIO": 0.75, "MEI|MC": 0.65, "ME|MEI-E": 0.8, "MD|MEI-D": 0.8, "ME|MD": 0.6,
+    "PE|MEI-E": 0.8, "PD|MEI-D": 0.8, "PE|ME": 0.7, "PD|MD": 0.7, "PE|PD": 0.75, "CA|ATA": 0.95, "SA|ATA": 0.9, "SA|CA": 0.85, "SA|MEI": 0.7,
+    "PE|ATA": 0.75, "PD|ATA": 0.75, "ALA-D|MD": 0.75, "ALA-E|ME": 0.75, "ME|MEIO": 0.7, "MD|MEIO": 0.7 };
+  function encaixe(vaga, sig) {
+    if (!sig) return 0.35;
+    if (vaga === sig) return 1;
+    const x = PARECIDAS[vaga + "|" + sig] || PARECIDAS[sig + "|" + vaga];
+    if (x) return x;
+    const gv = GRUPO_SIG[vaga], gs = GRUPO_SIG[sig];
+    if (gv === gs) return gv === "G" ? 1 : 0.55;
+    if (gv === "G" || gs === "G") return 0;
+    return (gv === "M" || gs === "M") ? 0.25 : 0.05;
+  }
+  // posição em que o jogador mais começou nos últimos 10 jogos (robô); senão, a do elenco
+  const posPreferida = (p, l, id) => {
+    const t = p.vv && p.vv.tit5 && p.vv.tit5[l], x = t && t.p && t.p[String(id)];
+    if (x && x[3]) return x[3];
+    const s = p.vv && p.vv.elenco && p.vv.elenco[l] && p.vv.elenco[l].jog[id];
+    return s ? posEspnPT(s.pos) : "";
+  };
+  // provável do 365Scores no formato do campinho (fileiras pelo desenho do 365Scores)
+  function provavel365(p, l, D) {
+    const L = D && D.lados && D.lados[l];
+    if (!L || !L.tit || L.tit.length !== 11) return null;
+    const ele = p.vv && p.vv.elenco && p.vv.elenco[l];
+    const jog = L.tit.map((x, i) => {
+      const id = ele ? idPorNome(ele, x[0], x[1]) : null, s = (id && ele.jog[id]) || {};
+      return { id: id || "", n: s.n || x[0], nc: s.nc || x[1], num: x[2] !== "" && x[2] != null ? x[2] : s.num != null ? s.num : "", pos: s.pos || "", tit: true, ordem: i + 1, linha: x[3], lado: x[4], posNome: x[5] };
+    });
+    const porLinha = new Map();
+    for (const j of jog) { if (!porLinha.has(j.linha)) porLinha.set(j.linha, []); porLinha.get(j.linha).push(j); }
+    const ls = [...porLinha.keys()].sort((a, b) => a - b).map((k) => porLinha.get(k).sort((a, b) => a.lado - b.lado));
+    if (ls.length < 3 || ls[0].length !== 1) return null;
+    const nums = ls.slice(1).map((x) => x.length), rot = rotulosLinhas(nums);
+    ls.slice(1).forEach((linha, i) => linha.forEach((j, k) => (j.sig = rot[i][k])));
+    ls[0][0].sig = "GOL";
+    return { jog, linhas: ls, form: L.form || nums.join("-"), prov365: true, conf: L.conf };
+  }
+  // escalação ideal do ScanBall
+  function escalacaoIdeal(p, l, D) {
+    const ele = p.vv && p.vv.elenco && p.vv.elenco[l];
+    if (!ele || !ele.jog) return null;
+    const t5 = p.vv.tit5 && p.vv.tit5[l], n5 = t5 && t5.j ? t5.j.length : 0;
+    const sit = situacoes(p, l, D);
+    // formação: a da provável do 365Scores; senão, a mais usada nos últimos jogos; senão, 4-3-3
+    let form = (D && D.lados && D.lados[l] && D.lados[l].form) || "";
+    if (!form && t5 && t5.j) { const c = {}; for (const j of t5.j) if (j[4]) c[j[4]] = (c[j[4]] || 0) + 1; form = Object.keys(c).sort((a, b) => c[b] - c[a])[0] || ""; }
+    let nums = String(form).split("-").map(Number).filter((x) => x > 0 && x < 7);
+    if (nums.reduce((a, b) => a + b, 0) !== 10) { nums = [4, 3, 3]; form = "4-3-3"; }
+    const vagas = [["GOL"], ...rotulosLinhas(nums)];
+    const lista = Object.entries(ele.jog).filter(([id, s]) => {
+      const x = sit.get(id);
+      return !(x && (x.k === "lesao" || x.k === "susp" || x.k === "outro")) && (s.jg > 0 || (t5 && t5.p && t5.p[id]));
+    });
+    if (lista.length < 11) return null;
+    const maxMin = Math.max(1, ...lista.map(([, s]) => (s.min > 0 ? s.min : 0)));
+    const maxJg = Math.max(1, ...lista.map(([, s]) => s.jg || 0));
+    const temMin = lista.some(([, s]) => s.min > 0);
+    const valor = new Map();
+    for (const [id, s] of lista) {
+      const sig = posPreferida(p, l, id), g = GRUPO_SIG[sig];
+      const tit = n5 && t5.p && t5.p[id] ? t5.p[id][2].split("").filter((c) => c === "1").length / n5 : n5 ? 0 : null;
+      const uso = temMin ? (s.min > 0 ? s.min : 0) / maxMin : (s.jg || 0) / maxJg;
+      const ofens = g === "A" || /^(MEI|PE|PD)/.test(sig);
+      const min90 = Math.max(s.min > 0 ? s.min : (s.jg || 0) * 70, 90);
+      const ga = an01((((s.g || 0) + (s.a || 0)) / min90) * 90 / 0.8);
+      let v = tit == null ? (ofens ? 0.7 * uso + 0.3 * ga : uso) : ofens ? 0.35 * tit + 0.35 * uso + 0.3 * ga : 0.5 * tit + 0.5 * uso;
+      if ((sit.get(id) || {}).k === "duvida") v *= 0.85;
+      valor.set(id, { v, sig, tit, uso, ga });
+    }
+    // encaixe: os melhores pares (vaga, jogador) primeiro
+    const pares = [];
+    vagas.forEach((linha, i) => linha.forEach((vaga, k) => { for (const [id] of lista) { const x = valor.get(id), e = encaixe(vaga, x.sig); if (e > 0) pares.push([x.v * e, i, k, id]); } }));
+    pares.sort((a, b) => b[0] - a[0]);
+    const ocupada = new Set(), usado = new Set(), linhas = vagas.map((ln) => ln.map(() => null));
+    for (const [, i, k, id] of pares) {
+      if (ocupada.has(i + ":" + k) || usado.has(id)) continue;
+      ocupada.add(i + ":" + k); usado.add(id);
+      const s = ele.jog[id], x = valor.get(id);
+      linhas[i][k] = { id, n: s.n || "", nc: s.nc || "", num: s.num != null ? s.num : "", pos: s.pos || "", tit: true, ordem: 0, sig: vagas[i][k], sigNat: x.sig, duvida: (sit.get(id) || {}).k === "duvida" };
+      if (usado.size === 11) break;
+    }
+    const ls = linhas.map((ln) => ln.filter(Boolean));
+    if (ls.flat().length < 11) return null;
+    return { jog: ls.flat(), linhas: ls, form, ideal: true };
+  }
+  // jogadores importantes fora (para os avisos do pré-jogo, da aba Escalações e da lista de jogos)
+  function avisosDes(code, p) {
+    const D = (DES.get(code + ":" + p.i) || {}).d;
+    if (!D || !D.ok || encerrada(p) || aoVivo(p)) return [];
+    const e = escInfo.get(code + ":" + p.i);
+    if (e && e.temXI) return []; // a escalação oficial já saiu: valem os avisos dela
+    const out = [];
+    for (const l of ["h", "a"]) {
+      const ele = p.vv && p.vv.elenco && p.vv.elenco[l];
+      if (!ele) continue;
+      const sit = situacoes(p, l, D), nome = nomeTime(l === "h" ? p.h : p.a), top = destaquesElenco(p, l);
+      const fora = (id) => { const x = sit.get(id); return x && x.k !== "pend" ? x : null; };
+      if (top.art && fora(top.art)) { const s = ele.jog[top.art], x = fora(top.art); out.push({ k: "artilheiro", ic: AV_PRE.artilheiro.ic, nome: AV_PRE.artilheiro.nome, forca: x.k === "duvida" ? 1.2 : 1.9, l, txt: `${nome}: ${s.n}, artilheiro do time (${s.g} gols), ${x.k === "duvida" ? "é dúvida" : "está fora"} (${sitTxt(x)})` }); }
+      // goleiro titular: o que mais começou nos últimos jogos (ou com mais minutos)
+      const t5 = p.vv.tit5 && p.vv.tit5[l];
+      const gks = Object.entries(ele.jog).filter(([id]) => posPreferida(p, l, id) === "GOL").sort((a, b) => (t5 && t5.p ? ((t5.p[b[0]] || [, , ""])[2].split("1").length - (t5.p[a[0]] || [, , ""])[2].split("1").length) : 0) || (b[1].min || 0) - (a[1].min || 0));
+      if (gks[0] && fora(gks[0][0])) { const x = fora(gks[0][0]); out.push({ k: "goleiro", ic: AV_PRE.goleiro.ic, nome: AV_PRE.goleiro.nome, forca: x.k === "duvida" ? 1.1 : 2.0, l, txt: `${nome}: ${gks[0][1].n}, goleiro titular, ${x.k === "duvida" ? "é dúvida" : "está fora"} (${sitTxt(x)})` }); }
+      // titulares habituais fora (começaram 6 ou mais dos últimos 10)
+      if (t5 && t5.p && t5.j && t5.j.length >= 5) {
+        const corte = Math.ceil(t5.j.length * 0.6);
+        const regs = Object.entries(t5.p).filter(([id, v]) => v[2].split("").filter((c) => c === "1").length >= corte && fora(id) && fora(id).k !== "duvida" && id !== top.art);
+        if (regs.length >= 2) out.push({ k: "desfalques", ic: AV_PRE.desfalques.ic, nome: AV_PRE.desfalques.nome, forca: 1.4 + 0.2 * regs.length, l, txt: `${nome}: ${regs.length} titulares habituais fora — ${regs.map(([id, v]) => `${v[0]} (${fora(id).k === "susp" ? "suspenso" : fora(id).motivo || "fora"})`).join(", ")}` });
+      }
+    }
+    return out;
+  }
+  // bloco da aba Escalações: desfalques, dúvidas e pendurados de cada time
+  function blocoDesfalques(p, D) {
+    if (!D || !D.ok || !D.lados) return "";
+    const col = (l) => {
+      const L = D.lados[l] || {}, tid = l === "h" ? p.h : p.a;
+      const item = (ic, nome, txt) => `<li><span aria-hidden="true">${ic}</span><b>${h(nome)}</b>${txt ? ` <small>${h(txt)}</small>` : ""}</li>`;
+      const fora = (L.fora || []).map(([n, m, v, k]) => item(SIT_IC[k] || "⛔", n, `${k === "susp" ? "suspenso" : m || "fora"}${v ? ` · volta: ${v}` : ""}`));
+      const duv = (L.duvida || []).map(([n, m]) => item("❓", n, `dúvida${m ? " · " + m : ""}`));
+      const pend = (L.pend || []).map(([n, am]) => item("🟨", n, `pendurado${am ? ` (${am} amarelos)` : ""}`));
+      const vazio = !fora.length && !duv.length && !pend.length;
+      return `<section class="des-col ${l === "h" ? "c" : "f"}"><h4>${escudo(tid)}<span>${h(nomeTime(tid))}</span></h4>${vazio ? `<p class="sub">Nenhum desfalque informado.</p>` : `<ul class="des-lista">${fora.join("")}${duv.join("")}${pend.join("")}</ul>`}</section>`;
+    };
+    return `<div class="des-bloco"><div class="pre-cab"><h3>Desfalques e pendurados</h3></div><div class="des-times">${col("h")}${col("a")}</div>
+      <p class="sub nota">Fonte: 365Scores. 🚑 lesionado · 🟥 suspenso · ⛔ fora por outro motivo · ❓ dúvida · 🟨 pendurado. A previsão de volta é a do 365Scores e pode estar desatualizada.</p></div>`;
+  }
+  const visEsc = new Map(); // jogo -> visão escolhida do campinho (oficial, 365, ideal)
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest && ev.target.closest("[data-escvis]");
+    if (!b) return;
+    visEsc.set(b.dataset.escjogo, b.dataset.escvis);
+    aoVivoAtualizado();
+  });
+  // campinho com a escolha entre a oficial, a provável do 365Scores e a ideal do ScanBall
+  function campinhoComOpcoes(code, p, e, D) {
+    const ops = [];
+    if (e && (e.h || e.a)) ops.push(["oficial", "Oficial", e]);
+    const p365 = { h: provavel365(p, "h", D), a: provavel365(p, "a", D) };
+    if (!(e && (e.h || e.a)) && (p365.h || p365.a)) ops.push(["365", (p365.h || p365.a).conf ? "365Scores (confirmada)" : "Provável · 365Scores", p365]);
+    const ideal = { h: escalacaoIdeal(p, "h", D), a: escalacaoIdeal(p, "a", D) };
+    if (ideal.h || ideal.a) ops.push(["ideal", "Ideal · ScanBall", ideal]);
+    if (!ops.length) return "";
+    const kj = code + ":" + p.i;
+    let vis = visEsc.get(kj);
+    if (!ops.some((o) => o[0] === vis)) vis = ops[0][0];
+    const op = ops.find((o) => o[0] === vis);
+    // prováveis (marcador da tabela) e posições: as da visão escolhida
+    p.vv.provIds = vis === "oficial" ? null : { h: new Set((op[2].h ? op[2].h.jog : []).map((j) => String(j.id)).filter(Boolean)), a: new Set((op[2].a ? op[2].a.jog : []).map((j) => String(j.id)).filter(Boolean)) };
+    p.vv.provSig = vis === "oficial" ? null : { h: new Map((op[2].h ? op[2].h.jog : []).filter((j) => j.id).map((j) => [String(j.id), j.sig])), a: new Map((op[2].a ? op[2].a.jog : []).filter((j) => j.id).map((j) => [String(j.id), j.sig])) };
+    const ac = D && D.acerto && D.acerto.n >= 20 ? ` Nos jogos já conferidos pelo ScanBall, a provável do 365Scores acertou em média ${fNum(D.acerto.media, 1)} dos 11 titulares (${D.acerto.n} escalações).` : "";
+    const aviso = vis === "365" ? `Provável do 365Scores · é um palpite deles, não a escalação oficial (sai cerca de 1 hora antes do jogo).${ac}`
+      : vis === "ideal" ? `Ideal do ScanBall · os melhores do elenco pelos números — titularidade nas últimas 10 partidas, minutos e, no ataque, gols e assistências —, cada um na posição em que mais joga e sem os desfalques. É a força máxima, não uma previsão.`
+      : "";
+    const botoes = ops.length > 1 ? `<div class="esc-vis alternar" role="group" aria-label="Escalação">${ops.map(([k, r]) => `<button type="button" data-escvis="${k}" data-escjogo="${h(kj)}" aria-pressed="${k === vis}">${h(r)}</button>`).join("")}</div>` : "";
+    const html = campinho(p, op[2]);
+    if (!html) return botoes;
+    return html.replace('<div class="campo-bloco">', `<div class="campo-bloco${vis !== "oficial" ? " campo-provavel" : ""}">${botoes}${aviso ? `<p class="campo-aviso">${h(aviso)}</p>` : ""}`);
+  }
   const temporadaDe = (p, l, j) => { const e = p.vv && p.vv.elenco && p.vv.elenco[l]; return (e && j.id && e.jog[j.id]) || null; };
   function destaquesElenco(p, l) {
     const e = p.vv && p.vv.elenco && p.vv.elenco[l];
@@ -1352,18 +1613,22 @@
     return { art: melhor("g", "a"), gar: melhor("a", "g") };
   }
   function campinho(p, e) {
-    const lados = {};
-    for (const l of ["h", "a"]) lados[l] = e[l] ? linhasDaFormacao(e[l]) : null;
+    const lados = {}, posOf = {};
+    for (const l of ["h", "a"]) { lados[l] = e[l] ? linhasDaFormacao(e[l]) : null; posOf[l] = e[l] && !e[l].linhas ? posicoesPT(e[l]) : new Map(); }
     if (!lados.h && !lados.a) return "";
+    const D = p.vv && p.vv.des;
     const jogador = (l, j, top) => {
       const s = temporadaDe(p, l, j);
+      const sig = j.sig || (posOf[l].get(j) || {}).sig || posEspnPT(j.pos);
+      const sit = j.id ? situacoes(p, l, D).get(String(j.id)) : null;
       const nome = j.nc || j.n.split(" ").slice(-1)[0];
       const noJogo = `${j.g ? `<i class="cj-g" title="Gols neste jogo">${"⚽".repeat(Math.min(j.g, 3))}</i>` : ""}${j.vm ? '<i class="ic vermelho"></i>' : j.am ? '<i class="ic amarelo"></i>' : ""}${j.sai ? '<i class="cj-sai" title="Substituído">▼</i>' : ""}`;
       const sel = top.art === String(j.id) ? " art" : top.gar === String(j.id) ? " gar" : "";
       const ambos = top.art === String(j.id) && top.gar === String(j.id);
       const nums = s ? `<span class="cj-num${sel}${ambos ? " ambos" : ""}">${s.g ? `<b>${s.g}</b>G` : ""}${s.a ? ` <b>${s.a}</b>A` : ""}${!s.g && !s.a ? `${s.jg}J` : ""}</span>` : "";
-      return `<div class="cj ${l === "h" ? "c" : "f"}" title="${h(j.n)}${s ? ` · temporada: ${s.jg} jogos, ${s.g} gols, ${s.a} assist.` : ""}">
-        <span class="cj-bola">${h(j.num)}${noJogo ? `<span class="cj-ic">${noJogo}</span>` : ""}</span><span class="cj-nome">${h(nome)}</span>${nums}</div>`;
+      const marcaSit = sit && sit.k !== "pend" ? `<i class="cj-sit" title="${h(sitTxt(sit))}">${SIT_IC[sit.k]}</i>` : "";
+      return `<div class="cj ${l === "h" ? "c" : "f"}" title="${h(j.n)}${sig ? ` · ${POS_PT[sig] || sig}` : ""}${j.sigNat && j.sigNat !== j.sig ? ` (costuma jogar de ${POS_PT[j.sigNat] || j.sigNat})` : ""}${s ? ` · temporada: ${s.jg} jogos, ${s.g} gols, ${s.a} assist.` : ""}${sit ? ` · ${sitTxt(sit)}` : ""}">
+        <span class="cj-bola">${h(j.num)}${noJogo || marcaSit ? `<span class="cj-ic">${marcaSit}${noJogo}</span>` : ""}</span>${sig ? `<span class="cj-pos">${sig}</span>` : ""}<span class="cj-nome">${h(nome)}</span>${nums}</div>`;
     };
     const horiz = estado.campoVis === "h";
     const metade = (l) => {
@@ -1376,7 +1641,7 @@
       const virar = horiz ? l === "a" : l === "a";
       return `<div class="campo-metade ${l}">${ordem.map((linha) => `<div class="campo-linha">${(virar ? linha.slice().reverse() : linha).map((j) => jogador(l, j, top)).join("")}</div>`).join("")}</div>`;
     };
-    const cab = (l, tid) => `<div class="campo-cab ${l === "h" ? "c" : "f"}">${escudo(tid)}<b>${h(nomeTime(tid))}</b><span class="sub">${h((e[l] && e[l].form) || "")}${e[l] && e[l].prov ? " · provável" : ""}</span></div>`;
+    const cab = (l, tid) => `<div class="campo-cab ${l === "h" ? "c" : "f"}">${escudo(tid)}<b>${h(nomeTime(tid))}</b><span class="sub">${h((e[l] && e[l].form) || "")}${e[l] && e[l].ideal ? " · ideal" : e[l] && e[l].prov365 ? (e[l].conf ? " · confirmada" : " · provável") : e[l] && e[l].prov ? " · provável" : ""}</span></div>`;
     const vis = `<div class="campo-vis alternar" role="group" aria-label="Campinho">${[["v", "Em pé"], ["h", "Deitado"]].map(([k, r]) => `<button type="button" data-campovis="${k}" aria-pressed="${(horiz ? "h" : "v") === k}">${r}</button>`).join("")}</div>`;
     const campo = horiz
       ? `<div class="campo-cabs">${cab("h", p.h)}${cab("a", p.a)}</div><div class="campo-rolar"><div class="campo horiz">${metade("h")}<div class="campo-meio"></div>${metade("a")}</div></div>`
@@ -1396,6 +1661,7 @@
   // provável titular: o goleiro com mais minutos + os 10 jogadores de linha com mais minutos (enquanto os minutos
   // carregam, vale o número de jogos)
   function provaveisTitulares(p, l) {
+    if (p.vv && p.vv.provIds && p.vv.provIds[l] && p.vv.provIds[l].size >= 7) return p.vv.provIds[l];
     const e = p.vv && p.vv.elenco && p.vv.elenco[l];
     if (!e) return new Set();
     const peso = (s) => (s.min != null && s.min >= 0 ? s.min : (s.jg || 0) * 60);
@@ -1422,11 +1688,14 @@
     const ord = estado.escOrd;
     const n5 = nJogos5(p, l), prov = e ? null : provaveisTitulares(p, l);
     const posOf = e ? posicoesPT(e) : new Map();
+    const sitDe = situacoes(p, l, p.vv && p.vv.des);
     const posDe = (j) => {
       if (posOf.has(j)) return celPos(posOf.get(j).sig);
-      const sEle = ele && ele.jog && ele.jog[j.id];
-      if (j.pos && j.pos !== "SUB") return celPos(posEspnPT(j.pos), !!(e && !j.tit));
-      return celPos(sEle ? posEspnPT(sEle.pos) : "", true);
+      const ps = !e && p.vv.provSig && p.vv.provSig[l] && p.vv.provSig[l].get(String(j.id));
+      if (ps) return celPos(ps);
+      if (e && j.tit && j.pos && j.pos !== "SUB") return celPos(posEspnPT(j.pos));
+      // reservas e elenco: a posição em que o jogador mais começou nos últimos jogos (senão, a do elenco)
+      return celPos(posPreferida(p, l, j.id) || (j.pos && j.pos !== "SUB" ? posEspnPT(j.pos) : ""), true);
     };
     const cols = n5 ? [...COLS_ESC.slice(0, 2), ["t5", "Tit.", `Titular nas últimas ${n5} partidas`], ...COLS_ESC.slice(2)] : COLS_ESC;
     const linha = (j, cls) => {
@@ -1440,7 +1709,9 @@
         const v = k === "t5" ? (t5 == null ? "–" : `${t5}/${n5}`) : !s ? "–" : k === "cart" ? (s.am + s.vm ? `${s.am}/${s.vm}` : "0") : k === "min" ? fMin(s.min) : s[k];
         return `<td class="c-${k}${k === ord ? " ord" : ""}${k === "t5" && t5 === n5 && n5 ? " t5-cheio" : ""}">${v}</td>`;
       };
-      return `<tr class="${cls}"><td>${h(j.num)}</td><td class="esq">${h(j.n)}${marca}${res}${pv}<span class="esc-ic">${noJogo}</span></td><td class="esc-pos">${posDe(j)}</td>${cols.map(([k]) => cel(k)).join("")}</tr>`;
+      const sit = sitDe.get(String(j.id));
+      const sitM = sit ? ` <span class="esc-sit ${sit.k}" title="${h(sitTxt(sit))}">${SIT_IC[sit.k]}</span>` : "";
+      return `<tr class="${cls}${sit && sit.k !== "pend" && sit.k !== "duvida" ? " fora-jogo" : ""}"><td>${h(j.num)}</td><td class="esq">${h(j.n)}${sitM}${marca}${res}${pv}<span class="esc-ic">${noJogo}</span></td><td class="esc-pos">${posDe(j)}</td>${cols.map(([k]) => cel(k)).join("")}</tr>`;
     };
     const cabT = (rot) => `<thead><tr><th>#</th><th class="esq">${rot}</th><th></th>${cols.map(([k, r, t]) =>
       `<th class="c-${k}"><button type="button" class="esc-ord" data-escord="${k}" aria-pressed="${ord === k}" title="${t}: ordenar">${r}${ord === k ? "▾" : ""}</button></th>`).join("")}</tr></thead>`;
@@ -1462,7 +1733,8 @@
       const lista = Object.entries(ele.jog).map(([id, s]) => ({ id, n: s.n, num: s.num, pos: s.pos, g: 0, a: 0 }));
       if (ord === "pos") {
         const peso = (j) => { const s = ele.jog[j.id]; return s.min != null && s.min >= 0 ? s.min : (s.jg || 0) * 60; };
-        const tit = lista.filter((j) => prov.has(String(j.id))).sort((a, b) => PROF(a.pos) - PROF(b.pos) || peso(b) - peso(a));
+        const ordS = (j) => ORDEM_SIG[(p.vv.provSig && p.vv.provSig[l] && p.vv.provSig[l].get(String(j.id))) || posPreferida(p, l, j.id)] ?? 9;
+        const tit = lista.filter((j) => prov.has(String(j.id))).sort((a, b) => ordS(a) - ordS(b) || PROF(a.pos) - PROF(b.pos) || peso(b) - peso(a));
         const resto = lista.filter((j) => !prov.has(String(j.id))).sort((a, b) => peso(b) - peso(a) || ele.jog[b.id].jg - ele.jog[a.id].jg);
         corpo = `${tit.length ? `<table class="dados esc-tab">${cabT("Prováveis titulares")}<tbody>${tit.map((j) => linha(j, "")).join("")}</tbody></table>` : ""}
           ${resto.length ? `<table class="dados esc-tab">${cabT("Resto do elenco")}<tbody>${resto.map((j) => linha(j, ele.jog[j.id].jg ? "" : "apagado")).join("")}</tbody></table>` : ""}`;
@@ -1480,6 +1752,9 @@
     aoVivoAtualizado();
   });
   function abaEscalacoes(p, code) {
+    const D = code && !aoVivo(p) ? desDoJogo(code, p) : (DES.get(code + ":" + p.i) || {}).d;
+    if (p.vv) p.vv.des = D && D.ok ? D : null;
+    const desf = !aoVivo(p) && !encerrada(p) ? blocoDesfalques(p, p.vv && p.vv.des) : "";
     const e = p.vv && p.vv.esc;
     const ele = p.vv && p.vv.elenco;
     const temporada = ele && (ele.h || ele.a) && (ele.h || ele.a).temporada;
@@ -1494,9 +1769,9 @@
       const temElenco = ele && ((ele.h && Object.keys(ele.h.jog).length) || (ele.a && Object.keys(ele.a.jog).length));
       const t5 = p.vv && p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a);
       return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto"><strong>Escalações ainda não divulgadas</strong>Elas costumam sair cerca de 1 hora antes do jogo.${temElenco ? " Enquanto isso, veja os prováveis titulares e o elenco de cada time." : " Carregando os elencos…"}</div>
-        ${temElenco ? `${(() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}) — é uma estimativa, não a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada, somando todas as competições do time.</p>` : ""}</div>`;
+        ${desf}${temElenco ? `${campinhoComOpcoes(code, p, null, p.vv && p.vv.des) || (() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: os da escalação escolhida acima (provável do 365Scores ou ideal do ScanBall); sem nenhuma das duas, o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}). Não é a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada, somando todas as competições do time.</p>` : ""}</div>`;
     }
-    return `<div class="painel-corpo">${avisoFonte()}${avEsc}${campinho(p, e)}
+    return `<div class="painel-corpo">${avisoFonte()}${avEsc}${desf}${campinhoComOpcoes(code, p, e, p.vv && p.vv.des) || campinho(p, e)}
       ${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div>
       <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}, somando todas as competições do time${nComp > 1 ? ` (${nComp} competições)` : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu).</p></div>`;
   }
@@ -2352,6 +2627,7 @@
     ht: { ic: "⏱️", nome: "Gol no 1º tempo" }, esc: { ic: "🚩", nome: "Muitos escanteios" }, odds: { ic: "🔎", nome: "Entendendo as odds" },
     titular: { ic: "✅", nome: "Time titular" }, mesclado: { ic: "🧩", nome: "Time mesclado" }, reserva: { ic: "🔄", nome: "Time reserva" },
     goleiro: { ic: "🧤", nome: "Goleiro titular fora" }, artilheiro: { ic: "👟", nome: "Artilheiro fora" },
+    desfalques: { ic: "🚑", nome: "Desfalques importantes" },
     tudo: { ic: "🚀", nome: "Tudo ou nada" }, casinha: { ic: "🧱", nome: "Fechou a casinha" },
   };
   // ---------- escalações nos avisos (servidor /esc, que resume a escalação da ESPN para todo mundo):
@@ -2509,7 +2785,7 @@
   // os da escalação vêm na frente (e não entram no memo: mudam com a escalação, as trocas e o placar)
   function comEsc(code, p, r) {
     let e = [];
-    try { e = avisosEsc(code, p); } catch (x) { e = []; }
+    try { e = avisosEsc(code, p).concat(avisosDes(code, p)); } catch (x) { e = []; }
     return e.length ? e.concat(r) : r;
   }
   function calcAvisosPre(code, p) {
@@ -5217,12 +5493,12 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-18-2",
+    v: "2026-12-18-3",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["🚑", "Desfalques e escalação provável", "na aba Escalações: lesionados, suspensos, dúvidas e pendurados de cada time, a provável do 365Scores com as posições certas e a escalação ideal do ScanBall (os melhores pelos números, sem os desfalques). Os minutos dos jogadores também carregam bem mais rápido."],
       ["⚽", "Campinho deitado", "nas Escalações, escolha entre o campinho em pé ou deitado (mandante à esquerda); as posições agora vêm em português (GOL, ZAG, VOL, MEI, CA...)."],
       ["🧠", "Análise ScanBall", "nova aba que separa todo dia os jogos que mais valem a pena em cada método: jogos decisivos, over limite / gol no final, back favorito no 1º tempo, favorito no 2º tempo e lay 1x0 / 0x1."],
-      ["🏷️", "Selo SB", "os jogos indicados ganham o selo SB na lista, e a aba Pré-jogo explica por que cada um entrou."],
       ["✅", "Análise com resultado", "a Análise ScanBall agora guarda as indicações de cada dia: em Ontem (e nos jogos já encerrados de hoje) aparece ✅ ou ❌ em cada método, e o painel Desempenho mostra o acerto dos últimos 7 e 30 dias. A fase dos times (últimos 5 jogos) também entrou na nota."],
     ],
   };

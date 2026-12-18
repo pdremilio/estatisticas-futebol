@@ -12,6 +12,7 @@
  * - GET /fins: jogos encerrados nas últimas 12 h (placar final), vistos pela 5Dollar e pelo 365Scores. O site fecha
  *   com eles os jogos que a foto do robô ainda dá como rolando (sem pedir nada à ESPN).
  * - GET /g365: lances (chutes, gols, cartões, trocas) de um jogo encerrado pelo 365Scores — jogo365.js.
+ * - GET /des: escalação provável, desfalques (lesionados, suspensos, dúvidas) e pendurados antes do jogo — jogo365.js.
  * - GET /esc: escalações resumidas para os avisos (time titular/mesclado/reserva, substituições) — escalacoes.js.
  * - GET/POST /an: arquivo da Análise ScanBall de cada dia (as indicações congelam quando o jogo começa) — analise.js.
  * - /push/*: notificações com o site fechado (push.js). Enquanto algum jogo favoritado por alguém está rolando, o
@@ -377,6 +378,12 @@ export class Coletor365 {
       const d = await this.esc.rota(url).catch(() => ({}));
       return new Response(JSON.stringify({ ok: 1, jogos: d }), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
+    if (url.pathname === "/des") {
+      // escalação provável e desfalques antes do jogo (jogo365.js)
+      if (!this.g365) this.g365 = new Jogos365(this.state.storage);
+      const d = await this.g365.desfalques(url).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
+      return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (url.pathname === "/g365") {
       // lances de um jogo encerrado (gráfico dos jogos passados sem narração da ESPN) — jogo365.js
       if (!this.g365) this.g365 = new Jogos365(this.state.storage);
@@ -547,6 +554,11 @@ export default {
       const obj = env.C365.get(env.C365.idFromName("unico"));
       const r = await obj.fetch("https://interno/esc" + url.search);
       return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
+    }
+    if (url.pathname === "/des") {
+      const obj = env.C365.get(env.C365.idFromName("unico"));
+      const r = await obj.fetch("https://interno/des" + url.search);
+      return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=120", ...h } });
     }
     if (url.pathname === "/g365") {
       const obj = env.C365.get(env.C365.idFromName("unico"));

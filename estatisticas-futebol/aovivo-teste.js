@@ -601,16 +601,33 @@
   // aba Escalações aberta, só para os relacionados do jogo (ou o elenco, antes de sair a escalação), só nas
   // competições em que o jogador entrou em campo, e guarda o resultado de cada uma na sessão.
   const tiposCore = new Map(); // "liga:ano:tipo" -> número da fase na API "core" (1 = fase principal)
+  // guardados no aparelho: a fase de cada competição (1 dia) e os minutos de cada atleta (6 h). Voltar a um jogo, ou
+  // abrir outro do mesmo time, não refaz as consultas
+  const MEM_MIN = 6 * 3600e3, MEM_FASE = 24 * 3600e3;
+  const lerMem = (k) => { try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return {}; } };
+  const memFases = lerMem("sb_fases"), memMin = lerMem("sb_minutos");
+  let gravarMinT = 0;
+  function gravarMemMin() {
+    if (gravarMinT) return;
+    gravarMinT = setTimeout(() => {
+      gravarMinT = 0;
+      const agora = Date.now(), ent = Object.entries(memMin).filter(([, v]) => agora - v[1] < MEM_MIN).sort((a, b) => b[1][1] - a[1][1]).slice(0, 3000);
+      try { localStorage.setItem("sb_minutos", JSON.stringify(Object.fromEntries(ent))); localStorage.setItem("sb_fases", JSON.stringify(memFases)); } catch (e) { /* aparelho sem espaço: segue sem guardar */ }
+    }, 1500);
+  }
   function faseCore(lg, ano, tipo) {
     const k = lg + ":" + ano + ":" + tipo;
+    const g = memFases[k];
+    if (g && Date.now() - g[1] < MEM_FASE) return Promise.resolve(g[0]);
     if (!tiposCore.has(k)) tiposCore.set(k, (async () => {
       let falhou = false;
       for (let n = 1; n <= 6; n++) {
         const t = await buscarJSON(`${CORE}${lg}/seasons/${ano}/types/${n}`);
         if (!t) { falhou = n === 1; break; }
-        if (String(t.type) === String(tipo)) return n;
+        if (String(t.type) === String(tipo)) { memFases[k] = [n, Date.now()]; gravarMemMin(); return n; }
       }
       if (falhou) setTimeout(() => tiposCore.delete(k), 60e3); // ESPN não respondeu: tenta descobrir de novo depois
+      else { memFases[k] = [1, Date.now()]; gravarMemMin(); }
       return 1;
     })());
     return tiposCore.get(k);
@@ -620,12 +637,20 @@
   async function minutosNaLiga(f, id) {
     const k = f.lg + ":" + f.ano + ":" + id;
     if (minLiga.has(k)) return minLiga.get(k);
+    const g = memMin[k];
+    if (g && Date.now() - g[1] < MEM_MIN) { minLiga.set(k, g[0]); return g[0]; }
     const n = await faseCore(f.lg, f.ano, f.tipo);
-    const j = await buscarJSON(`${CORE}${f.lg}/seasons/${f.ano}/types/${n}/athletes/${id}/statistics`);
+    const url = `${CORE}${f.lg}/seasons/${f.ano}/types/${n}/athletes/${id}/statistics`;
+    // 404 = a ESPN não tem os números dele nessa competição: é resposta, não falha — fica "sem dado" (-1) na hora
+    // (antes contava como falha e tentava de novo 3 vezes, um ciclo de cada vez: era o que deixava os minutos lentos)
+    const j = await buscarJSON(url, true);
+    if (j === 404) { minLiga.set(k, -1); memMin[k] = [-1, Date.now()]; gravarMemMin(); return -1; }
     if (!j) { const t = (minTent.get(k) || 0) + 1; minTent.set(k, t); if (t >= 3) { minLiga.set(k, -1); return -1; } return undefined; }
     let m = null;
     for (const c of (j.splits && j.splits.categories) || []) for (const x of c.stats || []) if (x.name === "minutes") m = Number(x.value) || 0;
     minLiga.set(k, m != null ? m : -1);
+    memMin[k] = [minLiga.get(k), Date.now()];
+    gravarMemMin();
     return minLiga.get(k);
   }
   // min: undefined = ainda não buscou · null = buscando · número = minutos (soma das competições) · -1 = a ESPN não tem esse número
@@ -634,50 +659,53 @@
     const aba = window.App && window.App.abaAberta && window.App.abaAberta();
     if (aba !== "escalacoes" || !p || !p.vv || !p.vv.elenco || !p.vv.espn) return false; // só com a aba aberta (também ao vivo)
     let mudou = false;
-    for (const l of ["h", "a"]) {
+    // os dois times ao mesmo tempo; a tabela vai se preenchendo enquanto os números chegam
+    let ultimoDesenho = 0;
+    const aos = () => { const t = Date.now(); if (t - ultimoDesenho > 700) { ultimoDesenho = t; redesenhar(); } };
+    await Promise.all(["h", "a"].map(async (l) => {
       const e = p.vv.elenco[l];
-      if (!e || !e.jog || !e.fontes) continue;
+      if (!e || !e.jog || !e.fontes) return;
       const esc = p.vv.esc && p.vv.esc[l];
       const ids = (esc ? esc.jog.map((j) => String(j.id)) : Object.keys(e.jog)).filter((id) => e.jog[id] && e.jog[id].min === undefined);
-      if (!ids.length) continue;
+      if (!ids.length) return;
       const buscar = [];
       for (const id of ids) {
         const s = e.jog[id];
         if (esc || s.jg || s.semEst) { s.min = null; buscar.push(id); } else s.min = 0; // sem jogos na temporada
       }
-      if (!buscar.length) continue;
+      if (!buscar.length) return;
       const chave = (p.vv.tid && p.vv.tid[l]) + ":" + buscar[0];
-      if (minBuscando.has(chave)) continue;
+      if (minBuscando.has(chave)) return;
       minBuscando.add(chave);
       try {
-        // de 4 em 4 (com um respiro), para a ESPN não recusar pedidos demais de uma vez
-        for (let i = 0; i < buscar.length; i += 4) {
-          await Promise.all(buscar.slice(i, i + 4).map(async (id) => {
-            const s = e.jog[id];
-            // só as competições em que ele entrou em campo (ou em que a ESPN não mandou os números dele)
-            const fontes = e.fontes.filter((f) => { const q = s.porLiga && s.porLiga[f.lg]; return f.ano && q && (q.jg > 0 || q.semEst); });
-            if (!fontes.length) { s.min = s.jg ? -1 : 0; return; }
-            const ms = [];
-            for (const f of fontes) ms.push(await minutosNaLiga(f, id));
-            if (ms.some((m) => m === undefined)) { s.min = undefined; return; } // falhou: tenta no próximo ciclo
-            const ok = ms.filter((m) => m >= 0);
-            s.min = ok.length ? ok.reduce((a, b) => a + b, 0) : s.jg ? -1 : 0;
-          }));
-          if (i + 4 < buscar.length) await new Promise((r) => setTimeout(r, 250));
-        }
+        // fila com até 6 consultas ao mesmo tempo por time (antes: de 4 em 4, com pausa); cada jogador busca as
+        // competições dele em paralelo, e o que já está guardado no aparelho nem vai à ESPN
+        const fila = buscar.slice();
+        const um = async (id) => {
+          const s = e.jog[id];
+          // só as competições em que ele entrou em campo (ou em que a ESPN não mandou os números dele)
+          const fontes = e.fontes.filter((f) => { const q = s.porLiga && s.porLiga[f.lg]; return f.ano && q && (q.jg > 0 || q.semEst); });
+          if (!fontes.length) { s.min = s.jg ? -1 : 0; return; }
+          const ms = await Promise.all(fontes.map((f) => minutosNaLiga(f, id)));
+          if (ms.some((m) => m === undefined)) { s.min = undefined; return; } // falhou: tenta no próximo ciclo
+          const ok = ms.filter((m) => m >= 0);
+          s.min = ok.length ? ok.reduce((a, b) => a + b, 0) : s.jg ? -1 : 0;
+          aos();
+        };
+        await Promise.all(Array.from({ length: Math.min(6, fila.length) }, async () => { while (fila.length) await um(fila.shift()); }));
       } finally { minBuscando.delete(chave); }
       mudou = true;
-      redesenhar();
-    }
+    }));
+    if (mudou) redesenhar();
     return mudou;
   }
 
   // toda busca tem tempo limite: uma resposta que nunca chega não pode travar a atualização automática
-  function buscarJSON(url) {
+  function buscarJSON(url, avisa404) {
     const ctl = typeof AbortController === "function" ? new AbortController() : null;
     const limite = setTimeout(() => ctl && ctl.abort(), LIMITE_BUSCA);
     return fetch(url, { cache: "no-store", signal: ctl ? ctl.signal : undefined })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (r.ok ? r.json() : avisa404 && r.status === 404 ? 404 : null))
       .catch(() => null)
       .finally(() => clearTimeout(limite));
   }

@@ -68,26 +68,33 @@ export class Jogos365 {
     return jogos;
   }
 
+  // acha o id do jogo no 365Scores pelo horário e pelos nomes dos times (guardado: cada jogo é procurado uma vez)
+  async acharId(d, h, a, soEncerrados) {
+    const ko = Date.parse(d);
+    const chave = `p:${new Date(ko).toISOString().slice(0, 16)}|${h}|${a}`.toLowerCase();
+    let id = this.mem.get(chave) || (await this.st.get(chave));
+    if (id) return id;
+    // o dia no fuso do 365Scores (Brasília); jogo perto da meia-noite pode estar no dia vizinho
+    const local = new Date(ko - 3 * 3600e3).toISOString().slice(0, 10);
+    const viz = new Date(ko - 3 * 3600e3 + (new Date(ko - 3 * 3600e3).getUTCHours() < 4 ? -1 : 1) * 86400e3).toISOString().slice(0, 10);
+    for (const dia of [local, viz]) {
+      const lista = await this.dia(dia);
+      if (!lista) continue;
+      const g = parear({ h, a, ko: d }, soEncerrados ? lista.filter((x) => x.st === 4) : lista, (x) => x.ko, (x) => x.h, (x) => x.a);
+      if (g) { id = g.id; break; }
+    }
+    if (!id) return null;
+    this.mem.set(chave, id);
+    await this.st.put(chave, id);
+    return id;
+  }
+
   async rota(url) {
     const d = url.searchParams.get("d") || "", h = (url.searchParams.get("h") || "").slice(0, 80), a = (url.searchParams.get("a") || "").slice(0, 80);
     const ko = Date.parse(d);
     if (!h || !a || isNaN(ko) || ko > Date.now()) return { ok: 0, erro: "parâmetros" };
-    const chave = `p:${new Date(ko).toISOString().slice(0, 16)}|${h}|${a}`.toLowerCase();
-    let id = this.mem.get(chave) || (await this.st.get(chave));
-    if (!id) {
-      // o dia no fuso do 365Scores (Brasília); jogo perto da meia-noite pode estar no dia vizinho
-      const local = new Date(ko - 3 * 3600e3).toISOString().slice(0, 10);
-      const viz = new Date(ko - 3 * 3600e3 + (new Date(ko - 3 * 3600e3).getUTCHours() < 4 ? -1 : 1) * 86400e3).toISOString().slice(0, 10);
-      for (const dia of [local, viz]) {
-        const lista = await this.dia(dia);
-        if (!lista) continue;
-        const g = parear({ h, a, ko: d }, lista.filter((x) => x.st === 4), (x) => x.ko, (x) => x.h, (x) => x.a);
-        if (g) { id = g.id; break; }
-      }
-      if (!id) return { ok: 0, erro: "jogo não encontrado" };
-      this.mem.set(chave, id);
-      await this.st.put(chave, id);
-    }
+    const id = await this.acharId(d, h, a, true);
+    if (!id) return { ok: 0, erro: "jogo não encontrado" };
     const ck = "g:" + id;
     let res = this.mem.get(ck) || (await this.st.get(ck));
     if (!res) {
@@ -100,6 +107,71 @@ export class Jogos365 {
     this.mem.set(ck, res);
     if (this.mem.size > 300) this.mem.delete(this.mem.keys().next().value);
     return res;
+  }
+
+  // ---------- escalação provável e desfalques ANTES do jogo (GET /des?d=início&h=mandante&a=visitante)
+  // Resposta: { ok, id, st, lados: { h: L, a: L }, acerto: { n, media } }
+  //   L = { form, conf, tit: [[nome, curto, num, linha, lado(0-100), posição]], banco: [[nome, curto, num]],
+  //         fora: [[nome, motivo, volta, tipo]], duvida: [[nome, motivo, volta]], pend: [[nome, amarelos]] }
+  //   tipo: "lesao" | "susp" | "outro". A provável é um palpite do 365Scores (conf = false até sair a oficial).
+  // Também mede o palpite: guarda a última provável antes da confirmação e, quando a oficial sai, conta quantos
+  // titulares ela acertou (acerto.media = média de acertos por time, de 0 a 11).
+  async desfalques(url) {
+    const d = url.searchParams.get("d") || "", h = (url.searchParams.get("h") || "").slice(0, 80), a = (url.searchParams.get("a") || "").slice(0, 80);
+    const ko = Date.parse(d), agora = Date.now();
+    if (!h || !a || isNaN(ko) || ko > agora + 8 * 86400e3 || ko < agora - 86400e3) return { ok: 0, erro: "parâmetros" };
+    const id = await this.acharId(d, h, a, false);
+    if (!id) return { ok: 0, erro: "jogo não encontrado no 365Scores" };
+    const ck = "des:" + id, c = this.mem.get(ck);
+    const validade = ko - agora < 3 * 3600e3 ? 4 * 60e3 : 20 * 60e3; // perto do jogo a escalação muda mais
+    if (c && agora - c.em < validade) return c.r;
+    const r = await json(`${S365}game/?${Q365}&gameId=${id}`, 12000);
+    const g = r && r.game;
+    if (!g) return c ? c.r : { ok: 0, erro: "365Scores não respondeu" };
+    const nomes = new Map((g.members || []).map((m) => [m.id, m]));
+    const lados = {};
+    for (const [l, comp] of [["h", g.homeCompetitor], ["a", g.awayCompetitor]]) {
+      const lu = (comp && comp.lineups) || {};
+      const conf = lu.isProbable === false && !/não confirm|not confirm/i.test(lu.status || "");
+      const L = { form: lu.formation || "", conf, tit: [], banco: [], fora: [], duvida: [], pend: [] };
+      for (const m of lu.members || []) {
+        const p = nomes.get(m.id) || {}, nome = p.name || "", curto = p.shortName || nome, num = p.jerseyNumber != null ? p.jerseyNumber : "";
+        const inj = m.injury || {}, motivo = String(inj.reason || m.statusText || "").slice(0, 60), volta = String(inj.expectedReturn || "").slice(0, 40);
+        if (m.status === 1) { const y = m.yardFormation || {}; L.tit.push([nome, curto, num, y.line || 0, y.fieldSide != null ? y.fieldSide : 50, ((m.formation || {}).name || (m.position || {}).name || "").slice(0, 30)]); }
+        else if (m.status === 2) L.banco.push([nome, curto, num]);
+        else if (m.status === 5 || m.isDoubtful) L.duvida.push([nome, motivo, volta]);
+        else if (m.status === 3) L.fora.push([nome, motivo, volta, /suspen|cart|expuls/i.test(motivo) || inj.categoryId === 2 ? "susp" : inj.categoryId === 1 ? "lesao" : "outro"]);
+      }
+      for (const p of g.members || []) {
+        if (p.competitorId !== (comp || {}).id || !p.suspensionRisk) continue;
+        const am = ((p.suspensionStats || [])[0] || {}).value;
+        L.pend.push([p.name || "", am != null ? Number(am) : null]);
+      }
+      lados[l] = L;
+    }
+    const acerto = await this.medirProvavel(id, g, lados);
+    const res = { ok: 1, id, st: g.statusGroup, lados, acerto };
+    this.mem.set(ck, { em: agora, r: res });
+    if (this.mem.size > 300) this.mem.delete(this.mem.keys().next().value);
+    return res;
+  }
+  async medirProvavel(id, g, lados) {
+    let ac = (await this.st.get("acerto365")) || { n: 0, soma: 0, ult: [] };
+    const conf = lados.h.conf && lados.a.conf;
+    if (!conf && g.statusGroup === 2 && lados.h.tit.length === 11 && lados.a.tit.length === 11) {
+      await this.st.put("prev:" + id, { h: lados.h.tit.map((x) => x[0]), a: lados.a.tit.map((x) => x[0]) });
+    } else if (conf && !(await this.st.get("medido:" + id))) {
+      const prev = await this.st.get("prev:" + id);
+      if (prev && lados.h.tit.length === 11 && lados.a.tit.length === 11) {
+        const hit = (l) => lados[l].tit.filter((x) => prev[l].includes(x[0])).length;
+        const hh = hit("h"), aa = hit("a");
+        ac = { n: ac.n + 2, soma: ac.soma + hh + aa, ult: [[id, hh, aa]].concat(ac.ult || []).slice(0, 60) };
+        await this.st.put("acerto365", ac);
+        await this.st.put("medido:" + id, 1);
+        await this.st.delete("prev:" + id);
+      }
+    }
+    return { n: ac.n, media: ac.n ? Math.round((ac.soma / ac.n) * 10) / 10 : null };
   }
 
   resumir(g) {

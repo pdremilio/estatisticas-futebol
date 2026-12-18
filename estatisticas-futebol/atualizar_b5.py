@@ -380,6 +380,43 @@ def baixar_partidas(code, lg, times, agora):
 EST = ["wonCorners", "yellowCards", "redCards", "totalShots", "shotsOnTarget", "possessionPct", "foulsCommitted"]
 
 
+# posição em português pelo número da posição na formação (padrão Opta, o mesmo do campinho do site):
+# acerta a posição exata (LD, VOL, PD...) mesmo quando a ESPN manda só "D", "M" ou "F"
+OPTA_FORM = {"442":"GK RB LB RCM RCB LCB RM LCM LCF RCF LM","41212":"GK RB LB CDM RCB LCB RCM CAM LCF RCF LCM","433":"GK RB LB CDM RCB LCB RCM LCM ST RW LW","451":"GK RB LB RCM RCB LCB RM LCM ST CM LM","4411":"GK RB LB RCM RCB LCB RM LCM ST CAM LM","4141":"GK RB LB CDM RCB LCB RM RCM ST LCM LM","4231":"GK RB LB LDM RCB LCB RW RDM ST CAM LW","4321":"GK RB LB CM RCB LCB LCM RCM ST RW LW","532":"GK RB LB LCB CB RCB RCM CDM LCF RCF LCM","541":"GK RB LB LCB CB RCB RM RCM ST LCM LM","352":"GK RWB LWB LCB CB RCB RCM LCM LCF RCF CM","343":"GK RWB LWB LCB CB RCB RCM LCM ST RW LW","31312":"GK RCM LCM LCB CB RCB CDM CM SS RCF LCF","4222":"GK RB LB RCM RCB LCB RW LCM LCF RCF LW","3511":"GK RWB LWB LCB RCB CB RCM LCM ST CAM CDM","3421":"GK RWB LWB LCB CB RCB RDM LDM ST RAM LAM","3412":"GK RWB LWB LCB CB RCB RCM LCM CAM RCF LCF","3142":"GK RM LM CB RCB LCB RCM CDM RCF LCF LCM","31213":"GK RCM LCM LCB CB RCB CAM CDM ST RW LW","4132":"GK RB LB CDM RCB LCB RW CAM RCF LCF LW","424":"GK RB LB RDM RCB LCB RW LDM RCF LCF LW","4312":"GK RB LB CM RCB LCB RCM CAM RCF LCF LCM","3241":"GK RDM LDM LCB CB RCB RAM LAM ST RW LW","3331":"GK RDM LDM LCB CB RCB CAM CDM ST RM LM"}
+OPTA_PT = {"GK": "GOL", "RB": "LD", "LB": "LE", "RCB": "ZAG", "CB": "ZAG", "LCB": "ZAG", "RWB": "ALA-D", "LWB": "ALA-E", "RDM": "VOL",
+           "CDM": "VOL", "LDM": "VOL", "RCM": "MC", "CM": "MC", "LCM": "MC", "RM": "MD", "LM": "ME", "RW": "PD", "LW": "PE",
+           "RAM": "MEI-D", "CAM": "MEI", "LAM": "MEI-E", "SS": "SA", "RCF": "ATA", "LCF": "ATA", "ST": "CA"}
+ESPN_PT = {"G": "GOL", "GK": "GOL", "D": "DEF", "M": "MEIO", "F": "ATA", "RB": "LD", "LB": "LE", "RWB": "ALA-D", "LWB": "ALA-E",
+           "RM": "MD", "LM": "ME", "AM-R": "MEI-D", "AM-L": "MEI-E", "RW": "PD", "RF": "PD", "LW": "PE", "LF": "PE",
+           "RCF": "SA", "LCF": "SA", "CF": "CA", "ST": "CA"}
+
+
+def posicao_pt(form, lugar, abrev):
+    """GOL, ZAG, LD, VOL, MEI, PD, CA... pela formação + número da posição; senão, traduz a sigla da ESPN."""
+    try:
+        chave = "".join(str(int(x)) for x in str(form or "").split("-") if x.strip())
+        n = int(lugar or 0)
+        mapa = OPTA_FORM.get(chave)
+        if mapa and 1 <= n <= 11:
+            return OPTA_PT.get(mapa.split(" ")[n - 1], "")
+    except (TypeError, ValueError):
+        pass
+    a = str(abrev or "").upper()
+    if a in ESPN_PT:
+        return ESPN_PT[a]
+    if re.match(r"^(CD|CB|SW)(-|$)", a):
+        return "ZAG"
+    if a.startswith("DM"):
+        return "VOL"
+    if a.startswith("CM"):
+        return "MC"
+    if a.startswith("AM"):
+        return "MEI"
+    if a.startswith("CF-"):
+        return "ATA"
+    return ""
+
+
 def resumir_detalhe(r, p):
     """Do detalhe do jogo: estatísticas [esc, amarelos, vermelhos, chutes, no gol, posse, faltas] (casa, fora)
     e os gols com minuto, lado e tipo (pela narração)."""
@@ -427,9 +464,13 @@ def resumir_detalhe(r, p):
         lt = "h" if ro.get("homeAway") == "home" else "a" if ro.get("homeAway") == "away" else lado.get(str((ro.get("team") or {}).get("id")))
         if not lt:
             continue
+        form = ro.get("formation") or ""
         tit[lt] = [[str((x.get("athlete") or {}).get("id")), (x.get("athlete") or {}).get("displayName") or "",
-                    (x.get("position") or {}).get("abbreviation") or ""]
+                    (x.get("position") or {}).get("abbreviation") or "",
+                    posicao_pt(form, x.get("formationPlace"), (x.get("position") or {}).get("abbreviation"))]
                    for x in ro.get("roster") or [] if x.get("starter") and (x.get("athlete") or {}).get("id")]
+        if form:
+            tit["f" + lt] = form
     return es, gl, tit
 
 
@@ -471,7 +512,9 @@ def baixar_detalhes(todas, cache, agora):
     vistos = {p["i"] for _, _, p in faltam}
     for jogos in ultimos_jogos(todas).values():
         for code, lg, p in jogos:
-            if p["i"] in cache and "tit" not in cache[p["i"]] and p["i"] not in vistos:
+            det = cache.get(p["i"]) or {}
+            velho = "tit" not in det or any(len(x) < 4 for lt in ("h", "a") for x in (det.get("tit") or {}).get(lt) or [])
+            if p["i"] in cache and velho and p["i"] not in vistos:
                 faltam.append((code, lg, p)); vistos.add(p["i"])
     faltam = faltam[:MAX_SUMARIOS]
     if not faltam:
@@ -737,11 +780,19 @@ def gravar_titulares(todas, cache, agora):
         lista_j = []
         for k, (c, lg, p) in enumerate(com):
             lado = "h" if str(p["h"]) == tid else "a"
-            lista_j.append([p["d"][:10], str(p["a"] if lado == "h" else p["h"]), lado, c])
-            for aid, nome, pos in cache[p["i"]]["tit"].get(lado) or []:
-                x = jog.setdefault(aid, [nome, pos, ["0"] * len(com)])
-                x[2][k] = "1"
-        saida[tid] = {"j": lista_j, "p": {aid: [n, pos, "".join(m)] for aid, (n, pos, m) in jog.items()}}
+            t = cache[p["i"]]["tit"]
+            # data, adversário, lado, competição e a formação do time naquele jogo
+            lista_j.append([p["d"][:10], str(p["a"] if lado == "h" else p["h"]), lado, c, t.get("f" + lado) or ""])
+            for x in t.get(lado) or []:
+                aid, nome, pos = x[0], x[1], x[2]
+                pt = x[3] if len(x) > 3 else ""
+                y = jog.setdefault(aid, [nome, pos, ["0"] * len(com), {}])
+                y[2][k] = "1"
+                if pt:
+                    y[3][pt] = y[3].get(pt, 0) + 1
+        # por jogador: nome, sigla da ESPN, titular em quais jogos e a posição em que ele mais começou (em português)
+        saida[tid] = {"j": lista_j, "p": {aid: [n, pos, "".join(m), max(cont, key=cont.get) if cont else ""]
+                                          for aid, (n, pos, m, cont) in jog.items()}}
     with open(ARQ_TIT, "w", encoding="utf-8") as f:
         json.dump({"gerado_em": iso_curto(agora), "times": saida}, f, ensure_ascii=False, separators=(",", ":"))
     print(f"Titulares das últimas {N_TIT}: {len(saida)} times ({os.path.getsize(ARQ_TIT) / 1024:.0f} KB, baixado só na aba Escalações)")

@@ -1770,3 +1770,19 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .an-desemp-tab td small { display: block; font-size: 11px; color: var(--tinta-3); }
 .an-desemp-tab td.esq i { font-style: normal; }
 .an-desemp-vazio { margin: 0 0 10px; }
+
+/* ---------- Escalações: provável do 365Scores, ideal do ScanBall, desfalques e posições */
+.esc-vis { display: flex; flex-wrap: wrap; width: max-content; max-width: 100%; margin: 0 auto 8px; }
+.cj-pos { font-size: 9px; font-weight: 800; letter-spacing: .03em; line-height: 1; padding: 1px 4px; border-radius: 4px; background: rgba(255,255,255,.88); color: #15212B; }
+.cj-sit { font-style: normal; font-size: 11px; }
+.des-bloco { margin: 0 0 14px; }
+.des-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.des-col { border: 1px solid var(--linha); border-radius: var(--raio-p); padding: 8px 12px; background: var(--superficie-2); }
+.des-col h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 14.5px; }
+.des-col.c h4 span { color: var(--casa); } .des-col.f h4 span { color: var(--fora); }
+.des-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.des-lista li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 13.5px; line-height: 1.3; }
+.des-lista li small { color: var(--tinta-3); font-size: 12px; }
+.esc-sit { font-size: 12px; margin-left: 2px; cursor: help; }
+.esc-tab tr.fora-jogo td { opacity: .55; }
+.esc-tab tr.fora-jogo td.esq { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--derrota) 70%, transparent); }
