@@ -1736,3 +1736,22 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
   .an-pos { left: 8px; }
   .an-jogo { flex-basis: 100%; order: 3; font-size: 14px; }
 }
+
+/* ---------- campinho deitado (opção "Deitado" nas escalações) */
+.campo-vis { display: flex; width: max-content; margin: 0 auto 8px; }
+.campo-cabs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 920px; margin: 0 auto; }
+.campo-cabs .campo-cab .sub { margin-left: 4px; }
+.campo-cabs .campo-cab.f { justify-content: flex-start; flex-direction: row-reverse; }
+.campo-cabs .campo-cab.f .sub { margin-left: 0; margin-right: 4px; }
+.campo-rolar { overflow-x: auto; scrollbar-width: thin; }
+.campo.horiz { display: flex; flex-direction: row; align-items: stretch; max-width: 920px; min-width: 640px; min-height: 330px; padding: 6px 8px;
+  background: repeating-linear-gradient(90deg, #2E7D4F 0 46px, #2A7449 46px 92px); }
+.campo.horiz::before, .campo.horiz::after { top: 28%; bottom: 28%; left: auto; right: auto; width: 9%; height: auto; border: 2px solid rgba(255,255,255,.5); }
+.campo.horiz::before { left: 0; right: auto; border-left: 0; border-top: 2px solid rgba(255,255,255,.5); }
+.campo.horiz::after { right: 0; left: auto; border-right: 0; border-bottom: 2px solid rgba(255,255,255,.5); }
+.campo.horiz .campo-meio { width: 2px; height: auto; margin: -6px 4px; flex: none; }
+.campo.horiz .campo-metade { display: flex; flex-direction: row; flex: 1 1 0; justify-content: space-around; gap: 2px; }
+.campo.horiz .campo-linha { flex-direction: column; justify-content: space-evenly; align-items: center; }
+.campo.horiz .campo-linha .cj { flex: 0 0 auto; width: 62px; }
+.campo.horiz .cj-nome { max-width: 62px; }
+.campo.horiz .campo-metade .sub { align-self: center; flex: 1; }

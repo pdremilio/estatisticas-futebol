@@ -1365,16 +1365,23 @@
       return `<div class="cj ${l === "h" ? "c" : "f"}" title="${h(j.n)}${s ? ` · temporada: ${s.jg} jogos, ${s.g} gols, ${s.a} assist.` : ""}">
         <span class="cj-bola">${h(j.num)}${noJogo ? `<span class="cj-ic">${noJogo}</span>` : ""}</span><span class="cj-nome">${h(nome)}</span>${nums}</div>`;
     };
+    const horiz = estado.campoVis === "h";
     const metade = (l) => {
       const ls = lados[l];
       if (!ls) return `<div class="campo-metade ${l}"><p class="sub">Sem escalação.</p></div>`;
       const top = destaquesElenco(p, l);
-      // mandante ataca para cima (goleiro embaixo); visitante ataca para baixo e fica espelhado
-      const ordem = l === "h" ? ls.slice().reverse() : ls;
-      return `<div class="campo-metade ${l}">${ordem.map((linha) => `<div class="campo-linha">${(l === "a" ? linha.slice().reverse() : linha).map((j) => jogador(l, j, top)).join("")}</div>`).join("")}</div>`;
+      // em pé: mandante ataca para cima (goleiro embaixo) e o visitante para baixo, espelhado.
+      // deitado: mandante à esquerda atacando para a direita (o lado esquerdo do time fica em cima); visitante espelhado
+      const ordem = horiz ? (l === "h" ? ls : ls.slice().reverse()) : l === "h" ? ls.slice().reverse() : ls;
+      const virar = horiz ? l === "a" : l === "a";
+      return `<div class="campo-metade ${l}">${ordem.map((linha) => `<div class="campo-linha">${(virar ? linha.slice().reverse() : linha).map((j) => jogador(l, j, top)).join("")}</div>`).join("")}</div>`;
     };
     const cab = (l, tid) => `<div class="campo-cab ${l === "h" ? "c" : "f"}">${escudo(tid)}<b>${h(nomeTime(tid))}</b><span class="sub">${h((e[l] && e[l].form) || "")}${e[l] && e[l].prov ? " · provável" : ""}</span></div>`;
-    return `<div class="campo-bloco">${cab("a", p.a)}<div class="campo">${metade("a")}<div class="campo-meio"></div>${metade("h")}</div>${cab("h", p.h)}
+    const vis = `<div class="campo-vis alternar" role="group" aria-label="Campinho">${[["v", "Em pé"], ["h", "Deitado"]].map(([k, r]) => `<button type="button" data-campovis="${k}" aria-pressed="${(horiz ? "h" : "v") === k}">${r}</button>`).join("")}</div>`;
+    const campo = horiz
+      ? `<div class="campo-cabs">${cab("h", p.h)}${cab("a", p.a)}</div><div class="campo-rolar"><div class="campo horiz">${metade("h")}<div class="campo-meio"></div>${metade("a")}</div></div>`
+      : `${cab("a", p.a)}<div class="campo">${metade("a")}<div class="campo-meio"></div>${metade("h")}</div>${cab("h", p.h)}`;
+    return `<div class="campo-bloco">${vis}${campo}
       <p class="sub nota">Números de cada jogador na temporada, somando todas as competições do time (liga, copas e continental): <b>G</b> gols · <b>A</b> assistências · <b>J</b> jogos. <span class="cj-num art">dourado</span> = artilheiro do time, <span class="cj-num gar">azul</span> = líder de assistências.</p></div>`;
   }
   // colunas da lista de jogadores (números na temporada); clicar no título ordena pela coluna
@@ -1398,6 +1405,14 @@
     return new Set([...(gol ? [gol[0]] : []), ...linha.map(([id]) => id)]);
   }
   estado.escOrd = ler("esc_ord", "pos");
+  estado.campoVis = ler("campo_vis", "v"); // campinho em pé ("v") ou deitado ("h")
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest && e.target.closest("[data-campovis]");
+    if (!t) return;
+    estado.campoVis = t.dataset.campovis;
+    guardar("campo_vis", estado.campoVis);
+    aoVivoAtualizado();
+  });
   const valorEsc = (s, k, t5) => (k === "t5" ? (t5 == null ? -1 : t5) : !s ? -1 : k === "cart" ? s.am * 1 + s.vm * 3 : k === "min" ? (s.min == null || s.min < 0 ? -1 : s.min) : s[k] || 0);
   const fMin = (m) => (m == null ? "…" : m < 0 ? "–" : m >= 1000 ? Math.floor(m / 1000) + "." + String(m % 1000).padStart(3, "0") : String(m));
   function tabelaJogadores(p, l, tid) {
@@ -5030,9 +5045,10 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-17-2",
+    v: "2026-12-18-1",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["⚽", "Campinho deitado", "nas Escalações, escolha entre o campinho em pé ou deitado (mandante à esquerda); as posições agora vêm em português (GOL, ZAG, VOL, MEI, CA...)."],
       ["🧠", "Análise ScanBall", "nova aba que separa todo dia os jogos que mais valem a pena em cada método: jogos decisivos, over limite / gol no final, back favorito no 1º tempo, favorito no 2º tempo e lay 1x0 / 0x1."],
       ["🏷️", "Selo SB", "os jogos indicados ganham o selo SB na lista, e a aba Pré-jogo explica por que cada um entrou."],
       ["🏆", "Copas e classificação", "copas em mata-mata (Copa do Rei, Carabao...) mostram só a artilharia, e mais ligas ganharam as cores de vaga e rebaixamento."],
