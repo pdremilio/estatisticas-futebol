@@ -3825,9 +3825,17 @@
 
   // placar só do 1º ou do 2º tempo (jogos sem placar do intervalo ficam de fora)
   function jogosDoTempo(jogos, t) {
-    return jogos.filter((p) => p.hh != null && p.ha != null).map((p) => Object.assign({}, p, {
-      fh: t === 1 ? p.hh : p.fh - p.hh, fa: t === 1 ? p.ha : p.fa - p.ha, hh: null, ha: null,
-    }));
+    return jogos.filter((p) => p.hh != null && p.ha != null).map((p) => {
+      const fh = t === 1 ? p.hh : p.fh - p.hh, fa = t === 1 ? p.ha : p.fa - p.ha;
+      // só os gols daquele tempo (acréscimo do 1º tempo vem como 45); se a conta não bater com o placar do tempo,
+      // o jogo fica sem a ordem dos gols (melhor sem "marcou primeiro" do que com um errado)
+      let gl = p.gl;
+      if (Array.isArray(p.gl)) {
+        const so = p.gl.filter((g) => (t === 1 ? g[0] <= 45 : g[0] > 45));
+        gl = so.length === fh + fa ? so : undefined;
+      }
+      return Object.assign({}, p, { fh, fa, hh: null, ha: null, gl });
+    });
   }
 
   function controleUltimos() {
@@ -3889,7 +3897,9 @@
     const tipos = TIPOS_GOL.filter(([k]) => k !== "o");
     const CURTO = { c: "Cabeça", e: "Escan&shy;teio", b: "Bola parada", f: "Falta direta", p: "Pênal&shy;ti", k: "Contra-&#8203;ataque", x: "Fora da área", r: "Cruza&shy;mento" };
     const NOME = { c: "De cabeça", e: "Após escanteio", b: "Bola parada", f: "Falta direta", p: "Pênalti", k: "Contra-ataque", x: "De fora da área", r: "Após cruzamento" };
-    const corpo = b.jg ? graficoColunas(tipos.map(([k]) => ({ a: b.tm[k], b: b.ts[k], rot: CURTO[k], dica: `${NOME[k]}: ${b.tm[k]} marcados, ${b.ts[k]} sofridos` })), cls, { min: 8, extra: "tipos" })
+    const semTipo = b.jg && b.tm.n + b.ts.n >= 3 && !tipos.some(([k]) => b.tm[k] || b.ts[k]);
+    const corpo = semTipo ? `<p class="sub">A narração destes jogos não diz como foram os gols (${b.tm.n} marcados e ${b.ts.n} sofridos sem o tipo).</p>`
+      : b.jg ? graficoColunas(tipos.map(([k]) => ({ a: b.tm[k], b: b.ts[k], rot: CURTO[k], dica: `${NOME[k]}: ${b.tm[k]} marcados, ${b.ts[k]} sofridos` })), cls, { min: 8, extra: "tipos" })
       + legendaDupla(cls, `${b.tm.n} gols marcados e ${b.ts.n} sofridos nesses jogos`) : `<p class="sub">Ainda sem o detalhe dos gols destes jogos.</p>`;
     return `<div class="lateral lateral-tipos"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, "Tipos de gol"))}</h3>${controleUltimos()}</div>${corpo}</div>`;
   }
@@ -4116,6 +4126,9 @@
       const bH = M.bucketDeJogos(jh, p.h), bA = M.bucketDeJogos(ja, p.a);
       const titulos = { inteiro: "Jogo inteiro", tempos: `${tempo}º tempo`, overs: "Overs", gtipos: "Tipos de gols", periodos: "Períodos dos gols", extras: "Extras" };
       const semDetalhe = (aba === "gtipos" || aba === "periodos") ? !(bH.jg + bA.jg) : aba === "extras" ? !(bH.je + bA.je) : false;
+      // a narração de algumas competições (ex.: 2. Bundesliga) não diz como foi o gol: vários gols e nenhum com tipo
+      const comTipo = (b) => TIPOS_GOL.reduce((s2, [k]) => s2 + (b.tm[k] || 0) + (b.ts[k] || 0), 0);
+      const semTipo = aba === "gtipos" && !semDetalhe && bH.tm.n + bH.ts.n + bA.tm.n + bA.ts.n >= 6 && !comTipo(bH) && !comTipo(bA);
       const lateral = (tid, jogos, ladoX, cls) => (aba === "overs" ? distribuicaoGols(jogos, tid, ladoX, cls)
         : aba === "extras" ? painelExtras(code, tid, jogos, ladoX, cls)
         : aba === "periodos" ? painelPeriodos(tid, jogos, ladoX, cls)
@@ -4132,7 +4145,7 @@
               <button type="button" data-recorte="lado" aria-pressed="${!lado}">Casa-Fora</button>
               <button type="button" data-recorte="total" aria-pressed="${lado}">Total</button></div></div>
           <div class="centro-nomes"><span class="c">${h(nomeTime(p.h))}</span><span class="f">${h(nomeTime(p.a))}</span></div>
-          ${semDetalhe ? `<div class="vazio vazio-curto">Ainda sem ${aba === "extras" ? "estatísticas" : "detalhe dos gols"} destes jogos. ${B5 ? "Elas vão sendo baixadas aos poucos nas atualizações." : "Disponível com a fonte principal de dados."}</div>` : tabelaCentral(tempo ? "tempo" : aba, bH, bA)}
+          ${semTipo ? `<div class="vazio vazio-curto"><strong>Sem o tipo dos gols nesta competição</strong>A narração da ESPN destes jogos só diz que saiu o gol, sem contar como (cabeça, pênalti, de fora da área…). Por isso não dá para separar por tipo — não é que não houve gols assim.</div>` : semDetalhe ? `<div class="vazio vazio-curto">Ainda sem ${aba === "extras" ? "estatísticas" : "detalhe dos gols"} destes jogos. ${B5 ? "Elas vão sendo baixadas aos poucos nas atualizações." : "Disponível com a fonte principal de dados."}</div>` : tabelaCentral(tempo ? "tempo" : aba, bH, bA)}
           ${aba === "extras" ? blocoXg(code, p) + blocoAtaques5d(code, p) : ""}
           ${botoesTempo}
           <p class="sub nota">${aba === "gtipos" ? "Porcentagem sobre os gols com a narração do lance; um gol pode ter mais de um tipo (ex.: de cabeça após escanteio). " : aba === "periodos" ? "Porcentagem sobre os gols de cada time; acréscimos contam no fim de cada tempo. " : ""}${tempo ? `Cada jogo conta só pelo placar do ${tempo}º tempo. ` : ""}${fim ? "Números de antes desta partida. " : ""}${estado.ultimos ? "Considerando os últimos 5 jogos" : "Considerando todos os jogos"} ${lado ? "no total" : "do mandante em casa e do visitante fora"}.</p>
@@ -5447,7 +5460,11 @@
   }
 
   let ultimaAba = null;
+  // rolagem de cada tela: ao voltar de um jogo, a lista abre onde você estava (e não lá no alto)
+  const rolagemTela = new Map();
+  const chaveRolagem = (c) => (/^(jogos|filtros)\//.test(c) || c === "//" ? c + "|" + estado.dia : c);
   function render() {
+    const yAntes = window.scrollY, chaveAntes = ultimaAba ? chaveRolagem(ultimaAba) : "";
     const partes = decodeURIComponent(location.hash.slice(1)).split("/");
     const aba = partes[0] || "jogos";
     const abaMenu = aba === "jogo" ? "jogos" : aba === "time" ? "times" : aba;
@@ -5479,7 +5496,15 @@
     requestAnimationFrame(abaAtivaAVista);
     const chave = aba + "/" + (partes[1] || "") + "/" + (partes[2] || "");
     const noPainel = aba === "jogo" && estado.sel;
-    if (ultimaAba !== chave && !noPainel && !(aba === "jogos" && /^jogo\//.test(ultimaAba || "") && ladoALado())) window.scrollTo(0, 0);
+    if (ultimaAba !== chave) {
+      if (chaveAntes) rolagemTela.set(chaveAntes, yAntes);
+      const volta = aba !== "jogo" ? rolagemTela.get(chaveRolagem(chave)) : null;
+      if (volta != null && /^(jogo|time)\//.test(ultimaAba || "")) {
+        // voltou de um jogo (ou de um time) para a lista: mesma altura de antes
+        window.scrollTo(0, volta);
+        requestAnimationFrame(() => { if (Math.abs(window.scrollY - volta) > 4) window.scrollTo(0, volta); });
+      } else if (!noPainel && !(aba === "jogos" && /^jogo\//.test(ultimaAba || "") && ladoALado())) window.scrollTo(0, 0);
+    }
     ultimaAba = chave;
     document.querySelectorAll("tr[data-ir]").forEach((tr) => tr.setAttribute("tabindex", "0"));
   }
