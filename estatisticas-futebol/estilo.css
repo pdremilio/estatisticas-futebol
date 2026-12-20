@@ -1787,3 +1787,16 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .esc-sit { font-size: 12px; margin-left: 2px; cursor: help; }
 .esc-tab tr.fora-jogo td { opacity: .55; }
 .esc-tab tr.fora-jogo td.esq { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--derrota) 70%, transparent); }
+
+/* avisos de fechamento de posição (Análise ScanBall) */
+.fecho-bt { margin-top: 8px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--linha); background: var(--superficie); color: var(--tinta); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.fecho-bt:hover { border-color: var(--casa); }
+.fecho-bt[aria-pressed="true"] { background: color-mix(in srgb, var(--casa) 18%, transparent); border-color: var(--casa); }
+.fecho-ajuda a { color: inherit; text-decoration: underline; }
+.fecho-faixa { margin: 10px 0 2px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--casa) 45%, var(--linha)); border-radius: var(--raio-p); background: color-mix(in srgb, var(--casa) 8%, transparent); font-size: 13px; }
+.fecho-tit { display: block; font-weight: 700; margin-bottom: 4px; }
+.fecho-faixa ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fecho-faixa li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.fecho-faixa li span { color: var(--tinta-2); flex: 1 1 200px; }
+.fecho-faixa li .botao-q { padding: 2px 6px; font-size: 12px; }
+.toast.fixo { border-color: var(--casa); box-shadow: 0 0 0 2px color-mix(in srgb, var(--casa) 40%, transparent), 0 10px 30px rgba(0,0,0,.35); }

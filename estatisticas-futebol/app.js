@@ -3200,6 +3200,59 @@
   //   over limite: gol depois dos 75'
   const AN_JAN = { b1Ent: 5, b1Fim: 30, f2Ini: 45, f2Fim: 80, layTol: 10, laySai: 65, ovIni: 75 };
   const PER15 = (m) => (m <= 15 ? 0 : m <= 30 ? 1 : m <= 45 ? 2 : m <= 60 ? 3 : m <= 75 ? 4 : 5);
+  // avisos de fechamento pedidos pela pessoa: { "code:id": { método: { fl, pl, ko } } } (só em jogo com o selo SB)
+  const fechos = (() => { const o = ler("fechos", {}) || {}, lim = Date.now() - 30 * 3600e3; for (const k in o) { const v = o[k] || {}; if (!Object.values(v).some((x) => x && Date.parse(x.ko) > lim)) delete o[k]; } return o; })();
+  const temFecho = (k) => !!(fechos[k] && Object.keys(fechos[k]).length);
+  // ---------- avisos de fechamento (mesma regra no site e no servidor das notificações)
+  // e = { f: "1" | "ht" | "2" | "fim", m: minuto do relógio, gl: [[minuto, "h"|"a"], ...] (gols em ordem; 1º tempo até 45) }
+  // Devolve os passos que já aconteceram: [chave, título, detalhe]. Quem chama manda só os que ainda não mandou.
+  const FECHO_JAN = { b1Ent: 5, b1Fim: 30, f2Fim: 80, layTol: 10, laySai: 65, ovIni: 75 };
+  const FECHO_NOME = { back1: "Back favorito", fav2: "Favorito no 2º tempo", lay10: "Lay", over: "Gol no final" };
+  function passosFecho(met, fl, pl, e, nf) {
+    const J = FECHO_JAN, out = [], gl = e.gl || [], g0 = gl[0], meu = (g) => g[1] === fl, mm = (g) => g[0] + "'";
+    // minuto corrido para as saídas por tempo (no intervalo fica nos 45; no fim não dispara saída por tempo atrasada)
+    const m = e.f === "1" ? Math.min(e.m || 0, 45) : e.f === "ht" ? 45 : e.f === "2" ? Math.max(e.m || 0, 46) : -1;
+    const nome = met === "lay10" ? `Lay ${pl}` : FECHO_NOME[met] || met;
+    const P = (k, ic, acao, det) => out.push([k, `${ic} ${nome}: ${acao}`, det]);
+    if (met === "back1") {
+      if (g0 && g0[0] <= J.b1Ent) P("sem", "➖", "sem entrada", `gol aos ${mm(g0)}, antes da entrada (${J.b1Ent}')`);
+      else {
+        if (m >= J.b1Ent || (g0 && g0[0] > J.b1Ent)) P("ent", "⭐", "janela aberta", `0x0 aos ${J.b1Ent}': a janela vai até os ${J.b1Fim}'`);
+        if (g0 && g0[0] <= J.b1Fim) {
+          if (meu(g0)) P("ok", "✅", "feche no green", `gol do ${nf} aos ${mm(g0)}`);
+          else P("stop", "❌", "feche a posição", `a zebra marcou aos ${mm(g0)}`);
+        } else if (m >= J.b1Fim) P("tempo", "⏱️", "hora de sair", `0x0 aos ${J.b1Fim}': saída por tempo (depois disso o ritmo costuma cair)`);
+      }
+    } else if (met === "fav2") {
+      if (e.f === "1") return out;
+      const ht = gl.filter((g) => g[0] <= 45), a = ht.filter(meu).length, b = ht.length - a;
+      const int = fl === "h" ? `${a}x${b}` : `${b}x${a}`;
+      if (a > b) P("sem", "➖", "sem entrada", `o ${nf} já ganha no intervalo (${int})`);
+      else {
+        P("ent", "📈", "entrada no 2º tempo", `${int} no intervalo, ${nf} sem ganhar: janela até os ${J.f2Fim}'`);
+        const g2 = gl.find((g) => g[0] > 45 && g[0] <= J.f2Fim);
+        if (g2) {
+          if (meu(g2)) P("ok", "✅", "feche no green", `gol do ${nf} aos ${mm(g2)}`);
+          else P("stop", "❌", "feche a posição", `a zebra marcou aos ${mm(g2)}`);
+        } else if (m >= J.f2Fim) P("tempo", "⏱️", "hora de sair", `sem gol até os ${J.f2Fim}': saída por tempo`);
+      }
+    } else if (met === "lay10") {
+      if (g0 && g0[0] <= J.laySai) {
+        if (!meu(g0)) P("ok", "✅", "pode fechar no green", `a zebra marcou aos ${mm(g0)}: o ${pl} morreu`);
+        else {
+          P("corr", "⚠️", "favorito abriu o placar", `${pl} aos ${mm(g0)}: espere no máximo até os ${g0[0] + J.layTol}' pelo 2º gol`);
+          const g1 = gl[1];
+          if (g1 && g1[0] - g0[0] <= J.layTol) P("ok2", "✅", "feche no green", `2º gol aos ${mm(g1)}`);
+          else if (m >= g0[0] + J.layTol) P("stop", "❌", "feche a posição (correção)", `${J.layTol} min no ${pl} sem o 2º gol`);
+        }
+      } else if (m >= J.laySai) P("tempo", "⏱️", "hora de sair", `0x0 aos ${J.laySai}': saída por tempo (um ${pl} tardio é a correção mais violenta)`);
+    } else if (met === "over") {
+      const gf = gl.find((g) => g[0] > J.ovIni);
+      if (e.f === "2" && m >= J.ovIni) P("ent", "⏰", "janela aberta", `${J.ovIni}' no relógio: começa a janela do gol no final`);
+      if (gf) P("ok", "✅", "feche no green", `gol aos ${mm(gf)}`);
+    }
+    return out;
+  }
   const CP_DIG = "0123456789abcdefghijklmnopqrstuvwxyz";
   // chutes por período guardados pelo robô ("hhhhhh-aaaaaa"): o gráfico dos jogos passados em números
   function lerCp(s) {
@@ -3791,9 +3844,15 @@
       const x = A.r[id].find((y) => y.code === code && String(y.p.i) === String(p.i)), m = AN_METODOS.find((mm) => mm[0] === id);
       if (!x) return "";
       const tags = x.tags.filter((t) => (t[2] === "info" ? ((info = t), false) : true));
-      return `<div class="an-pre-item"><h4><i aria-hidden="true">${m[1]}</i>${h(m[2])}<small>${pos}º do dia · nota ${Math.round(x.nota)}${x.odd ? ` · odd ${fNum(x.odd, 2)}` : ""}</small></h4>${tagsAn(tags)}</div>`;
+      return `<div class="an-pre-item"><h4><i aria-hidden="true">${m[1]}</i>${h(m[2])}<small>${pos}º do dia · nota ${Math.round(x.nota)}${x.odd ? ` · odd ${fNum(x.odd, 2)}` : ""}</small></h4>${tagsAn(tags)}${FECHO_NOME[id] ? botaoFecho(code, p, id, x) : ""}</div>`;
     }).join("");
-    return `<section class="an-pre"><div class="pre-cab"><h3><span class="an-selo-g">SB</span> Indicado pela Análise ScanBall</h3><a href="#analise" class="sub">ver todos do dia</a></div>${itens}${info ? `<p class="sub an-pre-info">${info[0]} ${h(info[1])}</p>` : ""}</section>`;
+    const temBt = ms.some(([id]) => FECHO_NOME[id]);
+    return `<section class="an-pre"><div class="pre-cab"><h3><span class="an-selo-g">SB</span> Indicado pela Análise ScanBall</h3><a href="#analise" class="sub">ver todos do dia</a></div>${itens}${info ? `<p class="sub an-pre-info">${info[0]} ${h(info[1])}</p>` : ""}
+      ${temBt ? `<p class="sub an-pre-info fecho-ajuda">🔔 O aviso de fechamento avisa a entrada e a hora de sair da posição pela janela do método (e favorita o jogo). ${push.ativo ? "Chega também com o site fechado, pelas notificações deste aparelho." : `Com o site aberto, aparece aqui; para receber com o site fechado, <a href="#avisos">ligue as notificações</a>.`}</p>` : ""}</section>`;
+  }
+  function botaoFecho(code, p, met, x) {
+    const k = code + ":" + p.i, on = !!(fechos[k] && fechos[k][met]);
+    return `<button type="button" class="fecho-bt" data-fecho="${met}" data-fk="${h(k)}" data-ffl="${x.fl || "h"}" data-fpl="${x.pl || (x.fl === "a" ? "0x1" : "1x0")}" aria-pressed="${on}">🔔 ${on ? "Aviso de fechamento ligado" : "Avisar a hora de fechar"}</button>`;
   }
 
   // ------------------------------------------------------------ JOGO (página)
@@ -4346,7 +4405,7 @@
     } else {
       conteudo = abaRanking(code, p);
     }
-    return `${cab}${semPar}${incompleto}${abas}<div class="aba-conteudo">${conteudo}</div>`;
+    return `${cab}${faixaFecho(code, p)}${semPar}${incompleto}${abas}<div class="aba-conteudo">${conteudo}</div>`;
   }
 
   function abaRanking(code, p) {
@@ -4792,7 +4851,8 @@
       const p = x.p, ko = Date.parse(p.d);
       if (!p.h || !p.a || !(ko > agora - 3.5 * 3600e3 && ko < agora + 3 * 86400e3) || ["FINISHED", "CANCELLED", "POSTPONED", "AWARDED"].includes(p.s)) continue;
       if (!(favoritos.has(chaveFav(x.code, p)) || favTimes.has(String(p.h)) || favTimes.has(String(p.a)) || favLigas.has(x.code))) continue;
-      out.push({ k: x.code + ":" + p.i, ko: p.d, h: nomes(p.h), a: nomes(p.a), hn: nomeTime(p.h), an: nomeTime(p.a), url: location.pathname.split("/").pop() + "#jogo/" + x.code + "/" + p.i });
+      const k = x.code + ":" + p.i, tr = temFecho(k) ? Object.entries(fechos[k]).map(([m, v]) => ({ m, fl: v.fl, pl: v.pl })) : null;
+      out.push({ k, ko: p.d, h: nomes(p.h), a: nomes(p.a), hn: nomeTime(p.h), an: nomeTime(p.a), url: location.pathname.split("/").pop() + "#jogo/" + x.code + "/" + p.i, ...(tr ? { tr } : {}) });
       if (out.length >= 150) break;
     }
     return out;
@@ -5061,9 +5121,11 @@
     el.innerHTML = `<button type="button" class="toast-abrir"><b>${h(n.titulo)}</b><span>${h(n.corpo)}</span></button><button type="button" class="toast-x" aria-label="Fechar aviso" title="Fechar">×</button>`;
     el.querySelector(".toast-abrir").addEventListener("click", () => { if (n.url) location.hash = n.url.replace(/^#/, ""); fecharToast(el); });
     el.querySelector(".toast-x").addEventListener("click", () => fecharToast(el));
-    let t = setTimeout(() => fecharToast(el), 9000);
+    // aviso de fechamento fica na tela até a pessoa fechar (é a hora de agir)
+    if (n.fixo) el.classList.add("fixo");
+    let t = n.fixo ? 0 : setTimeout(() => fecharToast(el), 9000);
     el.addEventListener("mouseenter", () => clearTimeout(t));
-    el.addEventListener("mouseleave", () => { clearTimeout(t); t = setTimeout(() => fecharToast(el), 4000); });
+    el.addEventListener("mouseleave", () => { clearTimeout(t); if (!n.fixo) t = setTimeout(() => fecharToast(el), 4000); });
     toastsEl.appendChild(el);
     const vivos = toastsEl.querySelectorAll(".toast:not(.saindo)");
     for (let k = 0; k < vivos.length - 3; k++) vivos[k].remove();
@@ -5125,6 +5187,96 @@
     }
   }
   setInterval(() => { try { verificarNotificacoes(); } catch (e) {} }, 20000);
+
+  // ---------- avisos de fechamento de posição (Análise ScanBall): a pessoa liga no jogo com o selo SB; com o site aberto
+  // os avisos aparecem aqui (e com a aba escondida, se as notificações com o site fechado estiverem desligadas);
+  // com o site fechado, quem avisa é o servidor das notificações (mesma regra, passosFecho)
+  const minBase = (t) => { const m = String(t || "").match(/(\d+)/); return m ? Number(m[1]) : 0; };
+  const fechoMem = new Map(); // gols vistos pelo site quando a narração não tem os minutos
+  function estadoFecho(k, p) {
+    const vv = p.vv || {};
+    let f;
+    if (encerrada(p)) f = "fim";
+    else if (p.s === "PAUSED" || /interv/i.test(vv.min || "")) f = "ht";
+    else if (aoVivo(p)) f = vv.per >= 2 || minBase(vv.min) > 45 ? "2" : "1";
+    else return null;
+    const m = f === "ht" ? 45 : minBase(vv.min), g = [p.fh || 0, p.fa || 0];
+    // gols com minuto pela narração, quando ela bate com o placar
+    const pr = vv.pr, ev = pr ? (pr.ev0 || pr.ev || []).filter((e) => e.k === "gol") : [];
+    if (ev.length && ev.length === g[0] + g[1] && ev.every((e) => e.min)) {
+      const gl = ev.map((e) => { const b = minBase(e.min), s = pr.slots && pr.slots[e.i]; return [s && s.per === 1 ? Math.min(b, 45) : s && s.per >= 2 && b <= 45 ? 46 : b, e.l]; }).sort((a, b) => a[0] - b[0]);
+      return { f, m, gl };
+    }
+    let mem = fechoMem.get(k);
+    if (!mem) { mem = { g, gl: [], ok: g[0] + g[1] === 0 }; fechoMem.set(k, mem); }
+    else {
+      const min = f === "1" ? Math.min(m || 1, 45) : f === "ht" ? 45 : Math.max(m || 46, 46);
+      for (const [l, i] of [["h", 0], ["a", 1]]) {
+        const d = g[i] - mem.g[i];
+        for (let x = 0; x < d && x < 5; x++) mem.gl.push([min, l]);
+        for (let x = 0; x < -d; x++) { const j = mem.gl.map((y) => y[1]).lastIndexOf(l); if (j >= 0) mem.gl.splice(j, 1); }
+      }
+      mem.gl.sort((a, b) => a[0] - b[0]); mem.g = g;
+    }
+    return mem.ok ? { f, m, gl: mem.gl } : null;
+  }
+  const fechoBase = new Set(), fechoVistos = (() => { const o = ler("fecho_vistos", {}) || {}, lim = Date.now() - 36 * 3600e3; for (const k in o) if (o[k] < lim) delete o[k]; return o; })();
+  function verificarFechos() {
+    for (const k in fechos) {
+      const [code, id] = k.split(":"), p = acharPartida(code, id);
+      if (!p || !p.h || !p.a) continue;
+      const e = estadoFecho(k, p);
+      if (!e) continue;
+      for (const met in fechos[k]) {
+        const t = fechos[k][met], nf = nomeTime(t.fl === "a" ? p.a : p.h), b = `${k}:${met}`;
+        const passos = passosFecho(met, t.fl, t.pl, e, nf), primeira = !fechoBase.has(b);
+        fechoBase.add(b);
+        for (const [c, titulo, det] of passos) {
+          const ch = b + ":" + c;
+          if (fechoVistos[ch]) continue;
+          fechoVistos[ch] = Date.now(); guardar("fecho_vistos", fechoVistos);
+          if (primeira) continue; // abriu o site com o jogo andando: o que já passou não vira aviso
+          const n = { chave: "fecho:" + ch, titulo, corpo: `${nomeTime(p.h)} ${p.fh ?? 0}×${p.fa ?? 0} ${nomeTime(p.a)} · ${det}`, url: `#jogo/${code}/${p.i}` };
+          if (document.visibilityState === "visible") { toast(Object.assign({ fixo: true }, n)); tocarAviso(2); }
+          else if (!push.ativo && temNotificacao() && Notification.permission === "granted") notificar(n, true);
+        }
+      }
+    }
+  }
+  setInterval(() => { try { verificarFechos(); } catch (e) {} }, 8000);
+  // faixa na página do jogo: o que está ligado e em que pé está cada método
+  function faixaFecho(code, p) {
+    const k = code + ":" + p.i;
+    if (!temFecho(k)) return "";
+    let e = null;
+    try { e = estadoFecho(k, p); } catch (x) { e = null; }
+    const linhas = Object.entries(fechos[k]).map(([met, t]) => {
+      const nf = nomeTime(t.fl === "a" ? p.a : p.h), ult = e ? passosFecho(met, t.fl, t.pl, e, nf).pop() : null;
+      const nome = met === "lay10" ? `Lay ${t.pl}` : FECHO_NOME[met];
+      const st = ult ? `${ult[1].replace(/^(\S+) [^:]+: /, "$1 ")} · ${ult[2]}` : encerrada(p) ? "jogo encerrado" : aoVivo(p) ? "esperando a janela" : "liga sozinho quando o jogo começar";
+      return `<li><b>${h(nome)}</b><span>${h(st)}</span><button type="button" class="botao-q texto" data-fecho="${met}" data-fk="${h(k)}" data-foff>Desligar</button></li>`;
+    }).join("");
+    return `<div class="fecho-faixa"><span class="fecho-tit">🔔 Avisos de fechamento</span><ul>${linhas}</ul></div>`;
+  }
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest && ev.target.closest("[data-fecho]");
+    if (!b) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const k = b.dataset.fk, met = b.dataset.fecho, [code, id] = k.split(":"), p = acharPartida(code, id);
+    const on = !(fechos[k] && fechos[k][met]) && b.dataset.foff == null;
+    if (on) {
+      if (!p) return;
+      fechos[k] = Object.assign(fechos[k] || {}, { [met]: { fl: b.dataset.ffl === "a" ? "a" : "h", pl: b.dataset.fpl === "0x1" ? "0x1" : "1x0", ko: p.d } });
+      guardar("fechos", fechos);
+      if (!favoritos.has(k)) favoritos.add(k);
+      favMudou(k); // guarda e manda os favoritos (com os avisos) para o servidor das notificações
+    } else {
+      if (fechos[k]) { delete fechos[k][met]; if (!Object.keys(fechos[k]).length) delete fechos[k]; }
+      guardar("fechos", fechos);
+      pushSincronizar();
+    }
+    render();
+  }, true);
 
   // como a chance de vitória é calculada + teste do modelo novo contra o antigo nos jogos que já aconteceram
   function telaModelo() {
@@ -5335,6 +5487,7 @@
     });
   }
   function favMudou(k) {
+    if (k && !favoritos.has(k) && fechos[k]) { delete fechos[k]; guardar("fechos", fechos); } // desfavoritou: sem aviso de fechamento
     guardar("favoritos", [...favoritos]);
     salvarGrupos();
     pushSincronizar();
@@ -5695,9 +5848,10 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-20-1",
+    v: "2026-12-20-2",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["🔔", "Aviso de fechamento de posição", "nos jogos com o selo SB, toque em \"Avisar a hora de fechar\" no método (back favorito, favorito no 2º tempo, lay 1x0/0x1 ou gol no final): o site avisa a entrada e a hora de sair pela janela do método (gol do favorito, gol da zebra, correção no 1x0, saída por tempo). Com as notificações ligadas, chega mesmo com o site fechado."],
       ["🎯", "Análise ScanBall mais realista", "cada método agora mostra a chance estimada de green dentro de uma janela de trade de verdade (back favorito: entrada aos 5' e saída até os 30'; favorito no 2º tempo: só se ele não estiver ganhando no intervalo, saída aos 80'; lay 1x0/0x1: a correção conta como erro). Entraram marcou/sofreu primeiro, estilo de jogo (posse), pressão nos primeiros e nos últimos minutos dos jogos passados e a fase dos times. O ✅/❌ segue essas saídas, inclusive nos dias antigos."],
       ["🚑", "Desfalques e escalação provável", "na aba Escalações: lesionados, suspensos, dúvidas e pendurados de cada time, a provável do 365Scores com as posições certas e a escalação ideal do ScanBall (os melhores pelos números, sem os desfalques). Os minutos dos jogadores também carregam bem mais rápido."],
       ["⚽", "Campinho deitado", "nas Escalações, escolha entre o campinho em pé ou deitado (mandante à esquerda); as posições agora vêm em português (GOL, ZAG, VOL, MEI, CA...)."],
