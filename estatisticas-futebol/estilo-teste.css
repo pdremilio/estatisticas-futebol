@@ -1720,6 +1720,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .an-tags li i { font-style: normal; flex: none; }
 .an-tags li.alerta { background: color-mix(in srgb, var(--derrota) 15%, transparent); color: var(--tinta); }
 .an-tags li.info { background: none; border: 1px dashed var(--linha); }
+.an-tags li.chance { background: color-mix(in srgb, var(--casa) 14%, transparent); color: var(--tinta); font-weight: 600; }
 .an-mais { margin: 10px 0 0; text-align: center; }
 .pre-av i.an-selo { background: var(--tinta); color: var(--superficie); font-family: var(--fonte); font-size: 9px; font-weight: 800; letter-spacing: -.02em; }
 .an-pre { margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--linha); border-radius: var(--raio-p); background: var(--superficie-2); }

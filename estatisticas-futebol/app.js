@@ -3098,17 +3098,17 @@
   // no navegador (nada de servidor novo). Cada jogo ganha uma nota de 0 a 100 no método e as etiquetas do "por quê".
   const AN_METODOS = [
     ["decisivos", "🔥", "Jogos decisivos", "Vaga, título ou rebaixamento em jogo na reta final (últimas 5 rodadas)."],
-    ["over", "⏰", "Over limite / gol no final", "Jogos abertos, de lá e cá, com gol depois dos 75'."],
-    ["back1", "⭐", "Back favorito 1º tempo", "Favorito que marca cedo contra zebra que sofre no 1º tempo."],
-    ["fav2", "📈", "Favorito no 2º tempo", "Back com o favorito empatando ou lay com ele perdendo: favorito forte no 2º tempo e zebra que não ataca."],
-    ["lay10", "🎯", "Lay 1x0 / 0x1", "Contra o placar mínimo do favorito: precisa de gol da zebra ou de 2 gols do favorito."],
+    ["over", "⏰", "Over limite / gol no final", "Jogos que costumam ficar abertos no fim, com gol depois dos 75'."],
+    ["back1", "⭐", "Back favorito 1º tempo", "Entrada aos 5' com 0x0 e saída até os 30': favorito que abre o placar cedo."],
+    ["fav2", "📈", "Favorito no 2º tempo", "Se o favorito não estiver ganhando no intervalo: back empatando ou lay da zebra ganhando, saída aos 80'."],
+    ["lay10", "🎯", "Lay 1x0 / 0x1", "Contra o placar mínimo do favorito, com saída realista: no 1x0 parado, a correção vem rápido."],
   ];
   const AN_NOTA = {
     decisivos: "Conta só os pontos (sem saldo de gols nem confronto direto) e só entra nas últimas 5 rodadas. \"Pode\" quer dizer que a conta ainda permite, não que vai acontecer.",
-    over: "Gol depois dos 75': porcentagem dos jogos de cada time que tiveram gol (de qualquer lado) depois dos 75 minutos. Over 2,5 e ambas marcam: temporada na competição.",
-    back1: "Favorito pelas odds da bet365 (ou pela projeção do site, quando o jogo não tem odd). Jogo com a odd do favorito abaixo da mínima fica de fora. Marcou e sofreu no 1º tempo: no mando do jogo (em casa ou fora) quando o time tem pelo menos 5 jogos assim.",
-    fav2: "Fase: pontos nos últimos 5 jogos, em todas as competições, pesam na nota. Para entrar ao vivo: back com o favorito empatando ou lay com ele perdendo, só se a zebra não estiver atacando (se a zebra cria chances, melhor ir para o gol). A lista mostra os jogos em que esse cenário tem mais cara de aparecer.",
-    lay10: "Chance do placar pela projeção do site, ajustada às odds da casa quando o jogo tem. Quanto mais tempo o jogo fica no 1x0, pior para quem fez o lay: veja quanto tempo o favorito costuma levar até o próximo gol.",
+    over: "A chance estimada mistura a conta do jogo (gols esperados e em que minutos cada time costuma marcar e sofrer) com o que aconteceu nos jogos dos dois. Fim aberto ou travado: chutes dos dois times nos últimos 15 minutos dos jogos passados, contra a média da competição. Acerto: gol depois dos 75'.",
+    back1: "Janela realista: entra aos 5' com 0x0 e sai até os 30' (depois disso os times costumam baixar o ritmo). Acerto: o favorito abre o placar entre 6' e 30'. Erro: a zebra marca primeiro ou o jogo chega 0x0 aos 30'. Gol antes dos 5' não conta (não teve entrada). Pesam também marcou/sofreu primeiro, estilo (posse), pressão nos primeiros 30', fase e odd (abaixo da mínima fica de fora).",
+    fav2: "Só tem entrada se o favorito não estiver ganhando no intervalo. Acerto: o favorito marca entre 46' e 80' antes da zebra. Erro: a zebra marca antes, ou nada até os 80' (saída no prejuízo). Pesam a reação quando sofre primeiro, os chutes do favorito e da zebra no 2º tempo dos jogos passados, estilo e fase.",
+    lay10: "Não conta a posição levada até o fim. Acerto: a zebra abre o placar, ou o favorito abre e o 2º gol sai em até 10 minutos. Erro: o favorito abre e o jogo fica parado (correção), ou 0x0 até os 65' (saída por tempo, porque um 1x0 tardio é a correção mais violenta).",
   };
   const AN_N = 8, AN_MAIS = 20;
   estado.anMetodo = ler("an_metodo", "decisivos");
@@ -3192,27 +3192,130 @@
     }
     return r;
   }
-  // minuto dos gols de cada jogo do time: gol depois dos 75', placar 1x0 e o que acontece depois de abrir o placar
-  const memoMin = new Map();
-  function minutosTime(src, tid) {
+  // ---------- janelas de trade: o ✅/❌ segue uma saída realista, não a posição levada até o fim do jogo
+  //   back favorito 1º tempo: entra aos 5' com 0x0 e sai até os 30' (green se o favorito abrir o placar nessa janela)
+  //   favorito no 2º tempo: só entra se o favorito não estiver ganhando no intervalo; sai aos 80'
+  //   lay 1x0/0x1: se o favorito abre o placar, a correção vem rápido (aguenta no máximo 10 min esperando o 2º gol);
+  //   com 0x0, sai por tempo aos 65' (0x0 que vai longe é perigoso: um 1x0 tardio é a correção mais violenta)
+  //   over limite: gol depois dos 75'
+  const AN_JAN = { b1Ent: 5, b1Fim: 30, f2Ini: 45, f2Fim: 80, layTol: 10, laySai: 65, ovIni: 75 };
+  const PER15 = (m) => (m <= 15 ? 0 : m <= 30 ? 1 : m <= 45 ? 2 : m <= 60 ? 3 : m <= 75 ? 4 : 5);
+  const CP_DIG = "0123456789abcdefghijklmnopqrstuvwxyz";
+  // chutes por período guardados pelo robô ("hhhhhh-aaaaaa"): o gráfico dos jogos passados em números
+  function lerCp(s) {
+    if (typeof s !== "string" || s.length !== 13 || s[6] !== "-") return null;
+    const v = (t) => t.split("").map((c) => CP_DIG.indexOf(c)), h = v(s.slice(0, 6)), a = v(s.slice(7));
+    return h.concat(a).some((x) => x < 0) ? null : { h, a };
+  }
+  // o que cada janela dá nos jogos passados do time (na competição dos números dele)
+  const memoPerfil = new Map();
+  function perfilTime(src, tid) {
     const k = src + ":" + tid;
-    if (memoMin.has(k)) return memoMin.get(k);
-    let n = 0, g75 = 0, fim10 = 0, fim01 = 0, abriu = 0, segurou = 0, somaMin = 0, nMin = 0;
+    if (memoPerfil.has(k)) return memoPerfil.get(k);
+    const r = { n: 0, b1n: 0, b1eu: 0, b1eles: 0, f2n: 0, f2eu: 0, f2eles: 0, ln: 0, lEu: 0, lEles: 0, lEuRap: 0, lElesRap: 0, l00: 0,
+      g75: 0, cpN: 0, cpEu: [0, 0, 0, 0, 0, 0], cpEles: [0, 0, 0, 0, 0, 0] };
     for (const p of (preps[src] || {}).partidas || []) {
-      if (!p.gl || !encerrada(p)) continue;
+      if (!encerrada(p)) continue;
       const casa = String(p.h) === tid;
       if (!casa && String(p.a) !== tid) continue;
-      const eu = casa ? "h" : "a", gm = casa ? p.fh : p.fa, gs = casa ? p.fa : p.fh;
-      const gols = p.gl.map((g) => [g[0], g[1] === eu]).sort((a, b) => a[0] - b[0]);
-      n++;
-      if (gols.some((g) => g[0] > 75)) g75++;
-      if (gm === 1 && gs === 0) fim10++;
-      if (gm === 0 && gs === 1) fim01++;
-      if (gols.length && gols[0][1]) { abriu++; if (gols.length === 1) segurou++; else { somaMin += Math.max(0, gols[1][0] - gols[0][0]); nMin++; } }
+      const cp = lerCp(p.cp);
+      if (cp) { r.cpN++; for (let i = 0; i < 6; i++) { r.cpEu[i] += (casa ? cp.h : cp.a)[i]; r.cpEles[i] += (casa ? cp.a : cp.h)[i]; } }
+      if (!Array.isArray(p.gl) || p.fh == null) continue;
+      const eu = casa ? "h" : "a", gols = p.gl.filter((g) => g[0] <= 90).map((g) => [g[0], g[1] === eu]).sort((a, b) => a[0] - b[0]);
+      r.n++;
+      if (gols.some((g) => g[0] > AN_JAN.ovIni)) r.g75++;
+      // back no 1º tempo: só conta se o jogo chegou 0x0 na entrada
+      const g0 = gols[0];
+      if (!g0 || g0[0] > AN_JAN.b1Ent) { r.b1n++; if (g0 && g0[0] <= AN_JAN.b1Fim) { if (g0[1]) r.b1eu++; else r.b1eles++; } }
+      // 2º tempo: só quando o time não ganhava no intervalo
+      const ht = gols.filter((g) => g[0] <= 45), m1 = ht.filter((g) => g[1]).length, s1 = ht.length - m1;
+      if (m1 <= s1) {
+        r.f2n++;
+        const g2 = gols.find((g) => g[0] > AN_JAN.f2Ini && g[0] <= AN_JAN.f2Fim);
+        if (g2) { if (g2[1]) r.f2eu++; else r.f2eles++; }
+      }
+      // lay do placar mínimo: quem abre o placar até a saída por tempo e se o 2º gol vem logo
+      r.ln++;
+      if (!g0 || g0[0] > AN_JAN.laySai) r.l00++;
+      else {
+        const rap = gols.length > 1 && gols[1][0] - g0[0] <= AN_JAN.layTol;
+        if (g0[1]) { r.lEu++; if (rap) r.lEuRap++; } else { r.lEles++; if (rap) r.lElesRap++; }
+      }
     }
-    const r = n < 4 ? null : { n, g75: g75 / n, fim10: fim10 / n, fim01: fim01 / n, abriu, segurou: abriu ? segurou / abriu : null, ateProx: nMin ? somaMin / nMin : null };
-    memoMin.set(k, r);
-    return r;
+    const out = r.n >= 4 ? r : null;
+    memoPerfil.set(k, out);
+    return out;
+  }
+  // média da competição: quando saem os gols (fatia de cada período) e chutes de um time por período
+  const memoLigaAn = new Map();
+  function ligaAn(src) {
+    if (memoLigaAn.has(src)) return memoLigaAn.get(src);
+    const g = [0, 0, 0, 0, 0, 0], c = [0, 0, 0, 0, 0, 0];
+    let ng = 0, nc = 0;
+    for (const p of (preps[src] || {}).partidas || []) {
+      if (!encerrada(p)) continue;
+      if (Array.isArray(p.gl)) for (const x of p.gl) if (x[0] <= 90) { g[PER15(x[0])]++; ng++; }
+      const cp = lerCp(p.cp);
+      if (cp) { nc++; for (let i = 0; i < 6; i++) c[i] += (cp.h[i] + cp.a[i]) / 2; }
+    }
+    const pad = [0.14, 0.15, 0.18, 0.16, 0.17, 0.2]; // fatia de cada período quando a competição tem poucos gols com minuto
+    const per = pad.map((x, i) => (g[i] + x * 30) / (ng + 30));
+    const out = { per, cp: nc >= 10 ? c.map((x) => x / nc) : null, nc };
+    memoLigaAn.set(src, out);
+    return out;
+  }
+  // chance de gol de cada lado, minuto a minuto (gols esperados × quando o time costuma marcar e a zebra sofrer)
+  function taxasAn(src, F, Z, lF, lZ) {
+    const lg = ligaAn(src);
+    const fatia = (b, key) => { const v = (b && b[key]) || [0, 0, 0, 0, 0, 0], s = v.reduce((a, x) => a + x, 0); return lg.per.map((x, i) => (v[i] + x * 8) / (s + 8)); };
+    const sF = fatia(F.g, "pm").map((x, i) => (x + fatia(Z.g, "ps")[i]) / 2), sZ = fatia(Z.g, "pm").map((x, i) => (x + fatia(F.g, "ps")[i]) / 2);
+    const nF = sF.reduce((a, x) => a + x, 0), nZ = sZ.reduce((a, x) => a + x, 0);
+    const rF = [0], rZ = [0];
+    for (let m = 1; m <= 90; m++) { rF.push((lF * sF[PER15(m)]) / nF / 15); rZ.push((lZ * sZ[PER15(m)]) / nZ / 15); }
+    return { rF, rZ };
+  }
+  // quem abre o placar entre os minutos a e b, com o jogo 0x0 no minuto a (bF/bZ: ritmo de cada lado)
+  function primeiroAn(T, a, b, bF = 1, bZ = 1) {
+    let s = 1, F = 0, Zx = 0;
+    for (let m = a + 1; m <= b; m++) {
+      const f = T.rF[m] * bF, z = T.rZ[m] * bZ, t = f + z, pg = s * (1 - Math.exp(-t));
+      F += (pg * f) / t; Zx += (pg * z) / t; s *= Math.exp(-t);
+    }
+    return { F, Z: Zx, nada: s };
+  }
+  // lay do placar mínimo: green se a zebra abre o placar ou se, depois do 1x0, o 2º gol sai em até 10 min
+  function layAn(T) {
+    let s = 1, verde = 0, corr = 0;
+    for (let m = 1; m <= AN_JAN.laySai; m++) {
+      const t = T.rF[m] + T.rZ[m], pg = s * (1 - Math.exp(-t));
+      let prox = 0;
+      for (let k = m + 1; k <= Math.min(90, m + AN_JAN.layTol); k++) prox += (T.rF[k] + T.rZ[k]) * 1.15; // depois do gol o jogo abre um pouco
+      const rap = 1 - Math.exp(-prox);
+      verde += (pg * T.rZ[m]) / t + ((pg * T.rF[m]) / t) * rap;
+      corr += ((pg * T.rF[m]) / t) * (1 - rap);
+      s *= Math.exp(-t);
+    }
+    return { verde, corr, nada: s };
+  }
+  const somaT = (T, a, b, k) => { let x = 0; for (let m = a; m <= b; m++) x += T[k][m]; return x; };
+  // número dos jogos passados puxado para a conta do modelo quando a amostra é pequena
+  const encolher = (cnt, n, base, k = 8) => (cnt + base * k) / (n + k);
+  const pctDe = (a, n) => `${a} de ${n} jogos (${anP(n ? a / n : 0)})`;
+  // estilo: posse média e gols de contra-ataque (quando a competição tem o tipo dos gols)
+  function estiloAn(b) {
+    if (!b || b.je < 4) return null;
+    const posse = b.poF / b.je, ct = b.tm && b.tm.n >= 6 ? b.tm.k / b.tm.n : null;
+    const tipo = posse >= 55 ? "posse" : posse <= 47 || (ct != null && ct >= 0.18) ? "contra" : "equilibrado";
+    return { posse, ct, tipo, txt: tipo === "posse" ? `time de posse (${fNum(posse, 0)}% de posse média): costuma ter a bola e amassar`
+      : tipo === "contra" ? `joga mais no contra-ataque (${fNum(posse, 0)}% de posse média${ct != null ? `, ${anP(ct)} dos gols em contra-ataque` : ""})`
+      : `posse equilibrada (${fNum(posse, 0)}% em média)` };
+  }
+  // chutes por jogo num trecho de períodos (o time e os adversários dele), comparado com a média da competição
+  function chutesAn(pf, lg, ini, fim, lado) {
+    if (!pf || pf.cpN < 4) return null;
+    let v = 0, L = 0;
+    for (let i = ini; i <= fim; i++) { v += (lado === "eles" ? pf.cpEles : pf.cpEu)[i] / pf.cpN; if (lg.cp) L += lg.cp[i]; }
+    return { v, liga: lg.cp ? L : null, n: pf.cpN, rel: lg.cp && L > 0 ? v / L : null };
   }
   // placares pela mesma conta do motor (Poisson com a correção dos placares baixos)
   function gradeAn(lh, la) {
@@ -3304,88 +3407,133 @@
     const oddRot = (l) => `${l === "h" ? "casa" : "fora"}`;
     const comOdd = (x) => Object.assign(x, fv.odd ? { odd: fv.odd, oddRot: oddRot(fv.l) + " · " + (fv.fonte === "bet365" ? "bet365" : "casas"), fonte: fv.fonte } : {});
 
+    // gols esperados de cada lado, ajustados até a chance do favorito bater com a das casas (mantendo o total de gols)
+    let lh = proj.lh, la = proj.la;
+    if (fv.temOdd) {
+      let a = -1.5, b = 1.5;
+      for (let it = 0; it < 16; it++) { const c = (a + b) / 2, g = gradeAn(proj.lh * Math.exp(c), proj.la * Math.exp(-c)); if ((fv.l === "h" ? g.p1 : g.p2) < fv.pf) { if (fv.l === "h") a = c; else b = c; } else { if (fv.l === "h") b = c; else a = c; } }
+      const c = (a + b) / 2; lh = proj.lh * Math.exp(c); la = proj.la * Math.exp(-c);
+    }
+    const lF = fv.l === "h" ? lh : la, lZ = fv.l === "h" ? la : lh;
+    const lg = ligaAn(F.src === Z.src ? F.src : code), T = taxasAn(F.src === Z.src ? F.src : code, F, Z, lF, lZ);
+    const pF = perfilTime(F.src, F.tid), pZ = perfilTime(Z.src, Z.tid), pH = fv.l === "h" ? pF : pZ, pA = fv.l === "h" ? pZ : pF;
+    const estF = estiloAn(F.g), foF = forma(fv.l), foZ = forma(fv.z);
+    const faseDif = foF && foZ ? foF.f - foZ.f : null;
+    const mpTxt = (b, nm) => (b.mp + b.sp >= 4 ? `${nm} marcou primeiro em ${pctDe(b.mp, b.j)}` : null);
+    const spTxt = (b, nm) => (b.mp + b.sp >= 4 ? `${nm} sofreu primeiro em ${pctDe(b.sp, b.j)}` : null);
+    const comChance = (est, txt) => ["🎯", `chance estimada: ${anP(est)} ${txt}`, "chance"];
+
     // over limite / gol no final
-    const mH = minutosTime(H.src, H.tid), mA = minutosTime(A.src, A.tid);
-    if (mH && mA) {
-      const enc = (m) => (m.g75 * m.n + 0.55 * 6) / (m.n + 6); // poucos jogos: puxa para perto da média (55%)
-      const g75 = (enc(mH) + enc(mA)) / 2;
-      const ovH = H.g.ov[2] / H.g.j, ovA = A.g.ov[2] / A.g.j, bH = H.g.btts / H.g.j, bA = A.g.btts / A.g.j;
-      if (g75 >= 0.5) {
-        let nota = (fv.pf >= 0.8 ? -6 : 0) + 100 * (0.45 * g75 + 0.25 * (ovH + ovA) / 2 + 0.15 * proj.ov[2] + 0.15 * (bH + bA) / 2);
-        const tags = [["⏰", `gol depois dos 75' em ${anP(mH.g75)} dos jogos do ${nH} e ${anP(mA.g75)} do ${nA}`], ["📈", `over 2,5 em ${anP(ovH)} e ${anP(ovA)} dos jogos`], ["🥅", `ambas marcam em ${anP(bH)} e ${anP(bA)}`]];
-        if (rH && rA && rH.forca >= 0.3 && rA.forca >= 0.3) { nota += 6; tags.push(["🔥", "os dois precisam do resultado: o jogo tende a se abrir no fim"]); }
-        if (foH && foA) { // fase: jogos recentes com muitos gols puxam a nota para cima
-          const gH = (foH.gm + foH.gs) / foH.n, gA = (foA.gm + foA.gs) / foA.n;
-          nota += 10 * an01(((gH + gA) / 2 - 2) / 1.6) - 3;
-          tags.push(["📊", `fase: ${fNum(gH, 1)} e ${fNum(gA, 1)} gols por jogo nos últimos 5 (somando os dois lados)`]);
-        }
-        if (fv.pf >= 0.6) { const sp = F.g.spV + F.g.spE + F.g.spD; if (sp >= 3) tags.push(["↩️", `${nF} favorito: quando sofreu primeiro, não perdeu em ${anP((F.g.spV + F.g.spE) / sp)}`]); }
-        if (infoLiga) tags.push(infoLiga);
-        res.over = { nota: Math.min(100, nota), tags };
+    {
+      const mod = 1 - Math.exp(-(somaT(T, AN_JAN.ovIni + 1, 90, "rF") + somaT(T, AN_JAN.ovIni + 1, 90, "rZ")));
+      const eH = pH ? encolher(pH.g75, pH.n, mod) : mod, eA = pA ? encolher(pA.g75, pA.n, mod) : mod;
+      const est = 0.4 * mod + 0.3 * eH + 0.3 * eA;
+      let nota = 100 * anNorm(est, 0.33, 0.6) - (fv.pf >= 0.8 ? 6 : 0);
+      const tags = [comChance(est, "de sair gol depois dos 75'")];
+      if (pH && pA) tags.push(["⏰", `gol depois dos 75': ${nH} ${pctDe(pH.g75, pH.n)} · ${nA} ${pctDe(pA.g75, pA.n)}`]);
+      // o "gráfico" dos jogos passados: chutes dos dois lados nos últimos 15 min
+      const fimH = chutesAn(pH, lg, 5, 5, "eu"), fimHc = chutesAn(pH, lg, 5, 5, "eles"), fimA = chutesAn(pA, lg, 5, 5, "eu"), fimAc = chutesAn(pA, lg, 5, 5, "eles");
+      if (fimH && fimHc && fimA && fimAc && lg.cp) {
+        const v = (fimH.v + fimHc.v + fimA.v + fimAc.v) / 2, liga = 2 * lg.cp[5], rel = v / liga;
+        nota += 16 * an01((rel - 0.85) / 0.4) - 6;
+        tags.push(["📈", `fim de jogo ${rel >= 1.1 ? "aberto" : rel <= 0.9 ? "travado" : "na média"}: nos últimos 15', os jogos deles têm ${fNum(v, 1)} chutes (somando os dois times); média da competição: ${fNum(liga, 1)}`]);
+      } else tags.push(["ℹ️", "ainda sem o gráfico (chutes por minuto) dos jogos passados destes times", "info"]);
+      const ovH = H.g.ov[2] / H.g.j, ovA = A.g.ov[2] / A.g.j;
+      tags.push(["📊", `over 2,5 em ${anP(ovH)} e ${anP(ovA)} dos jogos; projeção do jogo: ${fNum(lh + la, 1)} gols`]);
+      if (rH && rA && rH.forca >= 0.3 && rA.forca >= 0.3) { nota += 6; tags.push(["🔥", "os dois precisam do resultado: o jogo tende a se abrir no fim"]); }
+      if (foH && foA) {
+        const gH = (foH.gm + foH.gs) / foH.n, gA = (foA.gm + foA.gs) / foA.n;
+        nota += 8 * an01(((gH + gA) / 2 - 2) / 1.6) - 3;
+        tags.push(["📊", `fase: ${fNum(gH, 1)} e ${fNum(gA, 1)} gols por jogo nos últimos 5 (somando os dois lados)`]);
       }
+      if (fv.pf >= 0.8) tags.push(["⚠️", `${nF} favoritaço: se abrir vantagem cedo, o fim costuma ficar morno`, "alerta"]);
+      if (infoLiga) tags.push(infoLiga);
+      if (est >= 0.3) res.over = { nota: an01(nota / 100) * 100, tags, est };
     }
 
-    // back favorito no 1º tempo
+    // back favorito no 1º tempo: entra aos 5' com 0x0, sai até os 30'
     const okOdd = !fv.odd || fv.odd >= estado.anOddMin - 1e-9;
-    if (fv.pf >= 0.5 && okOdd && F.s.j1 && Z.s.j1) {
-      const fm1 = F.s.m1 / F.s.j1, zs1 = Z.s.s1 / Z.s.j1, base = (fm1 + zs1) / 2;
-      if (base >= 0.45) {
-        const oddF = fv.odd ? (fv.odd >= 1.4 ? 1 : 0.6) : 0.3;
-        const motiv = motivo ? 1 : rF && rF.forca >= 0.3 ? 0.7 : rZ && rZ.forca >= 0.3 ? 0.2 : 0.45;
-        let nota = 100 * (0.3 * anNorm(fv.pf, 0.5, 0.8) + 0.4 * anNorm(base, 0.4, 0.8) + 0.15 * oddF + 0.15 * motiv);
-        const tags = [tagFav, ["💰", fv.odd ? (fv.odd >= 1.4 ? "odd boa (1,40 ou mais)" : "odd no limite (entre 1,30 e 1,40)") : "jogo sem odd da casa: favorito pela projeção"],
-          ["⚽", `${nF} marcou no 1º tempo em ${anP(fm1)} dos jogos${F.lado ? " " + F.lado : ""} (${fNum(F.s.gm1 / F.s.j1, 1)} gol por jogo)`],
-          ["🧱", `${nZ} sofreu gol no 1º tempo em ${anP(zs1)} dos jogos${Z.lado ? " " + Z.lado : ""}`]];
-        if (motivo) tags.push(motivo);
-        if (forma(fv.l) && forma(fv.z)) { nota += 12 * (forma(fv.l).f - forma(fv.z).f); tags.push(tagFase); }
-        if (tagEsc) { nota -= 15; tags.push(tagEsc); }
-        if (infoLiga) tags.push(infoLiga);
-        res.back1 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l });
+    if (fv.pf >= 0.5 && okOdd) {
+      const pr = primeiroAn(T, AN_JAN.b1Ent, AN_JAN.b1Fim);
+      const eF = pF ? encolher(pF.b1eu, pF.b1n, pr.F) : pr.F, eZ = pZ ? encolher(pZ.b1eles, pZ.b1n, pr.F) : pr.F;
+      const est = 0.4 * pr.F + 0.3 * eF + 0.3 * eZ;
+      let nota = 100 * anNorm(est, 0.22, 0.52);
+      const tags = [comChance(est, `de o ${nF} abrir o placar entre ${AN_JAN.b1Ent + 1}' e ${AN_JAN.b1Fim}'`),
+        ["🛑", `saída até os ${AN_JAN.b1Fim}': depois disso o ritmo costuma cair. Zebra marcando primeiro na janela: ${anP(pr.Z)}; 0x0 aos ${AN_JAN.b1Fim}': ${anP(pr.nada)}`], tagFav];
+      if (pF) tags.push(["⚽", `${nF} abriu o placar entre ${AN_JAN.b1Ent + 1}' e ${AN_JAN.b1Fim}' em ${pctDe(pF.b1eu, pF.b1n)}`]);
+      if (pZ) tags.push(["🧱", `${nZ} sofreu o 1º gol entre ${AN_JAN.b1Ent + 1}' e ${AN_JAN.b1Fim}' em ${pctDe(pZ.b1eles, pZ.b1n)}`]);
+      const mp = mpTxt(F.g, nF), sp = spTxt(Z.g, nZ);
+      if (mp || sp) {
+        tags.push(["1️⃣", [mp, sp].filter(Boolean).join(" · ")]);
+        if (F.g.j && Z.g.j) nota += 10 * (anNorm((F.g.mp / F.g.j + Z.g.sp / Z.g.j) / 2, 0.35, 0.7) - 0.5);
       }
+      if (estF) {
+        tags.push(["🧭", `${nF}: ${estF.txt}`]);
+        nota += estF.tipo === "posse" ? 5 : estF.tipo === "contra" ? -6 : 0;
+      }
+      const ini = chutesAn(pF, lg, 0, 1, "eu");
+      if (ini && ini.rel != null) {
+        nota += 12 * an01((ini.rel - 0.9) / 0.6) - 4;
+        tags.push(["📈", `pressão inicial: ${nF} chuta ${fNum(ini.v, 1)} vezes até os 30' (média de um time na competição: ${fNum(ini.liga, 1)})`]);
+      }
+      tags.push(["💰", fv.odd ? (fv.odd >= 1.4 ? "odd boa (1,40 ou mais)" : "odd no limite (entre 1,30 e 1,40)") : "jogo sem odd da casa: favorito pela projeção"]);
+      if (fv.odd && fv.odd < 1.4) nota -= 4;
+      if (motivo) { nota += 5; tags.push(motivo); }
+      if (faseDif != null) { nota += 10 * faseDif; tags.push(tagFase); }
+      if (tagEsc) { nota -= 15; tags.push(tagEsc); }
+      if (infoLiga) tags.push(infoLiga);
+      if (est >= 0.2) res.back1 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, est });
     }
 
-    // favorito no 2º tempo: back empatando / lay perdendo, com a zebra sem atacar
-    if (fv.pf >= 0.5 && F.s.j1 && Z.s.j) {
-      const fm2 = F.s.m2 / F.s.j1, g1 = F.s.gm1 / F.s.j1, g2 = F.s.gm2 / F.s.j1;
-      const zsm = Z.s.sm / Z.s.j, zgm = Z.s.gm / Z.s.j;
-      const sp = F.g.spV + F.g.spE + F.g.spD, reac = sp >= 3 ? (F.g.spV + F.g.spE) / sp : null;
-      if (fm2 >= 0.5 && zgm <= 1.1) {
-        let nota = 100 * (0.25 * anNorm(fv.pf, 0.5, 0.8) + 0.3 * anNorm(fm2, 0.4, 0.85) + 0.25 * anNorm(zsm, 0.15, 0.6) + 0.2 * (reac != null ? reac : 0.4));
-        const tags = [tagFav, ["⚽", `${nF} marcou no 2º tempo em ${anP(fm2)} dos jogos${F.lado ? " " + F.lado : ""}`]];
-        if (g2 > g1 * 1.15 && g2 >= 0.6) { nota += 5; tags.push(["📈", `faz mais gols no 2º tempo (${fNum(g2, 1)} contra ${fNum(g1, 1)} no 1º)`]); }
-        tags.push(["🧱", `${nZ} não marcou em ${anP(zsm)} dos jogos${Z.lado ? " " + Z.lado : ""} (${fNum(zgm, 1)} gol por jogo)`]);
-        if (Z.g.je >= 4) tags.push(["🎯", `${nZ} chuta ${fNum(Z.g.chF / Z.g.je, 1)} vezes por jogo`]);
-        if (reac != null) tags.push(["↩️", `quando o ${nF} sofreu primeiro, não perdeu em ${anP(reac)} (${sp} jogos)`]);
-        if (forma(fv.l) && forma(fv.z)) { nota += 10 * (forma(fv.l).f - forma(fv.z).f); tags.push(tagFase); }
-        if (tagEsc) { nota -= 10; tags.push(tagEsc); }
-        if (infoLiga) tags.push(infoLiga);
-        res.fav2 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l });
-      }
-    }
-
-    // lay 1x0 / 0x1: contra a vitória mínima do favorito
+    // favorito no 2º tempo: entra no intervalo se o favorito não estiver ganhando (back empatando / lay da zebra ganhando), sai aos 80'
     if (fv.pf >= 0.5) {
-      let lh = proj.lh, la = proj.la;
-      if (fv.temOdd) { // ajusta os gols esperados até a chance do favorito bater com a das casas (mantendo o total de gols)
-        let a = -1.5, b = 1.5;
-        for (let it = 0; it < 16; it++) { const c = (a + b) / 2, g = gradeAn(proj.lh * Math.exp(c), proj.la * Math.exp(-c)); if ((fv.l === "h" ? g.p1 : g.p2) < fv.pf) { if (fv.l === "h") a = c; else b = c; } else { if (fv.l === "h") b = c; else a = c; } }
-        const c = (a + b) / 2; lh = proj.lh * Math.exp(c); la = proj.la * Math.exp(-c);
-      }
-      const g = gradeAn(lh, la), p10 = fv.l === "h" ? g.m[1][0] : g.m[0][1];
-      const lF = fv.l === "h" ? lh : la, lZ = fv.l === "h" ? la : lh;
-      const pZ = 1 - Math.exp(-lZ), pF2 = 1 - Math.exp(-lF) * (1 + lF);
-      const mF = minutosTime(F.src, F.tid), mZ = minutosTime(Z.src, Z.tid);
-      const hist = mF && mZ ? (mF.fim10 + mZ.fim01) / 2 : null, held = mF && mF.abriu >= 4 ? mF.segurou : null;
-      const pl = fv.l === "h" ? "1x0" : "0x1";
-      let nota = 100 * (0.4 * (1 - an01(p10 / 0.2)) + 0.25 * pZ + 0.15 * (hist != null ? 1 - an01(hist / 0.3) : 0.5) + 0.2 * (held != null ? 1 - held : 0.5));
-      const tags = [["🎯", `chance de terminar ${pl}: ${anP(p10)}${fv.temOdd ? " (ajustada às odds)" : ""}`], tagFav, ["🥅", `${nZ} marca: ${anP(pZ)}`], ["⚽", `${nF} faz 2 ou mais: ${anP(pF2)}`]];
-      if (hist != null) tags.push(["📊", `vitória por 1 a 0 em ${anP(mF.fim10)} dos jogos do ${nF}; derrota por 1 a 0 em ${anP(mZ.fim01)} dos do ${nZ}`]);
-      if (held != null) tags.push(["⏱️", `quando o ${nF} abriu o placar, ficou nisso até o fim em ${anP(held)} dos jogos${mF.ateProx != null ? `; nos outros, o próximo gol saiu em média ${Math.round(mF.ateProx)} min depois` : ""}`]);
-      const fz = forma(fv.z);
-      if (fz) { nota += 8 * (fz.marcou / fz.n - 0.5); tags.push(["🥅", `${nZ} marcou em ${fz.marcou} dos últimos ${fz.n} jogos`]); }
+      const l1F = somaT(T, 1, 45, "rF"), l1Z = somaT(T, 1, 45, "rZ");
+      let ganha1 = 0;
+      const po = (l, k) => { let f = 1; for (let i = 2; i <= k; i++) f *= i; return (Math.exp(-l) * Math.pow(l, k)) / f; };
+      for (let i = 1; i <= 8; i++) for (let k = 0; k < i; k++) ganha1 += po(l1F, i) * po(l1Z, k);
+      const pr = primeiroAn(T, AN_JAN.f2Ini, AN_JAN.f2Fim, 1.12, 0.95); // sem estar ganhando, o favorito sobe as linhas
+      const eF = pF ? encolher(pF.f2eu, pF.f2n, pr.F) : pr.F;
+      const zs = (Z.g.s2 != null && Z.g.j1) ? Z.g.s2 / Z.g.j1 : null;
+      const est = 0.55 * pr.F + 0.45 * eF;
+      let nota = 100 * anNorm(est, 0.33, 0.65);
+      const tags = [comChance(est, `de o ${nF} marcar entre 46' e ${AN_JAN.f2Fim}' antes da zebra, se não estiver ganhando no intervalo`),
+        ["🚪", `chance de ter entrada (favorito sem ganhar no intervalo): ${anP(1 - ganha1)}. Sem gol até os ${AN_JAN.f2Fim}', sai no prejuízo`], tagFav];
+      if (pF) tags.push(["⚽", `${nF} sem ganhar no intervalo: marcou entre 46' e ${AN_JAN.f2Fim}' antes do adversário em ${pctDe(pF.f2eu, pF.f2n)}`]);
+      if (zs != null) tags.push(["🧱", `${nZ} sofreu gol no 2º tempo em ${anP(zs)} dos jogos`]);
+      const sp = F.g.spV + F.g.spE + F.g.spD, reac = sp >= 3 ? (F.g.spV + F.g.spE) / sp : null;
+      if (reac != null) { nota += 12 * (reac - 0.45); tags.push(["↩️", `${nF}: quando sofreu primeiro, não perdeu em ${anP(reac)} (${sp} jogos)`]); }
+      const pres = chutesAn(pF, lg, 3, 4, "eu"), zat = chutesAn(pZ, lg, 3, 5, "eu");
+      if (pres && pres.rel != null) { nota += 10 * an01((pres.rel - 0.9) / 0.6) - 3; tags.push(["📈", `${nF} chuta ${fNum(pres.v, 1)} vezes entre 46' e 75' (média de um time: ${fNum(pres.liga, 1)})`]); }
+      if (zat && zat.rel != null) {
+        nota -= 10 * an01((zat.rel - 0.8) / 0.5);
+        tags.push([zat.rel >= 1 ? "⚠️" : "🧱", `${nZ} chuta ${fNum(zat.v, 1)} vezes no 2º tempo (média de um time: ${fNum(zat.liga, 1)})${zat.rel >= 1 ? ": zebra que ataca, cuidado com o contra" : ""}`, zat.rel >= 1 ? "alerta" : ""]);
+      } else if (Z.g.je >= 4) tags.push(["🎯", `${nZ} chuta ${fNum(Z.g.chF / Z.g.je, 1)} vezes por jogo`]);
+      if (estF) { tags.push(["🧭", `${nF}: ${estF.txt}`]); if (estF.tipo === "posse") nota += 3; }
+      if (faseDif != null) { nota += 8 * faseDif; tags.push(tagFase); }
+      if (tagEsc) { nota -= 10; tags.push(tagEsc); }
+      if (infoLiga) tags.push(infoLiga);
+      if (est >= 0.25) res.fav2 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, est });
+    }
+
+    // lay 1x0 / 0x1: contra a vitória mínima do favorito, com saída realista
+    if (fv.pf >= 0.5) {
+      const pl = fv.l === "h" ? "1x0" : "0x1", g = gradeAn(lh, la), p10 = fv.l === "h" ? g.m[1][0] : g.m[0][1];
+      const L = layAn(T);
+      // nos jogos passados: zebra abriu o placar, ou o favorito abriu e o 2º gol veio em até 10 min
+      const vF = pF ? encolher(pF.lEles + pF.lEuRap, pF.ln, L.verde) : L.verde, vZ = pZ ? encolher(pZ.lEu + pZ.lElesRap, pZ.ln, L.verde) : L.verde;
+      const est = 0.5 * L.verde + 0.25 * vF + 0.25 * vZ;
+      let nota = 100 * anNorm(est, 0.28, 0.58);
+      const tags = [comChance(est, `de green: a zebra abre o placar, ou o 2º gol sai até ${AN_JAN.layTol} min depois do ${pl}`),
+        ["🛑", `riscos: ${nF} abre o placar e o jogo fica parado (correção) ${anP(L.corr)} · 0x0 até os ${AN_JAN.laySai}' (saída por tempo) ${anP(L.nada)}`, L.corr >= 0.4 ? "alerta" : ""],
+        tagFav, ["📊", `chance de terminar ${pl}: ${anP(p10)}${fv.temOdd ? " (ajustada às odds)" : ""}`]];
+      if (pF) tags.push(["⏱️", `quando o ${nF} abriu o placar até os ${AN_JAN.laySai}', o 2º gol saiu em até ${AN_JAN.layTol} min em ${pctDe(pF.lEuRap, pF.lEu)}`]);
+      if (pF && pZ) tags.push(["0️⃣", `0x0 até os ${AN_JAN.laySai}': ${nF} ${pctDe(pF.l00, pF.ln)} · ${nZ} ${pctDe(pZ.l00, pZ.ln)}`]);
+      const mpZ = mpTxt(Z.g, nZ);
+      if (mpZ) tags.push(["1️⃣", mpZ]);
+      if (foZ) { nota += 8 * (foZ.marcou / foZ.n - 0.5); tags.push(["🥅", `${nZ} marcou em ${foZ.marcou} dos últimos ${foZ.n} jogos`]); }
       if (tagFase) tags.push(tagFase);
       if (infoLiga) tags.push(infoLiga);
-      res.lay10 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, pl });
+      res.lay10 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, pl, est });
     }
     return res;
   }
@@ -3479,19 +3627,48 @@
     const p = x.p;
     if (!p || p.fh == null || !encerrada(p)) return aoVivo(p) ? { ok: null, ic: "⏳", txt: "rolando agora" } : null;
     const placar = `${p.fh}x${p.fa}`;
+    const temMin = Array.isArray(p.gl) && p.gl.length === p.fh + p.fa;
+    const gols = temMin ? p.gl.filter((g) => g[0] <= 90).slice().sort((a, b) => a[0] - b[0]) : null;
+    const semMin = { ok: null, ic: "", txt: `terminou ${placar} (sem o minuto dos gols para conferir a janela)` };
+    const mm = (g) => (g[0] === 45 || g[0] === 90 ? g[0] + "+" : g[0]) + "'";
     if (met === "over") {
-      if (!Array.isArray(p.gl)) return { ok: null, ic: "", txt: `terminou ${placar}` };
-      const fim = p.gl.filter((g) => g[0] > 75).map((g) => Math.round(g[0]) + "'");
+      if (!gols) return semMin;
+      const fim = gols.filter((g) => g[0] > AN_JAN.ovIni).map(mm);
       return fim.length ? { ok: true, txt: `gol depois dos 75' (${fim.join(", ")}) · ${placar}` } : { ok: false, txt: `sem gol depois dos 75' · ${placar}` };
     }
-    if ((met === "back1" || met === "fav2") && x.fl && p.hh != null) {
-      const g1 = x.fl === "h" ? p.hh : p.ha, g2 = (x.fl === "h" ? p.fh : p.fa) - g1, nf = nomeTime(x.fl === "h" ? p.h : p.a);
-      if (met === "back1") return g1 > 0 ? { ok: true, txt: `${nf} marcou no 1º tempo (${p.hh}x${p.ha} no intervalo)` } : { ok: false, txt: `${nf} não marcou no 1º tempo (${p.hh}x${p.ha} no intervalo)` };
-      return g2 > 0 ? { ok: true, txt: `${nf} marcou no 2º tempo · ${placar}` } : { ok: false, txt: `${nf} não marcou no 2º tempo · ${placar}` };
+    if (!x.fl) return { ok: null, ic: "", txt: `terminou ${placar}` };
+    const nf = nomeTime(x.fl === "h" ? p.h : p.a), doFav = (g) => g[1] === x.fl;
+    if (met === "back1") {
+      if (!gols) return semMin;
+      const g0 = gols[0];
+      if (g0 && g0[0] <= AN_JAN.b1Ent) return { ok: null, ic: "➖", txt: `gol aos ${mm(g0)}, antes da entrada (${AN_JAN.b1Ent}'): sem entrada · ${placar}` };
+      if (!g0 || g0[0] > AN_JAN.b1Fim) return { ok: false, txt: `0x0 aos ${AN_JAN.b1Fim}': saída no prejuízo${g0 && doFav(g0) ? ` (${nf} marcou só aos ${mm(g0)})` : ""} · ${placar}` };
+      return doFav(g0) ? { ok: true, txt: `${nf} abriu o placar aos ${mm(g0)} · ${placar}` } : { ok: false, txt: `a zebra abriu o placar aos ${mm(g0)} · ${placar}` };
+    }
+    if (met === "fav2") {
+      if (!gols) {
+        if (p.hh == null) return semMin;
+        const gf = x.fl === "h" ? [p.hh, p.ha] : [p.ha, p.hh];
+        return gf[0] > gf[1] ? { ok: null, ic: "➖", txt: `${nf} já ganhava no intervalo (${p.hh}x${p.ha}): sem entrada · ${placar}` } : semMin;
+      }
+      const ht = gols.filter((g) => g[0] <= 45), m1 = ht.filter(doFav).length, s1 = ht.length - m1;
+      const int = x.fl === "h" ? `${m1}x${s1}` : `${s1}x${m1}`;
+      if (m1 > s1) return { ok: null, ic: "➖", txt: `${nf} já ganhava no intervalo (${int}): sem entrada · ${placar}` };
+      const g2 = gols.find((g) => g[0] > AN_JAN.f2Ini && g[0] <= AN_JAN.f2Fim);
+      if (!g2) return { ok: false, txt: `${int} no intervalo e sem gol até os ${AN_JAN.f2Fim}': saída no prejuízo · ${placar}` };
+      return doFav(g2) ? { ok: true, txt: `${int} no intervalo; ${nf} marcou aos ${mm(g2)} · ${placar}` } : { ok: false, txt: `${int} no intervalo; a zebra marcou aos ${mm(g2)} · ${placar}` };
     }
     if (met === "lay10" && x.pl) {
-      const alvo = x.pl === "1x0" ? [1, 0] : [0, 1];
-      return p.fh === alvo[0] && p.fa === alvo[1] ? { ok: false, txt: `terminou ${placar}: deu o placar do lay` } : { ok: true, txt: `terminou ${placar}` };
+      if (!gols) { // sem minuto: só dá para saber os casos certos
+        if ((x.fl === "h" ? p.fh : p.fa) === 0 && (x.fl === "h" ? p.fa : p.fh) > 0) return { ok: true, txt: `a zebra marcou e o ${nf} não · ${placar}` };
+        return semMin;
+      }
+      const g0 = gols[0];
+      if (!g0 || g0[0] > AN_JAN.laySai) return { ok: false, txt: `0x0 aos ${AN_JAN.laySai}': saída por tempo no prejuízo · ${placar}` };
+      if (!doFav(g0)) return { ok: true, txt: `a zebra abriu o placar aos ${mm(g0)}: o ${x.pl} morreu · ${placar}` };
+      const g1 = gols[1];
+      if (g1 && g1[0] - g0[0] <= AN_JAN.layTol) return { ok: true, txt: `${x.pl} aos ${mm(g0)} e o 2º gol veio aos ${mm(g1)} · ${placar}` };
+      return { ok: false, txt: `${x.pl} aos ${mm(g0)} e nada em ${AN_JAN.layTol} min: correção · ${placar}` };
     }
     return { ok: null, ic: "", txt: `terminou ${placar}` };
   }
@@ -3532,7 +3709,7 @@
     const linhas = AN_METODOS.filter(([id]) => id !== "decisivos").map(([id, ic, nome]) => `<tr><td class="esq"><i>${ic}</i> ${h(nome)}</td>${cel(D.conta[id].d7)}${cel(D.conta[id].d30)}${cel(D.conta[id].alta)}</tr>`).join("");
     return `<details class="an-desemp"${ler("an_desemp", false) ? " open" : ""}><summary>📈 Desempenho dos métodos${D.primeiro ? ` <span class="sub">desde ${D.primeiro.split("-").reverse().slice(0, 2).join("/")}</span>` : ""}</summary>
       <table class="dados an-desemp-tab"><thead><tr><th class="esq">Método</th><th>7 dias</th><th>30 dias</th><th title="Só os jogos com nota 70 ou mais (30 dias)">Nota 70+</th></tr></thead><tbody>${linhas}</tbody></table>
-      <p class="sub nota">Conta os 8 primeiros de cada método por dia, com o jogo encerrado. Acerto: <b>Over limite</b> = gol depois dos 75'; <b>Back favorito 1º tempo</b> = favorito marcou no 1º tempo; <b>Favorito no 2º tempo</b> = favorito marcou no 2º tempo; <b>Lay 1x0/0x1</b> = o jogo não terminou no placar mínimo do favorito. Jogos decisivos não têm acerto/erro (é um aviso de importância).</p></details>`;
+      <p class="sub nota">Conta os 8 primeiros de cada método por dia, com o jogo encerrado. Acerto pela saída realista: <b>Over limite</b> = gol depois dos 75'; <b>Back favorito 1º tempo</b> = favorito abre o placar entre 6' e 30'; <b>Favorito no 2º tempo</b> = sem estar ganhando no intervalo, o favorito marca até os 80' antes da zebra (quem já ganhava fica fora da conta); <b>Lay 1x0/0x1</b> = zebra abre o placar, ou o 2º gol sai até 10 min depois do 1x0 (0x0 aos 65' e 1x0 parado contam como erro). Vale também para os dias antigos. Jogos decisivos não têm acerto/erro (é um aviso de importância).</p></details>`;
   }
   function seloAnalise(code, p) {
     if (!p || !p.h || !p.a || !ST_PRE.includes(p.s)) return null;
@@ -5518,9 +5695,10 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-18-3",
+    v: "2026-12-20-1",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["🎯", "Análise ScanBall mais realista", "cada método agora mostra a chance estimada de green dentro de uma janela de trade de verdade (back favorito: entrada aos 5' e saída até os 30'; favorito no 2º tempo: só se ele não estiver ganhando no intervalo, saída aos 80'; lay 1x0/0x1: a correção conta como erro). Entraram marcou/sofreu primeiro, estilo de jogo (posse), pressão nos primeiros e nos últimos minutos dos jogos passados e a fase dos times. O ✅/❌ segue essas saídas, inclusive nos dias antigos."],
       ["🚑", "Desfalques e escalação provável", "na aba Escalações: lesionados, suspensos, dúvidas e pendurados de cada time, a provável do 365Scores com as posições certas e a escalação ideal do ScanBall (os melhores pelos números, sem os desfalques). Os minutos dos jogadores também carregam bem mais rápido."],
       ["⚽", "Campinho deitado", "nas Escalações, escolha entre o campinho em pé ou deitado (mandante à esquerda); as posições agora vêm em português (GOL, ZAG, VOL, MEI, CA...)."],
       ["🧠", "Análise ScanBall", "nova aba que separa todo dia os jogos que mais valem a pena em cada método: jogos decisivos, over limite / gol no final, back favorito no 1º tempo, favorito no 2º tempo e lay 1x0 / 0x1."],

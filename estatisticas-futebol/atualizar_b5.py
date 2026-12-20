@@ -471,7 +471,33 @@ def resumir_detalhe(r, p):
                    for x in ro.get("roster") or [] if x.get("starter") and (x.get("athlete") or {}).get("id")]
         if form:
             tit["f" + lt] = form
-    return es, gl, tit
+    return es, gl, tit, chutes_por_periodo(r, lado, es)
+
+
+# chutes de cada lado por período de 15 minutos (0-15 ... 76-90+), pela narração: é o "gráfico" dos jogos passados
+# (mostra se o jogo do time costuma ficar aberto no fim, se o favorito pressiona cedo...). Guardado como texto curto:
+# "hhhhhh-aaaaaa", um caractere (0-9, a-z) por período. Vazio quando a narração não tem os chutes (ou tem bem menos
+# chutes do que a estatística do jogo: narração incompleta não vira gráfico).
+TIPOS_CHUTE = ("shot-on-target", "shot-off-target", "shot-blocked", "shot-hit-woodwork", "penalty---scored", "penalty---saved", "penalty---missed")
+def chutes_por_periodo(r, lado, es=None):
+    c = {"h": [0] * 6, "a": [0] * 6}
+    for x in r.get("commentary") or []:
+        pl = x.get("play") or {}
+        tp = ((pl.get("type") or {}).get("type") or "")
+        if "shootout" in tp or not (tp in TIPOS_CHUTE or re.match(r"^goal(---|$)", tp)):
+            continue
+        base, _ = minuto((x.get("time") or {}).get("displayValue") or (pl.get("clock") or {}).get("displayValue"))
+        lt = lado.get(str((pl.get("team") or {}).get("id"))) or lado.get((pl.get("team") or {}).get("displayName"))
+        if base is None or not lt or base > 90:
+            continue
+        c[lt][0 if base <= 15 else 1 if base <= 30 else 2 if base <= 45 else 3 if base <= 60 else 4 if base <= 75 else 5] += 1
+    tot = sum(c["h"]) + sum(c["a"])
+    if tot < 6:
+        return ""
+    if es and es[6] is not None and es[7] is not None and tot < 0.6 * (es[6] + es[7]):
+        return ""
+    dig = "0123456789abcdefghijklmnopqrstuvwxyz"
+    return "-".join("".join(dig[min(35, v)] for v in c[l]) for l in ("h", "a"))
 
 
 def aplicar_detalhe(p, det):
@@ -480,6 +506,8 @@ def aplicar_detalhe(p, det):
         return
     if det.get("es"):
         p["es"] = det["es"]
+    if det.get("cp"):
+        p["cp"] = det["cp"]
     if p.get("fh") is None or p.get("fa") is None:
         return
     base = [g if len(g) > 3 else g + [False] for g in det.get("gl") or []]
@@ -513,9 +541,15 @@ def baixar_detalhes(todas, cache, agora):
     for jogos in ultimos_jogos(todas).values():
         for code, lg, p in jogos:
             det = cache.get(p["i"]) or {}
-            velho = "tit" not in det or any(len(x) < 4 for lt in ("h", "a") for x in (det.get("tit") or {}).get(lt) or [])
+            velho = "tit" not in det or "cp" not in det or any(len(x) < 4 for lt in ("h", "a") for x in (det.get("tit") or {}).get(lt) or [])
             if p["i"] in cache and velho and p["i"] not in vistos:
                 faltam.append((code, lg, p)); vistos.add(p["i"])
+    # depois, o resto da temporada que ainda está sem os chutes por período (aos poucos, os mais recentes primeiro)
+    resto = [(code, lg, p) for code, lg, p in todas
+             if p["s"] == "FINISHED" and p["i"] in cache and "cp" not in cache[p["i"]] and p["i"] not in vistos]
+    resto.sort(key=lambda x: x[2]["d"], reverse=True)
+    for code, lg, p in resto:
+        faltam.append((code, lg, p)); vistos.add(p["i"])
     faltam = faltam[:MAX_SUMARIOS]
     if not faltam:
         return 0
@@ -526,10 +560,10 @@ def baixar_detalhes(todas, cache, agora):
         if not r:
             return p["i"], None
         try:
-            es, gl, tit = resumir_detalhe(r, p)
+            es, gl, tit, cp = resumir_detalhe(r, p)
         except Exception:
             return p["i"], None
-        return p["i"], {"es": es, "gl": [g[:3] + [bool(g[3])] for g in gl], "tit": tit}
+        return p["i"], {"es": es, "gl": [g[:3] + [bool(g[3])] for g in gl], "tit": tit, "cp": cp}
 
     ok = 0
     with ThreadPoolExecutor(PARALELO) as ex:
