@@ -60,13 +60,25 @@ COMPETICOES = [
     ("SPL", "ksa.1", "Saudi Pro League", "Arábia Saudita", 536, "KSA"),
     ("BEL", "bel.1", "Pro League", "Bélgica", 40, "BEL"),
     ("TUR", "tur.1", "Süper Lig", "Turquia", 71, "TUR"),
+    ("GRE", "gre.1", "Super League", "Grécia", 135, "GRE"),
     ("SPR", "sco.1", "Premiership", "Escócia", 64, "SCO"),
+    ("SCH", "sco.2", "Championship escocês", "Escócia", 123, "SCO"),
     ("J1", "jpn.1", "J1 League", "Japão", 223, "JPN"),
     ("AUS", "aus.1", "A-League", "Austrália", 113, "AUS"),
     ("NOR", "nor.1", "Eliteserien", "Noruega", 59, "NOR"),
     ("SWE", "swe.1", "Allsvenskan", "Suécia", 67, "SWE"),
     ("DEN", "den.1", "Superliga", "Dinamarca", 46, "DEN"),
     ("ECU", "ecu.1", "LigaPro", "Equador", 246, "ECU"),
+    # dez/2026: segundas divisões da Europa, Áustria e Grécia; estaduais e Copa do Nordeste (temporada 2027)
+    ("ITB", "ita.2", "Serie B", "Itália", 86, "ITA"),
+    ("LL2", "esp.2", "LaLiga 2", "Espanha", 140, "ESP"),
+    ("FL2", "fra.2", "Ligue 2", "França", 110, "FRA"),
+    ("AUT", "aut.1", "Bundesliga", "Áustria", 38, "AUT"),
+    ("PAU", "bra.camp.paulista", "Paulistão", "Brasil", 0, "BRA"),
+    ("CAR", "bra.camp.carioca", "Carioca", "Brasil", 0, "BRA"),
+    ("MIN", "bra.camp.mineiro", "Mineiro", "Brasil", 0, "BRA"),
+    ("GAU", "bra.camp.gaucho", "Gaúcho", "Brasil", 0, "BRA"),
+    ("CNE", "bra.copa_do_nordeste", "Copa do Nordeste", "Brasil", 0, "BRA"),
 ]
 COPAS = {"CL", "UEL", "UECL", "LIB", "SUL", "UNL", "ACL", "ICC", "CDB", "FAC", "EFL", "CDR", "CIT", "DFB"}
 # copas nacionais (só mata-mata): entra só o jogo que tem pelo menos um time de uma liga que o site cobre.

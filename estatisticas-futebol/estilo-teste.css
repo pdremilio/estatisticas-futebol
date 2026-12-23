@@ -1833,3 +1833,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .fecho-odd { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .fecho-odd input { width: 70px; padding: 5px 7px; border: 1px solid var(--linha); border-radius: 8px; background: var(--superficie); color: var(--tinta); font: inherit; }
 .fecho-faixa li .chip { padding: 2px 8px; font-size: 12px; }
+/* aba Odds: placar exato e linhas de gols lado a lado */
+.odds-duas { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 18px; align-items: start; }
+.odb-cs td:first-child { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.an-dias { flex-wrap: wrap; }
