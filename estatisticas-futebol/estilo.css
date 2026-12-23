@@ -1800,3 +1800,36 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .fecho-faixa li span { color: var(--tinta-2); flex: 1 1 200px; }
 .fecho-faixa li .botao-q { padding: 2px 6px; font-size: 12px; }
 .toast.fixo { border-color: var(--casa); box-shadow: 0 0 0 2px color-mix(in srgb, var(--casa) 40%, transparent), 0 10px 30px rgba(0,0,0,.35); }
+
+/* odds da bolsa (Ticklay): linha no gráfico de pressão, odds atuais no topo do gráfico e tabela do pré-jogo */
+.pressao .p-odd-fundo { fill: none; stroke: var(--superficie); stroke-width: 4; vector-effect: non-scaling-stroke; stroke-linejoin: round; opacity: .85; }
+.pressao .p-odd { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.pressao .p-odd.c { stroke: var(--casa); filter: brightness(1.25); } .pressao .p-odd.f { stroke: var(--fora); filter: brightness(1.25); }
+.pressao-odds { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0 0 6px; font-size: 13px; }
+.pressao-odds .od b { font-variant-numeric: tabular-nums; }
+.pressao-odds .od.c b { color: var(--casa); } .pressao-odds .od.f b { color: var(--fora); }
+.pressao-odds i { font-style: normal; font-size: 10px; margin-left: 3px; } .pressao-odds .od-cai { color: #2fbf71; } .pressao-odds .od-sobe { color: #e5534b; }
+.mk-ex.od-leg { width: 16px; height: 0; border-top: 2px solid var(--casa); border-radius: 0; background: none; display: inline-block; vertical-align: middle; margin-right: 4px; }
+.odb { margin: 14px 0; }
+.odb-tab { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.odb-tab th { text-align: left; font-weight: 600; color: var(--tinta-3); font-size: 12px; padding: 4px 6px; }
+.odb-tab td { padding: 6px; border-top: 1px solid var(--linha); }
+.odb-tab td.od-af, .odb-tab td.od-ct { font-variant-numeric: tabular-nums; font-weight: 700; text-align: center; width: 70px; border-radius: 6px; }
+.odb-tab td.od-af { background: color-mix(in srgb, #5aa9ff 22%, transparent); } .odb-tab td.od-ct { background: color-mix(in srgb, #ff8fa3 24%, transparent); }
+.odb-tab tr.od-fraco td.od-af, .odb-tab tr.od-fraco td.od-ct { opacity: .45; }
+.odb-graf { margin: 8px 0 2px; } .odb-graf svg { width: 100%; height: 70px; display: block; border-bottom: 1px solid var(--linha); }
+.odb-graf polyline { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.odb-graf polyline.c { stroke: var(--casa); } .odb-graf polyline.f { stroke: var(--fora); }
+.odb-graf-eixo { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; margin-top: 3px; flex-wrap: wrap; }
+.mk-ex.od-leg.f { border-top-color: var(--fora); }
+.odb-ab { margin: 6px 0 0; }
+.pressao-odds .od-ab { color: var(--tinta-3); font-size: 12px; }
+.pressao-odds .od-linha { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+.leitura-odd { margin: 0 0 8px; padding: 8px 10px; border-radius: var(--raio-p); border: 1px solid var(--linha); font-size: 13.5px; display: flex; gap: 8px; align-items: baseline; }
+.leitura-odd.bom { border-color: color-mix(in srgb, #2fbf71 55%, var(--linha)); background: color-mix(in srgb, #2fbf71 9%, transparent); }
+.leitura-odd.mal { border-color: color-mix(in srgb, #e5534b 55%, var(--linha)); background: color-mix(in srgb, #e5534b 9%, transparent); }
+.leitura-odd.neutro { background: color-mix(in srgb, var(--casa) 6%, transparent); }
+.fecho-linha { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; } .fecho-linha .fecho-bt { margin-top: 0; }
+.fecho-odd { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.fecho-odd input { width: 70px; padding: 5px 7px; border: 1px solid var(--linha); border-radius: 8px; background: var(--superficie); color: var(--tinta); font: inherit; }
+.fecho-faixa li .chip { padding: 2px 8px; font-size: 12px; }

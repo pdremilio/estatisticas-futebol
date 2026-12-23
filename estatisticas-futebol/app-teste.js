@@ -434,7 +434,7 @@
   const PRIOR = { gol: 9, vermelho: 8, "2amarelo": 8, trave: 7, alvo: 6, amarelo: 5, fora: 4, bloq: 3, sub: 2, esc: 1 };
   const grupoMarca = (k) => (k === "amarelo" || k === "vermelho" || k === "2amarelo" ? "cartao" : k);
   const TAM_MARCA = { p: 6, m: 8, g: 10 }; // tamanho das marcas do gráfico (px): pequeno, médio, grande
-  const OPC_PADRAO = { tam: "p", gol: true, alvo: true, fora: true, bloq: true, trave: true, esc: false, cartao: true, sub: true, aviso: true, modo: "tendencia", saldo: true, som: false };
+  const OPC_PADRAO = { tam: "p", gol: true, alvo: true, fora: true, bloq: true, trave: true, esc: false, cartao: true, sub: true, aviso: true, modo: "tendencia", saldo: true, som: false, odds: true };
   estado.prOpc = Object.assign({}, OPC_PADRAO, ler("pr_opc", {}));
   estado.prConfig = false;
   const infoPressao = {}; // texto da marca tocada, por jogo (cada gráfico tem o seu)
@@ -1005,7 +1005,80 @@
   }
   const chaveFixo = () => `<button type="button" class="rsb-chave rsb-fixo" data-graffixo role="switch" aria-checked="${grafFixo}" title="Tamanho fixo: o gráfico não cresce. Minuto com muitos lances vira +N (toque para ver)"><i></i>Tamanho fixo</button>`;
   const botoesTamRadar = () => `<span class="rsb-tam" role="group" aria-label="Tamanho dos ícones">Ícones ${[["p", "P"], ["m", "M"], ["g", "G"]].map(([k, r]) => `<button type="button" data-prtam="${k}" aria-pressed="${(estado.prOpc.tam || "p") === k}" title="${{ p: "Pequenos", m: "Médios", g: "Grandes" }[k]}">${r}</button>`).join("")}</span>`;
-  function graficoPressao(p, compacto) {
+  // ---------- odds da bolsa (Ticklay) no gráfico: a chance de cada time pela odd "a favor" de cada minuto
+  // (1/odd, tirada a margem). Linha da casa em cima quando ela é favorita; cai quando a odd sobe.
+  function oddsDoGrafico(p, pr, n, L, H, atual) {
+    const om = p.vv && p.vv.oddsMin;
+    if (!om) return null;
+    const pts = [];
+    for (let i = 0; i <= atual && i < n; i++) {
+      const sl = pr.slots[i], o = om[sl.per + ":" + sl.b + ":" + sl.ad];
+      if (!o || !(o[0] > 1) || !(o[2] > 1)) continue;
+      const inv = [1 / o[0], o[1] > 1 ? 1 / o[1] : 0, 1 / o[2]], t = inv[0] + inv[1] + inv[2];
+      pts.push({ i, ph: inv[0] / t, pa: inv[2] / t, o });
+    }
+    if (!pts.length) return null;
+    const ult = pts[pts.length - 1], ant = pts.filter((q) => q.i <= ult.i - 5).pop() || null;
+    if (pts.length < 2) return { svg: "", ult, ant };
+    const x = (i) => (i * L + L / 2).toFixed(1), y = (v) => (H - 3 - v * (H - 6)).toFixed(1);
+    const linha = (k, cls) => { const pt = pts.map((q) => `${x(q.i)},${y(q[k])}`).join(" "); return `<polyline class="p-odd-fundo" points="${pt}"/><polyline class="p-odd ${cls}" points="${pt}"/>`; };
+    return { svg: linha("ph", "c") + linha("pa", "f"), ult, ant };
+  }
+  function chipOdds(p, od, ini, linhaOn) {
+    if (!od) return "";
+    const seta = (k) => { if (!od.ant) return ""; const a = od.ant.o[k], b = od.ult.o[k]; return b < a * 0.97 ? '<i class="od-cai" title="caiu nos últimos 5 min">▼</i>' : b > a * 1.03 ? '<i class="od-sobe" title="subiu nos últimos 5 min">▲</i>' : ""; };
+    const v = (k) => (od.ult.o[k] > 1 ? fNum(od.ult.o[k], 2) : "–");
+    return `<div class="pressao-odds" title="Odds a favor na bolsa (Ticklay), minuto a minuto. A linha do gráfico é a chance de cada time por essa odd.">
+      <span class="sub">Odds</span><span class="od c">${h(nomeTime(p.h))} <b>${v(0)}</b>${seta(0)}</span><span class="od e">Empate <b>${v(1)}</b>${seta(1)}</span><span class="od f">${h(nomeTime(p.a))} <b>${v(2)}</b>${seta(2)}</span>
+      ${Array.isArray(ini) && ini[0] > 1 ? `<span class="od-ab" title="Última odd antes do jogo começar">abriu ${fNum(ini[0], 2)} · ${ini[1] > 1 ? fNum(ini[1], 2) : "–"} · ${fNum(ini[2], 2)}</span>` : ""}
+      <button type="button" class="chip od-linha" data-propc="odds" aria-pressed="${!!linhaOn}" title="Mostrar ou esconder a linha das odds no gráfico">${linhaOn ? "Esconder linha" : "Mostrar linha"}</button></div>`;
+  }
+  // ---------- leitura da odd no 1º tempo (back favorito): a odd do favorito comparada com a "correção natural"
+  // (quanto ela deveria subir só pelo tempo passando no 0x0) e com a pressão dos últimos 10 min do gráfico
+  const poisP = (l, k) => { let f = 1; for (let i = 2; i <= k; i++) f *= i; return (Math.exp(-l) * Math.pow(l, k)) / f; };
+  function chances3(lh, la) { let p1 = 0, px = 0; for (let i = 0; i <= 9; i++) for (let j = 0; j <= 9; j++) { const q = poisP(lh, i) * poisP(la, j); if (i > j) p1 += q; else if (i === j) px += q; } return [p1, px, 1 - p1 - px]; }
+  // gols esperados de cada lado que reproduzem as odds de antes do jogo (sem a margem)
+  function golsDasOdds(o) {
+    const inv = [1 / o[0], 1 / o[1], 1 / o[2]], t = inv[0] + inv[1] + inv[2], alvo = inv.map((x) => x / t);
+    let best = null, err = 1e9;
+    for (let tot = 1.6; tot <= 4.01; tot += 0.1) for (let sh = 0.15; sh <= 0.85; sh += 0.01) {
+      const c = chances3(tot * sh, tot * (1 - sh)), e = (c[0] - alvo[0]) ** 2 + (c[1] - alvo[1]) ** 2;
+      if (e < err) { err = e; best = [tot * sh, tot * (1 - sh)]; }
+    }
+    return best;
+  }
+  const memoGolsOdd = new Map();
+  function leituraOdd(p, od, ini) {
+    if (!od || !od.ult || !Array.isArray(ini) || !(ini[0] > 1) || !(ini[2] > 1) || !(ini[1] > 1)) return "";
+    const pr = p.vv && p.vv.pr, sl = pr && pr.slots[pr.atual == null ? pr.ultimo : pr.atual];
+    if (!sl || sl.per !== 1 || (p.fh || 0) + (p.fa || 0) > 0) return ""; // só no 1º tempo e com 0x0
+    const min = sl.b + (sl.ad || 0);
+    if (min < 8 || min > 40) return "";
+    const favL = ini[0] <= ini[2] ? "h" : "a", k = favL === "h" ? 0 : 2, nf = nomeTime(favL === "h" ? p.h : p.a);
+    const chave = ini.join(",");
+    if (!memoGolsOdd.has(chave)) memoGolsOdd.set(chave, golsDasOdds(ini));
+    const gl = memoGolsOdd.get(chave);
+    if (!gl) return "";
+    const r = (90 - min) / 90, nat0 = chances3(gl[0], gl[1]), natT = chances3(gl[0] * r, gl[1] * r);
+    const ratioNat = nat0[k] / natT[k]; // odd do favorito só pelo tempo (0x0): sobe esse tanto
+    const agora = od.ult.o[k], ratioReal = agora / ini[k], desvio = ratioReal / ratioNat - 1;
+    // odd que despencou em 2 minutos sem gol
+    const om = p.vv.oddsMin || {}, ks = Object.keys(om).filter((x) => x.startsWith("1:")).sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]));
+    const recentes = ks.slice(-3).map((x) => om[x][k]).filter((x) => x > 1);
+    const despencou = recentes.length >= 2 && recentes[recentes.length - 1] < recentes[0] * 0.9;
+    const p10 = pressaoMomento(p, 10), pf = p10 && p10.tot >= 0.5 ? (favL === "h" ? p10.h : 100 - p10.h) : null;
+    const nat = fNum(ini[k] * ratioNat, 2), txtOdd = `odd ${fNum(ini[k], 2)} → ${fNum(agora, 2)} (só pelo tempo seria ${nat})`;
+    let cls = "neutro", ic = "🧭", txt = "";
+    if (despencou) { cls = "neutro"; ic = "❓"; txt = `A odd do ${nf} despencou nos últimos minutos sem gol: pode ser VAR, pênalti ou expulsão. Confira o jogo.`; }
+    else if (desvio <= -0.04 && pf != null && pf >= 55) { cls = "bom"; ic = "🔥"; txt = `${nf} amassando: a odd caiu além do natural e a pressão é dele (${pf}% nos últimos 10 min). O gol pode estar próximo. ${txtOdd}.`; }
+    else if (desvio >= 0.08 && (pf == null || pf < 50)) { cls = "mal"; ic = "⚠️"; txt = `${nf} não está bem: a odd está corrigindo além do natural${pf != null ? ` e a pressão é ${pf < 40 ? "da zebra" : "equilibrada"} (${pf}% para o favorito)` : ""}. ${txtOdd}.`; }
+    else if (Math.abs(desvio) < 0.04 && pf != null && pf < 50) { cls = "neutro"; ic = "🧱"; txt = `${nf} controlando sem pressionar: o gráfico mostra pouca pressão, mas a odd segue o natural. ${txtOdd}.`; }
+    else if (desvio <= -0.04) { cls = "bom"; ic = "📉"; txt = `A odd do ${nf} está abaixo do natural: o mercado gosta do jogo dele. ${txtOdd}.`; }
+    else if (desvio >= 0.08) { cls = "mal"; ic = "📈"; txt = `A odd do ${nf} está acima do natural, mesmo com pressão: o mercado não compra o domínio. ${txtOdd}.`; }
+    else return "";
+    return `<div class="leitura-odd ${cls}" role="status"><span aria-hidden="true">${ic}</span><span><b>Leitura da odd (1º tempo):</b> ${h(txt)}</span></div>`;
+  }
+  function graficoPressao(p, compacto, code) {
     const pr = p.vv && p.vv.pr;
     if (!pr) {
       const msg = p.vv && p.vv.st === "pre" ? "O gráfico de pressão começa quando a bola rolar." : "Gráfico de pressão indisponível para este jogo.";
@@ -1129,10 +1202,11 @@
     const ultimoSlot = pr.slots[n - 1];
     if (ultimoSlot.ad) eixo += `<span class="acr" style="left:100%">+${ultimoSlot.ad}</span>`;
 
+    const od = opc.odds !== false ? oddsDoGrafico(p, pr, n, L, H, atual) : null;
     const conta = (l, ks) => evs.filter((x) => x.l === l && ks.includes(x.k)).length;
     const resumo = (l) => `${conta(l, ["gol", "alvo", "trave"])} no gol/trave · ${conta(l, ["fora", "bloq"])} fora/bloq.`;
     const svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${faixa}
-          <line x1="0" x2="${W}" y1="${meio}" y2="${meio}" class="p-eixo"/>${linhas}${barras}</svg>`;
+          <line x1="0" x2="${W}" y1="${meio}" y2="${meio}" class="p-eixo"/>${linhas}${barras}${od ? od.svg : ""}</svg>`;
     if (noRadar) {
       return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}" data-jogo="${h(String(p.i))}"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
         <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p></div>`;
@@ -1144,6 +1218,7 @@
       const ex = k === "cartao" ? '<i class="mk-ex mk-amarelo"></i><i class="mk-ex mk-vermelho"></i>' : `<i class="mk-ex mk-${k}">${iconeMarca(k)}</i>`;
       return `<span>${ex}${{ gol: "gol", alvo: "no gol", fora: "para fora", bloq: "bloqueado", trave: "trave", cartao: "cartões", sub: "substituição" }[k]}</span>`;
     }).join("") + (opc.esc ? `<span><i class="mk-ex mk-esc"></i>escanteio</span>` : "")
+      + (od && od.svg ? `<span><i class="mk-ex od-leg"></i>chance pela odd</span>` : "")
       + (opc.aviso && marcasAv ? `<span title="${AV.pressao.ic} pressão · ${AV.gol.ic} gol próximo · ${AV.fav.ic} favorito pressionando · ${AV.over.ic} jogo over">${AV.pressao.ic}${AV.gol.ic}${AV.fav.ic}${AV.over.ic} avisos</span>` : "");
     const config = estado.prConfig ? `<div class="pressao-config" role="group" aria-label="O que aparece no gráfico">
         <div class="pc-linha"><span class="sub">Mostrar</span>${TIPOS_MARCA.map(([k, rot]) => `<button type="button" class="chip" data-propc="${k}" aria-pressed="${!!opc[k]}">${rot}</button>`).join("")}</div>
@@ -1152,6 +1227,7 @@
           <button type="button" class="chip" data-prmodo="minuto" aria-pressed="${opc.modo !== "tendencia"}">Só o minuto</button>
           <button type="button" class="chip" data-prmodo="tendencia" aria-pressed="${opc.modo === "tendencia"}">Tendência</button>
           <button type="button" class="chip" data-propc="saldo" aria-pressed="${!!opc.saldo}">Só o saldo</button>
+          <button type="button" class="chip" data-propc="odds" aria-pressed="${opc.odds !== false}" title="Linha da chance de cada time pela odd da bolsa">Linha das odds</button>
           <button type="button" class="chip" data-propc="padrao">Restaurar padrão</button></div>
         <div class="pc-linha"><span class="sub">Alerta</span><button type="button" class="chip" data-propc="som" aria-pressed="${!!opc.som}">🔔 Som quando um aviso acender</button><a class="chip chip-link" href="#avisos">⚙ Escolher avisos, criar os seus e notificações</a></div>
         <p class="sub">"Só o minuto": cada barra mostra só o que aconteceu naquele minuto. "Tendência": cada barra carrega um pouco dos minutos anteriores. "Só o saldo": em cada minuto aparece só o time que dominou (barra = a diferença entre os dois); minuto equilibrado vira um tracinho cinza.</p>
@@ -1162,6 +1238,7 @@
         <button type="button" class="pressao-engr" data-prconfig aria-expanded="${!!estado.prConfig}" title="Escolher o que aparece no gráfico">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>Exibir</button></div>
       ${config}
+      ${(() => { const det = code ? oddsBolsaDo(code, p) : null, ini = det && det.fech; const odx = od || (p.vv && p.vv.oddsMin && opc.odds === false ? oddsDoGrafico(p, pr, n, L, H, atual) : null); return leituraOdd(p, odx, ini) + chipOdds(p, odx, ini, opc.odds !== false); })()}
       <div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${marcasAv}</div>
       <div class="pressao-eixo" aria-hidden="true">${eixo}</div>
       ${blocoPressao5(p)}
@@ -1860,7 +1937,7 @@
   }, true);
 
   function abaAoVivo(p, code) {
-    return `<div class="painel-corpo">${avisoFonte()}${code && !MODO_JANELA ? `<div class="vivo-acoes">${botaoRadar(code, p)}${botaoGraf(code, p)}${botaoJanela(code, p)}</div>` : ""}${graficoPressao(p)}${blocoAoVivo(p) || '<p class="sub">Estatísticas e lances aparecem quando o jogo começar.</p>'}</div>`;
+    return `<div class="painel-corpo">${avisoFonte()}${code && !MODO_JANELA ? `<div class="vivo-acoes">${botaoRadar(code, p)}${botaoGraf(code, p)}${botaoJanela(code, p)}</div>` : ""}${graficoPressao(p, undefined, code)}${blocoAoVivo(p) || '<p class="sub">Estatísticas e lances aparecem quando o jogo começar.</p>'}</div>`;
   }
 
   // ---------- janela pequena de um jogo (?janela=1#jogo/...): placar, gráfico, radar e estatísticas
@@ -2086,7 +2163,7 @@
           <td class="pvl-casa"><span>${marcaVermelho(p, "h")}<b>${h(nomeTime(p.h))}</b>${escudo(p.h)}</span></td>
           <td class="pvl-placar"><b>${p.fh ?? "–"}-${p.fa ?? "–"}</b>${ht}</td>
           <td class="pvl-fora"><span>${escudo(p.a)}<b>${h(nomeTime(p.a))}</b>${marcaVermelho(p, "a")}</span></td>
-          <td class="pvl-odds" title="${o ? (o.fonte === "bet365" ? "Odds pré-jogo bet365 (casa · fora)" : `Odds pré-jogo, média de ${o.n} casas (casa · fora)`) : "Sem odds pré-jogo"}">${o && o.c ? `${fNum(o.c, 2)}<i>·</i>${fNum(o.f, 2)}` : "–"}</td>
+          <td class="pvl-odds" title="${o ? (o.fonte === "Ticklay" ? "Odds da bolsa Ticklay antes do jogo, a favor (casa · fora)" : o.fonte === "bet365" ? "Odds pré-jogo bet365 (casa · fora)" : `Odds pré-jogo, média de ${o.n} casas (casa · fora)`) : "Sem odds pré-jogo"}">${o && o.c ? `${fNum(o.c, 2)}<i>·</i>${fNum(o.f, 2)}` : "–"}</td>
           ${celulas}
           <td class="pvl-acoes">${botaoFix(x)}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</td></tr>`;
       };
@@ -2220,8 +2297,84 @@
     if (!memoOdds5.has(k)) memoOdds5.set(k, { n: 1, fonte: "bet365", c: x.x[0], e: x.x[1], f: x.x[2], mc: x.x[0], me: x.x[1], mf: x.x[2], ab: x.ab || null, o25: x.o25 || null, btts: x.btts || null });
     return memoOdds5.get(k);
   }
-  const oddsDo = (code, p) => { const b = odds5Do(code, p); if (b) return b; const o = (DADOS.competicoes[code] || {}).odds; return (o && (o[p.i] || o[String(p.i)])) || null; };
-  const nomeOdds = (o) => (o && o.fonte === "bet365" ? "bet365" : "Média das casas");
+  // ---------- odds da bolsa (Ticklay): a odd principal. A bet365 fica de reserva: jogo que a bolsa não tem, mercado
+  // fraco (pouco dinheiro ou diferença grande entre a favor e contra) ou a API da bolsa fora do ar (aí aparece um aviso)
+  const BOLSA = { ev: null, em: 0, st: "", fora: false, falhas: 0, mapa: new Map(), memo: new Map() };
+  const APELIDO_TK = {
+    "man utd": "manchester united", "man city": "manchester city", "nottm forest": "nottingham forest", "wolves": "wolverhampton wanderers",
+    "spurs": "tottenham hotspur", "sheff utd": "sheffield united", "sheff wed": "sheffield wednesday", "qpr": "queens park rangers",
+    "west brom": "west bromwich albion", "psg": "paris saint germain", "inter": "internazionale", "inter milan": "internazionale",
+    "atl madrid": "atletico madrid", "ath bilbao": "athletic club", "athletic bilbao": "athletic club", "betis": "real betis",
+    "leverkusen": "bayer leverkusen", "gladbach": "borussia monchengladbach", "dortmund": "borussia dortmund", "bayern munich": "bayern munchen",
+    "sporting lisbon": "sporting cp", "atl mineiro": "atletico mineiro", "atletico mg": "atletico mineiro", "athletico pr": "athletico paranaense",
+    "red bull bragantino": "bragantino", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+  };
+  const GEN_TK = new Set(["fc", "afc", "cf", "sc", "ac", "as", "ss", "cd", "ud", "fk", "sv", "club", "clube", "de", "da", "do", "del", "la", "el", "al",
+    "the", "and", "futebol", "football", "calcio", "esporte", "sport", "sporting", "city", "united", "town", "real", "athletic", "atletico", "deportivo"]);
+  const normTk = (s) => { let x = String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); if (APELIDO_TK[x]) x = APELIDO_TK[x]; return x.replace(/\butd\b/g, "united"); };
+  // mesma conta do servidor (ticklay.js): quanto dois nomes de time batem, de 0 a 1
+  function bateNomeTk(a, b) {
+    const A = normTk(a).split(" ").filter((w) => w.length >= 3), B = normTk(b).split(" ").filter((w) => w.length >= 3);
+    if (!A.length || !B.length) return 0;
+    if (normTk(a) === normTk(b)) return 1;
+    const igual = (x, y) => x === y || (x.startsWith(y) || y.startsWith(x));
+    const fA = A.filter((w) => !GEN_TK.has(w)), fB = B.filter((w) => !GEN_TK.has(w));
+    const base = fA.length && fB.length ? [fA, fB] : [A, B];
+    const [P, Q] = base[0].length <= base[1].length ? base : [base[1], base[0]];
+    const [P2, Q2] = A.length <= B.length ? [A, B] : [B, A];
+    return Math.min(P.filter((x) => Q.some((y) => igual(x, y))).length / P.length, P2.filter((x) => Q2.some((y) => igual(x, y))).length / P2.length);
+  }
+  function carregarBolsa() {
+    if (!PUSH_BASE() || BOLSA.st === "carregando" || Date.now() - BOLSA.em < 5 * 60e3) return;
+    BOLSA.st = "carregando";
+    const primeira = !BOLSA.ev;
+    fetch(`${PUSH_BASE()}/odds?lista=1`).then((r) => r.json()).then((j) => {
+      if (j && j.ok && Array.isArray(j.ev)) {
+        BOLSA.ev = j.ev.map((x) => ({ id: x[0], ini: x[1], h: x[2], a: x[3], v: x[4] || [], l: x[5] || [], ab: x[6] || [], vol: x[7] || 0 }));
+        BOLSA.fora = !!j.fora; BOLSA.falhas = 0; BOLSA.mapa.clear(); BOLSA.memo.clear();
+      } else BOLSA.falhas++;
+    }).catch(() => { BOLSA.falhas++; }).finally(() => {
+      BOLSA.em = Date.now(); BOLSA.st = "";
+      if (primeira && BOLSA.ev && BOLSA.ev.length) { todasPartidas.cache = null; aoVivoAtualizado(); }
+    });
+  }
+  const bolsaFora = () => !!PUSH_BASE() && (BOLSA.fora || BOLSA.falhas >= 3);
+  // o jogo da bolsa que é o nosso (pelos nomes da ESPN e pelo horário)
+  function bolsaEvDo(code, p) {
+    if (!BOLSA.ev || !p || !p.h || !p.a || !p.d) return null;
+    const k = code + ":" + p.i;
+    if (BOLSA.mapa.has(k)) return BOLSA.mapa.get(k);
+    const ko = Date.parse(p.d), nm = (id) => (TIMES[id] && TIMES[id].n) || nomeTime(id);
+    let achou = null, nota = 0;
+    for (const e of BOLSA.ev) {
+      const dt = Math.abs(e.ini - ko);
+      if (dt > 3 * 3600e3) continue;
+      const sh = Math.max(bateNomeTk(nm(p.h), e.h), bateNomeTk(nomeTime(p.h), e.h)), sa = Math.max(bateNomeTk(nm(p.a), e.a), bateNomeTk(nomeTime(p.a), e.a));
+      if (sh < 0.6 || sa < 0.6) continue;
+      const n = sh + sa - dt / 864e5;
+      if (n > nota) { nota = n; achou = e; }
+    }
+    BOLSA.mapa.set(k, achou);
+    return achou;
+  }
+  const parOk = (x) => Array.isArray(x) && x[0] > 1 && x[1] > 1 && x[1] / x[0] - 1 <= 0.25;
+  function bolsaDo(code, p) {
+    if (bolsaFora()) return null;
+    const e = bolsaEvDo(code, p);
+    if (!e || !(e.v[0] > 1) || !(e.v[1] > 1) || !(e.v[2] > 1)) return null;
+    if (!parOk([e.v[0], e.l[0]]) || !parOk([e.v[2], e.l[2]])) return null; // mercado fraco: fica a bet365
+    const k = code + ":" + p.i;
+    if (!BOLSA.memo.has(k)) {
+      const b = odds5Do(code, p);
+      BOLSA.memo.set(k, { n: 1, fonte: "Ticklay", c: e.v[0], e: e.v[1], f: e.v[2], mc: e.v[0], me: e.v[1], mf: e.v[2], ct: e.l,
+        ab: e.ab && e.ab[0] > 1 ? e.ab : null, o25: b ? b.o25 : null, btts: b ? b.btts : null, b365: b || null, tk: e.id });
+    }
+    return BOLSA.memo.get(k);
+  }
+  const oddsDo = (code, p) => { const t = bolsaDo(code, p); if (t) return t; const b = odds5Do(code, p); if (b) return b; const o = (DADOS.competicoes[code] || {}).odds; return (o && (o[p.i] || o[String(p.i)])) || null; };
+  // nome da fonte da odd: "bolsa (Ticklay)", "bet365" ou "média das casas" (curto: "bolsa", "bet365", "casas")
+  const rotFonte = (o, curto) => (!o ? "" : o.fonte === "Ticklay" ? (curto ? "bolsa" : "bolsa (Ticklay)") : o.fonte === "bet365" ? "bet365" : curto ? "casas" : "média das casas");
+  const nomeOdds = (o) => (o && o.fonte === "Ticklay" ? "Bolsa (Ticklay), a favor" : o && o.fonte === "bet365" ? "bet365" : "Média das casas");
   const TEM_ODDS = comps.some((c) => (DADOS.competicoes[c].odds && Object.keys(DADOS.competicoes[c].odds).length) || (ODDS5[c] && Object.keys(ODDS5[c]).length));
   const temValor = (odd, prob) => odd && prob > 0 && odd * prob > 1.0;
   const pctValor = (odd, prob) => (odd && prob > 0 ? (odd * prob - 1) * 100 : null);
@@ -2552,7 +2705,7 @@
     const filtrando = lista.length !== totalDia;
     const tbc = document.getElementById("tb-contagem");
     if (tbc) morfar(tbc, totalDia ? `${filtrando ? `${lista.length} de ${totalDia} jogos` : `${totalDia} jogo${totalDia > 1 ? "s" : ""}`}${nFiltrosTela() ? ` · <button class="link" type="button" id="l-limpar2">limpar filtros</button>` : ""}` : "");
-    const contagem = "";
+    const contagem = bolsaFora() ? `<div class="aviso-fonte aviso-leve" role="status">Odds da bolsa (Ticklay) indisponíveis no momento: mostrando as odds da bet365.</div>` : "";
     if (!lista.length) {
       let dica = "";
       if (!totalDia) {
@@ -2602,7 +2755,7 @@
 
   const CAB_COLUNAS = `<div class="jogo-v2 cab-colunas" aria-hidden="true"><span></span><span>Horário</span><span class="situacao">Situação</span><span>Jogo</span>
     <span class="chance">Chance de vitória</span><span class="odds">Odd justa*</span>${TEM_ODDS ? '<span class="odds">Odd casas**</span>' : ""}<span class="gols">Placar</span></div>`;
-  const NOTA_ODD = `<p class="nota-odd">*Odd justa = 1 ÷ chance calculada pela projeção do site (<a href="#modelo">como a chance é calculada</a>). Não é a odd das casas de apostas: serve para comparar com ela.${TEM_ODDS ? "<br>**Odd casas = odd da bet365 ou, nos jogos sem ela, a média das casas de apostas. Em verde quando está acima da odd justa, ou seja, quando há valor segundo a projeção." : ""}</p>`;
+  const NOTA_ODD = `<p class="nota-odd">*Odd justa = 1 ÷ chance calculada pela projeção do site (<a href="#modelo">como a chance é calculada</a>). Não é a odd das casas de apostas: serve para comparar com ela.${TEM_ODDS ? "<br>**Odd casas = odd a favor da bolsa (Ticklay); nos jogos sem ela (ou com pouco dinheiro na bolsa), a da bet365 ou a média das casas. Em verde quando está acima da odd justa, ou seja, quando há valor segundo a projeção." : ""}</p>`;
 
   // cartões vermelhos de cada time (5Dollar primeiro; ESPN se a 5Dollar não tiver o jogo)
   function vermelhosDe(p) {
@@ -2924,7 +3077,7 @@
     if (!o || !o.c || !o.e || !o.f) return "";
     const { foto, proj } = projecaoDo(code, p);
     if (!foto || !proj || !foto.h || !foto.a) return "";
-    const nH = nomeTime(p.h), nA = nomeTime(p.a), casa = o.fonte === "bet365" ? "bet365" : "média das casas";
+    const nH = nomeTime(p.h), nA = nomeTime(p.a), casa = rotFonte(o);
     const P = (x) => Math.round(x * 100) + "%", pp = (x) => (x >= 0 ? "+" : "−") + Math.abs(Math.round(x * 100));
     const marg = 1 / o.c + 1 / o.e + 1 / o.f - 1;
     const res = [
@@ -2992,17 +3145,89 @@
         ${porque.length ? `<li><span>🧠</span><span>Por que a projeção pode discordar: ${porque.join("; ")}.</span></li>` : ""}</ul>
       <div class="odds-veredito"><span>${veredito[0]}</span><span>${veredito[1]}</span></div></section>`;
   }
+  // ---------- odds da bolsa (Ticklay) no pré-jogo: o servidor acha o jogo pelos nomes e pelo horário
+  //   /odds?d=&h=&a= -> { ok, ev: { n, ini }, em, mo: { h, d, a }, cs: { "1-0", "0-1", "0-0" }, ou: { o, u } }, cada um [a favor, contra]
+  const ODB = new Map();
+  function oddsBolsaDo(code, p) {
+    if (!PUSH_BASE() || !p || !p.h || !p.a || !p.d || encerrada(p)) return null;
+    const k = code + ":" + p.i, c = ODB.get(k), ttl = aoVivo(p) ? 30e3 : 3 * 60e3;
+    if (c && (c.st === "carregando" || Date.now() - c.t < ttl)) return c.d;
+    ODB.set(k, { t: Date.now(), st: "carregando", d: c ? c.d : null });
+    const nm = (id) => (TIMES[id] && TIMES[id].n) || nomeTime(id);
+    fetch(`${PUSH_BASE()}/odds?d=${encodeURIComponent(p.d)}&h=${encodeURIComponent(nm(p.h))}&a=${encodeURIComponent(nm(p.a))}`)
+      .then((r) => r.json())
+      .then((j) => ODB.set(k, { t: Date.now(), st: "ok", d: j && j.ok ? j : null }))
+      .catch(() => ODB.set(k, { t: Date.now(), st: "erro", d: c ? c.d : null }))
+      .finally(() => { if (jogoAberto()) aoVivoAtualizado(); });
+    return c ? c.d : null;
+  }
+  // movimento da odd no pré-jogo: quanto a odd de cada time mexeu desde a abertura (a 1ª que o servidor viu)
+  function movimentoBolsa(o) {
+    if (!o || !o.mo || !Array.isArray(o.ab)) return null;
+    const agora = [o.mo.h && o.mo.h[0], o.mo.d && o.mo.d[0], o.mo.a && o.mo.a[0]];
+    if (!(agora[0] > 1) || !(agora[2] > 1) || !(o.ab[0] > 1) || !(o.ab[2] > 1)) return null;
+    return { agora, ab: o.ab, d: [agora[0] / o.ab[0] - 1, agora[2] / o.ab[2] - 1] };
+  }
+  // gráfico da odd no pré-jogo: chance de cada time pela odd (sem a margem), da abertura até agora
+  function graficoOddsPre(p, hist) {
+    const pts = (hist || []).filter((x) => x[1] > 1 && x[3] > 1);
+    if (pts.length < 2) return "";
+    const W = 300, H = 70, t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1;
+    const ch = (x) => { const a = 1 / x[1], e = x[2] > 1 ? 1 / x[2] : 0, b = 1 / x[3], t = a + e + b; return [a / t, b / t]; };
+    const X = (t) => ((t - t0) / Math.max(1, t1 - t0)) * (W - 4) + 2, Y = (v) => H - 4 - v * (H - 8);
+    const linha = (k, cls) => `<polyline class="${cls}" points="${pts.map((x) => `${X(x[0]).toFixed(1)},${Y(ch(x)[k]).toFixed(1)}`).join(" ")}"/>`;
+    const quando = (t) => { const d = new Date(t * 1000); return dataCurta(d.toISOString()) + " " + hora(d.toISOString()); };
+    return `<div class="odb-graf"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${linha(0, "c")}${linha(1, "f")}</svg>
+      <div class="odb-graf-eixo sub"><span>${quando(t0)}</span><span>chance pela odd: <i class="mk-ex od-leg"></i>${h(nomeTime(p.h))} <i class="mk-ex od-leg f"></i>${h(nomeTime(p.a))}</span><span>${quando(t1)}</span></div></div>`;
+  }
+  function blocoOddsBolsa(code, p) {
+    const o = oddsBolsaDo(code, p);
+    if (!o) return bolsaFora() && ST_PRE.includes(p.s) ? `<section class="odb"><p class="sub">Odds da bolsa (Ticklay) indisponíveis no momento: o site está usando as odds da bet365.</p></section>` : "";
+    const v = (x, i) => (Array.isArray(x) && x[i] > 1 ? fNum(x[i], 2) : "–");
+    const linha = (rot, x, extra) => `<tr${parOk(x) ? "" : ' class="od-fraco"'}><td>${rot}</td><td class="od-af">${v(x, 0)}</td><td class="od-ct">${v(x, 1)}</td><td class="sub">${extra || (parOk(x) ? "" : "mercado fraco")}</td></tr>`;
+    const mo = o.mo || {}, cs = o.cs || {}, ou = o.ou || {};
+    const favL = mo.h && mo.a && mo.h[0] > 1 && mo.a[0] > 1 ? (mo.h[0] <= mo.a[0] ? "h" : "a") : null;
+    const pl = favL === "a" ? "0-1" : "1-0", plTxt = pl.replace("-", "x"), lay = cs[pl];
+    let faixa = "";
+    if (favL && Array.isArray(lay) && lay[1] > 1) {
+      const c = lay[1];
+      faixa = !parOk(lay) ? "mercado fraco: não dá para confiar no preço" : c >= 9 && c <= 13 ? "✅ dentro da faixa do método (9 a 13)" : c < 9 ? "⚠️ abaixo de 9: o " + plTxt + " está muito provável" : "⚠️ acima de 13: risco alto se o " + plTxt + " sair";
+    }
+    // abertura e movimento (10% ou mais vira aviso; subida forte cruza com os desfalques do 365Scores)
+    const mv = movimentoBolsa(o), avisos = [];
+    const ab = Array.isArray(o.ab) ? `: ${v([o.ab[0]], 0)} · ${v([o.ab[1]], 0)} · ${v([o.ab[2]], 0)} (${h(nomeTime(p.h))} · empate · ${h(nomeTime(p.a))})` : "";
+    if (mv) {
+      const D = desDoJogo(code, p);
+      [["h", 0], ["a", 1]].forEach(([l, i]) => {
+        const d = mv.d[i], nm = nomeTime(l === "h" ? p.h : p.a);
+        if (Math.abs(d) < 0.1) return;
+        const L = D && D.ok && D.lados ? D.lados[l] || {} : null, nFora = L ? (L.fora || []).length : 0;
+        if (d < 0) avisos.push(["📉", `A odd do ${nm} caiu ${Math.round(-d * 100)}% desde a abertura (${fNum(mv.ab[i ? 2 : 0], 2)} → ${fNum(mv.agora[i ? 2 : 0], 2)}): o dinheiro está entrando nele.`]);
+        else avisos.push(["📈", `A odd do ${nm} subiu ${Math.round(d * 100)}% desde a abertura (${fNum(mv.ab[i ? 2 : 0], 2)} → ${fNum(mv.agora[i ? 2 : 0], 2)}): pode ter desfalque importante.${nFora ? ` O 365Scores lista ${nFora} ${nFora === 1 ? "desfalque" : "desfalques"} do ${nm} (aba Escalações).` : " Confira a aba Escalações."}`]);
+      });
+      if (!avisos.length && o.hist && o.hist.length > 2) avisos.push(["➖", "As odds quase não mexeram desde a abertura (menos de 10%)."]);
+    }
+    return `<section class="odb"><div class="pre-cab"><h3>Odds da bolsa (Ticklay)</h3><span class="sub">a favor · contra${o.em ? " · " + hora(o.em) : ""}</span></div>
+      ${avisos.length ? `<ul class="odds-lista">${avisos.map(([ic, t]) => `<li><span>${ic}</span><span>${h(t)}</span></li>`).join("")}</ul>` : ""}
+      <table class="odb-tab"><thead><tr><th></th><th>A favor</th><th>Contra</th><th></th></tr></thead><tbody>
+        ${linha(h(nomeTime(p.h)), mo.h)}${linha("Empate", mo.d)}${linha(h(nomeTime(p.a)), mo.a)}
+        ${favL ? linha(`Placar ${plTxt} <small class="sub">(lay do favorito: entra na coluna Contra)</small>`, lay, faixa) : ""}
+        ${linha("Mais de 2,5 gols", ou.o)}${linha("Menos de 2,5 gols", ou.u)}
+      </tbody></table>${ab ? `<p class="sub odb-ab">Abertura${ab}</p>` : ""}
+      ${graficoOddsPre(p, o.hist)}
+      <p class="sub nota">Preços da bolsa (Ticklay). O servidor guarda as odds a cada 2 h e, na última hora antes do jogo, a cada 5 min; "abertura" é a primeira que ele viu. "Mercado fraco" = pouco dinheiro ou diferença grande entre a favor e contra.</p></section>`;
+  }
   // aba "Pré-jogo" na página do jogo (primeira aba; abre sozinha nos jogos que ainda não começaram)
   const temAbaPre = (code, p) => !!(p && p.h && p.a && preps[code] && ST_PRE.includes(p.s));
   function abaPre(code, p) {
     const av = avisosPre(code, p).filter((a) => !a.esc);
     const fH = projecaoDo(code, p).foto, jH = fH && fH.h ? fH.h.geral.j : 0, jA = fH && fH.a ? fH.a.geral.j : 0;
-    const odds = analiseOdds(code, p), anSb = blocoAnalise(code, p);
+    const odds = analiseOdds(code, p) + blocoOddsBolsa(code, p), anSb = blocoAnalise(code, p);
     if (!av.length && !odds) {
       const motivo = jH < MIN_J_PRE || jA < MIN_J_PRE
         ? `Poucos jogos nesta competição para avisos confiáveis (${h(nomeTime(p.h))}: ${jH}, ${h(nomeTime(p.a))}: ${jA}; o mínimo é ${MIN_J_PRE} de cada).`
         : "Nada fora do comum neste jogo: nenhum dos números passou do ponto que vira aviso.";
-      return `<div class="painel-corpo">${anSb ? `<div class="pre-aba">${anSb}</div>` : ""}<div class="vazio"><strong>Sem avisos para este jogo</strong>${motivo}</div></div>`;
+      return `<div class="painel-corpo">${anSb ? `<div class="pre-aba">${anSb}</div>` : ""}${blocoOddsBolsa(code, p) ? `<div class="pre-aba">${blocoOddsBolsa(code, p)}</div>` : ""}<div class="vazio"><strong>Sem avisos para este jogo</strong>${motivo}</div></div>`;
     }
     const card = (a) => `<div class="pre-card ${a.l === "h" ? "c" : a.l === "a" ? "f" : ""}">
         <span class="pre-ic" aria-hidden="true">${a.ic}</span><div><b>${h(a.nome)}</b><p>${h(a.txt)}</p></div></div>`;
@@ -3035,7 +3260,7 @@
       if (TEM_ODDS) {
         const o = oddsDo(code, p);
         const cel = (odd, prob) => (odd ? `<span class="${temValor(odd, prob) ? "valor" : ""}">${fNum(odd, 2)}</span>` : "<span>–</span>");
-        casas = `<span class="odds casas" title="${o ? (o.fonte === "bet365" ? `bet365${o.ab ? ` · abertura ${fNum(o.ab[0], 2)} / ${fNum(o.ab[2], 2)}` : ""}` : `Média de ${o.n} casas · melhor: ${fNum(o.mc, 2)} / ${fNum(o.mf, 2)}`) : "Sem odds das casas para este jogo"}">${o ? cel(o.c, proj.p1) + cel(o.f, proj.p2) : ""}</span>`;
+        casas = `<span class="odds casas" title="${o ? (o.fonte === "Ticklay" ? `Bolsa (Ticklay), a favor${o.ab ? ` · abertura ${fNum(o.ab[0], 2)} / ${fNum(o.ab[2], 2)}` : ""}` : o.fonte === "bet365" ? `bet365${o.ab ? ` · abertura ${fNum(o.ab[0], 2)} / ${fNum(o.ab[2], 2)}` : ""}` : `Média de ${o.n} casas · melhor: ${fNum(o.mc, 2)} / ${fNum(o.mf, 2)}`) : "Sem odds das casas para este jogo"}">${o ? cel(o.c, proj.p1) + cel(o.f, proj.p2) : ""}</span>`;
       }
     } else if (TEM_ODDS) casas = '<span class="odds casas"></span>';
     const vH = fim && p.fh > p.fa, vA = fim && p.fa > p.fh;
@@ -3098,17 +3323,17 @@
   // no navegador (nada de servidor novo). Cada jogo ganha uma nota de 0 a 100 no método e as etiquetas do "por quê".
   const AN_METODOS = [
     ["decisivos", "🔥", "Jogos decisivos", "Vaga, título ou rebaixamento em jogo na reta final (últimas 5 rodadas)."],
-    ["over", "⏰", "Over limite / gol no final", "Jogos que costumam ficar abertos no fim, com gol depois dos 75'."],
-    ["back1", "⭐", "Back favorito 1º tempo", "Entrada aos 5' com 0x0 e saída até os 30': favorito que abre o placar cedo."],
+    ["over", "⏰", "Over limite / gol no final", "Só com a condicional: um time desesperado contra um time bem. Se o time bem estiver ganhando de 1 aos 75', o jogo abre."],
+    ["back1", "⭐", "Back favorito 1º tempo", "Favorito que marca primeiro no 1º tempo e quase não sofre, contra zebra que sofre primeiro. Entrada aos 5', saída até os 30'."],
     ["fav2", "📈", "Favorito no 2º tempo", "Se o favorito não estiver ganhando no intervalo: back empatando ou lay da zebra ganhando, saída aos 80'."],
-    ["lay10", "🎯", "Lay 1x0 / 0x1", "Contra o placar mínimo do favorito, com saída realista: no 1x0 parado, a correção vem rápido."],
+    ["lay10", "🎯", "Lay 1x0 / 0x1", "Contra o placar mínimo do favorito, com os dois times atacando. Fecho no red de 2 greens (comissão de 5%)."],
   ];
   const AN_NOTA = {
     decisivos: "Conta só os pontos (sem saldo de gols nem confronto direto) e só entra nas últimas 5 rodadas. \"Pode\" quer dizer que a conta ainda permite, não que vai acontecer.",
-    over: "A chance estimada mistura a conta do jogo (gols esperados e em que minutos cada time costuma marcar e sofrer) com o que aconteceu nos jogos dos dois. Fim aberto ou travado: chutes dos dois times nos últimos 15 minutos dos jogos passados, contra a média da competição. Acerto: gol depois dos 75'.",
-    back1: "Janela realista: entra aos 5' com 0x0 e sai até os 30' (depois disso os times costumam baixar o ritmo). Acerto: o favorito abre o placar entre 6' e 30'. Erro: a zebra marca primeiro ou o jogo chega 0x0 aos 30'. Gol antes dos 5' não conta (não teve entrada). Pesam também marcou/sofreu primeiro, estilo (posse), pressão nos primeiros 30', fase e odd (abaixo da mínima fica de fora).",
+    over: "Só entra jogo com a condicional: um time desesperado (na zona de rebaixamento, a até 3 pontos dela ou brigando forte na reta final) contra um time bem. Acerto: gol depois dos 75', mas só conta se o time bem estava ganhando de 1 aos 75' (sem isso, não teve entrada). A chance e o fim de jogo aberto ou travado (chutes nos últimos 15 minutos) ajudam a ordenar.",
+    back1: "Requisitos: odd do favorito a partir da mínima, favorito que marcou primeiro no 1º tempo em pelo menos 40% dos jogos e sofreu primeiro em no máximo 20%, e zebra que sofreu primeiro no 1º tempo em pelo menos 35% (números do mando quando há 5 jogos ou mais). Janela: entra aos 5' com 0x0 e sai até os 30'. Acerto: o favorito abre o placar entre 6' e 30'.",
     fav2: "Só tem entrada se o favorito não estiver ganhando no intervalo. Acerto: o favorito marca entre 46' e 80' antes da zebra. Erro: a zebra marca antes, ou nada até os 80' (saída no prejuízo). Pesam a reação quando sofre primeiro, os chutes do favorito e da zebra no 2º tempo dos jogos passados, estilo e fase.",
-    lay10: "Não conta a posição levada até o fim. Acerto: a zebra abre o placar, ou o favorito abre e o 2º gol sai em até 10 minutos. Erro: o favorito abre e o jogo fica parado (correção), ou 0x0 até os 65' (saída por tempo, porque um 1x0 tardio é a correção mais violenta).",
+    lay10: "Requisitos: favorito com 1,5 gol por jogo ou mais e zebra que marcou em 60% dos jogos ou mais; odd justa do placar entre 8 e 14 (a do método é de 9 a 13, na coluna Contra da bolsa). Fecho: o red máximo é de 2 greens, já com a comissão de 5%. Com o placar parado no 1x0, isso acontece num minuto que sai da conta (perto dos 55'); gol do favorito depois dele já passa do limite, e com 0x0 ele é o ponto sem volta. Acerto: a zebra abre o placar, ou o 2º gol sai antes do fecho.",
   };
   const AN_N = 8, AN_MAIS = 20;
   estado.anMetodo = ler("an_metodo", "decisivos");
@@ -3199,6 +3424,15 @@
   //   com 0x0, sai por tempo aos 65' (0x0 que vai longe é perigoso: um 1x0 tardio é a correção mais violenta)
   //   over limite: gol depois dos 75'
   const AN_JAN = { b1Ent: 5, b1Fim: 30, f2Ini: 45, f2Fim: 80, layTol: 10, laySai: 65, ovIni: 75 };
+  // lay do placar mínimo: minuto em que o red chega a 2 greens se o placar ficar no 1x0 (comissão de 5%).
+  // Odd de entrada L (coluna Contra); fechar custa L ÷ odd a favor − 1 vezes o valor; o green líquido é 0,95.
+  // No 1x0 a odd a favor do placar é 1 ÷ chance de não sair mais gol, que só depende do tempo que falta.
+  const COMISSAO = 0.05, RED_MAX = 2 * (1 - COMISSAO), ALVO_OVER = Math.ceil((1 + 1 / (1 - COMISSAO)) * 100) / 100;
+  function limiteLay(L, totGols) {
+    if (!(L > 1) || !(totGols > 0)) return 55;
+    const r = Math.log(L / (1 + RED_MAX)) / totGols; // fração do jogo que pode faltar
+    return Math.max(20, Math.min(85, Math.round(90 - 90 * Math.max(0, Math.min(1, r)))));
+  }
   const PER15 = (m) => (m <= 15 ? 0 : m <= 30 ? 1 : m <= 45 ? 2 : m <= 60 ? 3 : m <= 75 ? 4 : 5);
   // avisos de fechamento pedidos pela pessoa: { "code:id": { método: { fl, pl, ko } } } (só em jogo com o selo SB)
   const fechos = (() => { const o = ler("fechos", {}) || {}, lim = Date.now() - 30 * 3600e3; for (const k in o) { const v = o[k] || {}; if (!Object.values(v).some((x) => x && Date.parse(x.ko) > lim)) delete o[k]; } return o; })();
@@ -3208,7 +3442,7 @@
   // Devolve os passos que já aconteceram: [chave, título, detalhe]. Quem chama manda só os que ainda não mandou.
   const FECHO_JAN = { b1Ent: 5, b1Fim: 30, f2Fim: 80, layTol: 10, laySai: 65, ovIni: 75 };
   const FECHO_NOME = { back1: "Back favorito", fav2: "Favorito no 2º tempo", lay10: "Lay", over: "Gol no final" };
-  function passosFecho(met, fl, pl, e, nf) {
+  function passosFecho(met, fl, pl, e, nf, lim) {
     const J = FECHO_JAN, out = [], gl = e.gl || [], g0 = gl[0], meu = (g) => g[1] === fl, mm = (g) => g[0] + "'";
     // minuto corrido para as saídas por tempo (no intervalo fica nos 45; no fim não dispara saída por tempo atrasada)
     const m = e.f === "1" ? Math.min(e.m || 0, 45) : e.f === "ht" ? 45 : e.f === "2" ? Math.max(e.m || 0, 46) : -1;
@@ -3237,19 +3471,29 @@
         } else if (m >= J.f2Fim) P("tempo", "⏱️", "hora de sair", `sem gol até os ${J.f2Fim}': saída por tempo`);
       }
     } else if (met === "lay10") {
-      if (g0 && g0[0] <= J.laySai) {
+      // fecho pelo red máximo de 2 greens: "lim" é o minuto em que isso acontece com o placar parado no 1x0
+      const L = lim > 0 ? lim : 55;
+      if (g0 && g0[0] <= L) {
         if (!meu(g0)) P("ok", "✅", "pode fechar no green", `a zebra marcou aos ${mm(g0)}: o ${pl} morreu`);
         else {
-          P("corr", "⚠️", "favorito abriu o placar", `${pl} aos ${mm(g0)}: espere no máximo até os ${g0[0] + J.layTol}' pelo 2º gol`);
+          P("corr", "⚠️", "favorito abriu o placar", `${pl} aos ${mm(g0)}: segure no máximo até os ${L}' esperando o 2º gol (depois disso o red passa de 2 greens)`);
           const g1 = gl[1];
-          if (g1 && g1[0] - g0[0] <= J.layTol) P("ok2", "✅", "feche no green", `2º gol aos ${mm(g1)}`);
-          else if (m >= g0[0] + J.layTol) P("stop", "❌", "feche a posição (correção)", `${J.layTol} min no ${pl} sem o 2º gol`);
+          if (g1 && g1[0] <= L) P("ok2", "✅", "feche no green", `2º gol aos ${mm(g1)}`);
+          else if (m >= L) P("stop", "❌", "feche a posição", `${L}' no ${pl}: o red chegou a 2 greens`);
         }
-      } else if (m >= J.laySai) P("tempo", "⏱️", "hora de sair", `0x0 aos ${J.laySai}': saída por tempo (um ${pl} tardio é a correção mais violenta)`);
+      } else if (g0 && meu(g0)) P("stop", "❌", "feche já", `${pl} aos ${mm(g0)}, depois do ponto sem volta (${L}'): o red já passou de 2 greens`);
+      else if (g0) P("ok", "✅", "pode fechar no green", `a zebra marcou aos ${mm(g0)}: o ${pl} morreu`);
+      else if (m >= L) P("tempo", "⏱️", "ponto sem volta", `0x0 aos ${L}': fechar agora custa menos de 2 greens; daqui para frente, um gol do favorito passa do limite`);
     } else if (met === "over") {
-      const gf = gl.find((g) => g[0] > J.ovIni);
-      if (e.f === "2" && m >= J.ovIni) P("ent", "⏰", "janela aberta", `${J.ovIni}' no relógio: começa a janela do gol no final`);
-      if (gf) P("ok", "✅", "feche no green", `gol aos ${mm(gf)}`);
+      // com a condicional (fl = o time bem): só vale se ele estiver ganhando de 1 aos 75'
+      const gf = gl.find((g) => g[0] > J.ovIni), ate = gl.filter((g) => g[0] <= J.ovIni), bem = ate.filter(meu).length, des = ate.length - bem;
+      const cond = fl === "h" || fl === "a", condOk = !cond || bem - des === 1;
+      if (e.f === "2" && m >= J.ovIni) {
+        if (!cond) P("ent", "⏰", "janela aberta", `${J.ovIni}' no relógio: começa a janela do gol no final`);
+        else if (condOk) P("ent", "⏰", "condicional cumprida", `${nf} ganha de 1 aos ${J.ovIni}' e o adversário precisa do gol: janela do gol no final aberta`);
+        else P("sem", "➖", "sem condicional", `placar aos ${J.ovIni}': ${fl === "h" ? `${bem}x${des}` : `${des}x${bem}`}`);
+      }
+      if (gf && condOk) P("ok", "✅", "feche no green", `gol aos ${mm(gf)}`);
     }
     return out;
   }
@@ -3266,7 +3510,7 @@
     const k = src + ":" + tid;
     if (memoPerfil.has(k)) return memoPerfil.get(k);
     const r = { n: 0, b1n: 0, b1eu: 0, b1eles: 0, f2n: 0, f2eu: 0, f2eles: 0, ln: 0, lEu: 0, lEles: 0, lEuRap: 0, lElesRap: 0, l00: 0,
-      g75: 0, cpN: 0, cpEu: [0, 0, 0, 0, 0, 0], cpEles: [0, 0, 0, 0, 0, 0] };
+      g75: 0, cpN: 0, cpEu: [0, 0, 0, 0, 0, 0], cpEles: [0, 0, 0, 0, 0, 0], p1: { c: { n: 0, eu: 0, eles: 0 }, f: { n: 0, eu: 0, eles: 0 }, g: { n: 0, eu: 0, eles: 0 } } };
     for (const p of (preps[src] || {}).partidas || []) {
       if (!encerrada(p)) continue;
       const casa = String(p.h) === tid;
@@ -3277,6 +3521,8 @@
       const eu = casa ? "h" : "a", gols = p.gl.filter((g) => g[0] <= 90).map((g) => [g[0], g[1] === eu]).sort((a, b) => a[0] - b[0]);
       r.n++;
       if (gols.some((g) => g[0] > AN_JAN.ovIni)) r.g75++;
+      // 1º gol do jogo saiu no 1º tempo: de quem (em casa, fora e no geral)
+      for (const q of [r.p1[casa ? "c" : "f"], r.p1.g]) { q.n++; if (gols[0] && gols[0][0] <= 45) { if (gols[0][1]) q.eu++; else q.eles++; } }
       // back no 1º tempo: só conta se o jogo chegou 0x0 na entrada
       const g0 = gols[0];
       if (!g0 || g0[0] > AN_JAN.b1Ent) { r.b1n++; if (g0 && g0[0] <= AN_JAN.b1Fim) { if (g0[1]) r.b1eu++; else r.b1eles++; } }
@@ -3387,7 +3633,7 @@
   function favoritoAn(code, p, proj) {
     const o = oddsDo(code, p);
     let ph = proj.p1, pa = proj.p2, fonte = "projeção do site";
-    if (o && o.c && o.e && o.f) { const t = 1 / o.c + 1 / o.e + 1 / o.f; ph = 1 / o.c / t; pa = 1 / o.f / t; fonte = o.fonte === "bet365" ? "bet365" : "média das casas"; }
+    if (o && o.c && o.e && o.f) { const t = 1 / o.c + 1 / o.e + 1 / o.f; ph = 1 / o.c / t; pa = 1 / o.f / t; fonte = rotFonte(o); }
     const l = ph >= pa ? "h" : "a";
     return { l, z: l === "h" ? "a" : "h", pf: Math.max(ph, pa), odd: o && o.c && o.f ? (l === "h" ? o.c : o.f) : null, fonte, temOdd: fonte !== "projeção do site" };
   }
@@ -3458,7 +3704,7 @@
     const tagEsc = escF ? ["⚠️", `${nF} com time ${escF.k === "reserva" ? "reserva" : "mesclado"}`, "alerta"] : null;
     const motivo = rF && rF.forca >= 0.3 && rZ && !rZ.itens.length ? ["💥", `${nF} precisa do resultado e o ${nZ} não tem nada em jogo`] : null;
     const oddRot = (l) => `${l === "h" ? "casa" : "fora"}`;
-    const comOdd = (x) => Object.assign(x, fv.odd ? { odd: fv.odd, oddRot: oddRot(fv.l) + " · " + (fv.fonte === "bet365" ? "bet365" : "casas"), fonte: fv.fonte } : {});
+    const comOdd = (x) => Object.assign(x, fv.odd ? { odd: fv.odd, oddRot: oddRot(fv.l) + " · " + rotFonte({ fonte: fv.fonte }, true), fonte: fv.fonte } : {});
 
     // gols esperados de cada lado, ajustados até a chance do favorito bater com a das casas (mantendo o total de gols)
     let lh = proj.lh, la = proj.la;
@@ -3476,13 +3722,22 @@
     const spTxt = (b, nm) => (b.mp + b.sp >= 4 ? `${nm} sofreu primeiro em ${pctDe(b.sp, b.j)}` : null);
     const comChance = (est, txt) => ["🎯", `chance estimada: ${anP(est)} ${txt}`, "chance"];
 
-    // over limite / gol no final
-    {
+    // over limite / gol no final: só com a condicional (um time desesperado contra um time bem; se o time bem
+    // estiver ganhando de 1 perto dos 75', o desesperado vai para cima e o jogo abre)
+    const sitH = situacaoAn(code, p.h, rH), sitA = situacaoAn(code, p.a, rA);
+    const desL = sitH && sitH.des && !(sitA && sitA.des) ? "h" : sitA && sitA.des && !(sitH && sitH.des) ? "a" : null;
+    const bemL = desL ? (desL === "h" ? "a" : "h") : null;
+    const sitDes = desL === "h" ? sitH : sitA, sitBem = desL === "h" ? sitA : sitH;
+    const chBem = bemL ? (bemL === fv.l ? fv.pf : 1 - fv.pf - (proj.px || 0.25)) : 0;
+    const condOk = bemL && sitBem && (sitBem.pos <= sitDes.pos - 4 || chBem >= 0.4);
+    if (condOk) {
       const mod = 1 - Math.exp(-(somaT(T, AN_JAN.ovIni + 1, 90, "rF") + somaT(T, AN_JAN.ovIni + 1, 90, "rZ")));
       const eH = pH ? encolher(pH.g75, pH.n, mod) : mod, eA = pA ? encolher(pA.g75, pA.n, mod) : mod;
       const est = 0.4 * mod + 0.3 * eH + 0.3 * eA;
       let nota = 100 * anNorm(est, 0.33, 0.6) - (fv.pf >= 0.8 ? 6 : 0);
-      const tags = [comChance(est, "de sair gol depois dos 75'")];
+      const nBem = nome(bemL), nDes = nome(desL);
+      const tags = [["🎯", `condicional: ${nDes} ${sitDes.txt} e precisa pontuar; se o ${nBem} (${sitBem.pos}º) estiver ganhando de 1 perto dos 75', o ${nDes} vai para cima`, "chance"],
+        comChance(est, "de sair gol depois dos 75' (em geral)")];
       if (pH && pA) tags.push(["⏰", `gol depois dos 75': ${nH} ${pctDe(pH.g75, pH.n)} · ${nA} ${pctDe(pA.g75, pA.n)}`]);
       // o "gráfico" dos jogos passados: chutes dos dois lados nos últimos 15 min
       const fimH = chutesAn(pH, lg, 5, 5, "eu"), fimHc = chutesAn(pH, lg, 5, 5, "eles"), fimA = chutesAn(pA, lg, 5, 5, "eu"), fimAc = chutesAn(pA, lg, 5, 5, "eles");
@@ -3501,18 +3756,27 @@
       }
       if (fv.pf >= 0.8) tags.push(["⚠️", `${nF} favoritaço: se abrir vantagem cedo, o fim costuma ficar morno`, "alerta"]);
       if (infoLiga) tags.push(infoLiga);
-      if (est >= 0.3) res.over = { nota: an01(nota / 100) * 100, tags, est };
+      res.over = { nota: an01(nota / 100) * 100, tags, est, fl: bemL };
     }
 
     // back favorito no 1º tempo: entra aos 5' com 0x0, sai até os 30'
     const okOdd = !fv.odd || fv.odd >= estado.anOddMin - 1e-9;
-    if (fv.pf >= 0.5 && okOdd) {
+    // requisitos (o perfil que dá certo): favorito que marca primeiro no 1º tempo e quase não sofre primeiro,
+    // contra zebra que sofre primeiro no 1º tempo com frequência. Números do mando (casa/fora) quando há amostra
+    const ladoP = (pf, l) => { if (!pf) return null; const q = pf.p1[l === "h" ? "c" : "f"]; return q.n >= 5 ? Object.assign({ mando: true }, q) : pf.p1.g.n >= 5 ? Object.assign({ mando: false }, pf.p1.g) : null; };
+    const qF = ladoP(pF, fv.l), qZ = ladoP(pZ, fv.z);
+    const REQ = { favMarca: 0.4, favSofre: 0.2, zebSofre: 0.35 };
+    const req = qF && qZ ? { fm: qF.eu / qF.n, fs: qF.eles / qF.n, zs: qZ.eles / qZ.n } : null;
+    const passaReq = req && req.fm >= REQ.favMarca && req.fs <= REQ.favSofre && req.zs >= REQ.zebSofre;
+    if (fv.pf >= 0.5 && okOdd && passaReq) {
       const pr = primeiroAn(T, AN_JAN.b1Ent, AN_JAN.b1Fim);
       const eF = pF ? encolher(pF.b1eu, pF.b1n, pr.F) : pr.F, eZ = pZ ? encolher(pZ.b1eles, pZ.b1n, pr.F) : pr.F;
       const est = 0.4 * pr.F + 0.3 * eF + 0.3 * eZ;
       let nota = 100 * anNorm(est, 0.22, 0.52);
       const tags = [comChance(est, `de o ${nF} abrir o placar entre ${AN_JAN.b1Ent + 1}' e ${AN_JAN.b1Fim}'`),
-        ["🛑", `saída até os ${AN_JAN.b1Fim}': depois disso o ritmo costuma cair. Zebra marcando primeiro na janela: ${anP(pr.Z)}; 0x0 aos ${AN_JAN.b1Fim}': ${anP(pr.nada)}`], tagFav];
+        ["🛑", `saída até os ${AN_JAN.b1Fim}': depois disso o ritmo costuma cair. Zebra marcando primeiro na janela: ${anP(pr.Z)}; 0x0 aos ${AN_JAN.b1Fim}': ${anP(pr.nada)}`], tagFav,
+        ["✅", `requisitos: ${nF} marcou primeiro no 1º tempo em ${anP(req.fm)} e sofreu primeiro em ${anP(req.fs)} dos jogos${qF.mando ? (fv.l === "h" ? " em casa" : " fora") : ""} · ${nZ} sofreu primeiro no 1º tempo em ${anP(req.zs)}${qZ.mando ? (fv.z === "h" ? " em casa" : " fora") : ""}`, "chance"]];
+      if (fv.l === "h") nota += 4; // onde o método mais deu certo: favorito em casa (não é regra)
       if (pF) tags.push(["⚽", `${nF} abriu o placar entre ${AN_JAN.b1Ent + 1}' e ${AN_JAN.b1Fim}' em ${pctDe(pF.b1eu, pF.b1n)}`]);
       if (pZ) tags.push(["🧱", `${nZ} sofreu o 1º gol entre ${AN_JAN.b1Ent + 1}' e ${AN_JAN.b1Fim}' em ${pctDe(pZ.b1eles, pZ.b1n)}`]);
       const mp = mpTxt(F.g, nF), sp = spTxt(Z.g, nZ);
@@ -3568,29 +3832,58 @@
       if (est >= 0.25) res.fav2 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, est });
     }
 
-    // lay 1x0 / 0x1: contra a vitória mínima do favorito, com saída realista
+    // lay 1x0 / 0x1: contra a vitória mínima do favorito. Requisito: os dois times com poder de ataque (favorito que
+    // faz gols e zebra que marca). Saída: o red máximo é de 2 greens (com a comissão de 5%); a conta diz em que minuto
+    // isso acontece se o placar ficar no 1x0, e esse mesmo minuto é o "ponto sem volta" do 0x0
     if (fv.pf >= 0.5) {
       const pl = fv.l === "h" ? "1x0" : "0x1", g = gradeAn(lh, la), p10 = fv.l === "h" ? g.m[1][0] : g.m[0][1];
-      const L = layAn(T);
-      // nos jogos passados: zebra abriu o placar, ou o favorito abriu e o 2º gol veio em até 10 min
-      const vF = pF ? encolher(pF.lEles + pF.lEuRap, pF.ln, L.verde) : L.verde, vZ = pZ ? encolher(pZ.lEu + pZ.lElesRap, pZ.ln, L.verde) : L.verde;
-      const est = 0.5 * L.verde + 0.25 * vF + 0.25 * vZ;
-      let nota = 100 * anNorm(est, 0.28, 0.58);
-      const tags = [comChance(est, `de green: a zebra abre o placar, ou o 2º gol sai até ${AN_JAN.layTol} min depois do ${pl}`),
-        ["🛑", `riscos: ${nF} abre o placar e o jogo fica parado (correção) ${anP(L.corr)} · 0x0 até os ${AN_JAN.laySai}' (saída por tempo) ${anP(L.nada)}`, L.corr >= 0.4 ? "alerta" : ""],
-        tagFav, ["📊", `chance de terminar ${pl}: ${anP(p10)}${fv.temOdd ? " (ajustada às odds)" : ""}`]];
-      if (pF) tags.push(["⏱️", `quando o ${nF} abriu o placar até os ${AN_JAN.laySai}', o 2º gol saiu em até ${AN_JAN.layTol} min em ${pctDe(pF.lEuRap, pF.lEu)}`]);
-      if (pF && pZ) tags.push(["0️⃣", `0x0 até os ${AN_JAN.laySai}': ${nF} ${pctDe(pF.l00, pF.ln)} · ${nZ} ${pctDe(pZ.l00, pZ.ln)}`]);
-      const mpZ = mpTxt(Z.g, nZ);
-      if (mpZ) tags.push(["1️⃣", mpZ]);
-      if (foZ) { nota += 8 * (foZ.marcou / foZ.n - 0.5); tags.push(["🥅", `${nZ} marcou em ${foZ.marcou} dos últimos ${foZ.n} jogos`]); }
-      if (tagFase) tags.push(tagFase);
-      if (infoLiga) tags.push(infoLiga);
-      res.lay10 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, pl, est });
+      const oddJusta = 1 / p10, tot = lh + la, lim = limiteLay(oddJusta, tot);
+      const gmF = F.g.j ? F.g.gm / F.g.j : 0, marcaZ = Z.g.j ? 1 - Z.g.sm / Z.g.j : 0, gmZ = Z.g.j ? Z.g.gm / Z.g.j : 0;
+      const ataque = gmF >= 1.5 && marcaZ >= 0.6;
+      if (ataque && oddJusta >= 8 && oddJusta <= 14) {
+        const L = layAn(T);
+        const est = L.verde;
+        let nota = 100 * anNorm(est, 0.28, 0.58) + 10 * an01((gmF - 1.5) / 1) + 10 * an01((marcaZ - 0.6) / 0.3);
+        const tags = [
+          ["✅", `os dois atacam: ${nF} faz ${fNum(gmF, 1)} gols por jogo · ${nZ} marcou em ${anP(marcaZ)} dos jogos (${fNum(gmZ, 1)} por jogo)`, "chance"],
+          ["🛑", `fecho (red de no máximo 2 greens, comissão de 5%): se o ${nF} fizer o ${pl}, espere o 2º gol até os ${lim}'; gol do ${nF} depois disso já passa do limite. Com 0x0, ${lim}' é o ponto sem volta`],
+          tagFav, ["📊", `odd justa do ${pl}: ${fNum(oddJusta, 1)} (faixa do método: 9 a 13; a real está na coluna Contra da bolsa) · chance de terminar ${pl}: ${anP(p10)}`],
+          comChance(est, `de green com saída realista (zebra abre o placar, ou o 2º gol sai antes do fecho)`),
+        ];
+        const mpZ = mpTxt(Z.g, nZ);
+        if (mpZ) tags.push(["1️⃣", mpZ]);
+        if (foZ) { nota += 8 * (foZ.marcou / foZ.n - 0.5); tags.push(["🥅", `${nZ} marcou em ${foZ.marcou} dos últimos ${foZ.n} jogos`]); }
+        if (tagFase) tags.push(tagFase);
+        if (infoLiga) tags.push(infoLiga);
+        res.lay10 = comOdd({ nota: an01(nota / 100) * 100, tags, fl: fv.l, pl, est, lim, oj: Math.round(oddJusta * 10) / 10, tot: Math.round(tot * 100) / 100 });
+      }
     }
     return res;
   }
 
+  // ---------- situação do time na tabela para o over condicional: "desesperado" = na zona de rebaixamento, a até
+  // 3 pontos dela, ou brigando forte por algo na reta final
+  function situacaoAn(code, tid, reta) {
+    const comp = DADOS.competicoes[code];
+    if (!comp || mataMata(code)) return null;
+    const tb0 = (comp.classificacao || []).find((t) => t.tipo === "TOTAL" && t.tabela && t.tabela.some((l) => String(l.t) === String(tid)));
+    if (!tb0) return null;
+    const tb = aplicarZonasFixas(code, tb0), L = [...tb.tabela].sort((a, b) => a.p - b.p), n = L.length;
+    const eu = L.find((l) => String(l.t) === String(tid));
+    if (!eu || eu.j < 6) return null;
+    const out = { pos: eu.p, n, pts: eu.pts, des: false, txt: "" };
+    const zr = tb.zonas ? tb.zonas.findIndex((z) => /rebaix|relega|descen|queda/i.test(z[1])) : -1;
+    if (zr >= 0) {
+      const naZona = L.filter((l) => l.z === zr);
+      if (naZona.length) {
+        const prim = naZona[0];
+        if (eu.z === zr) { out.des = true; out.txt = `na zona de rebaixamento (${eu.p}º de ${n})`; }
+        else if (eu.p < prim.p && eu.pts - prim.pts <= 3 && eu.p >= prim.p - 3) { out.des = true; out.txt = `${eu.pts - prim.pts === 0 ? "empatado em pontos com" : `só ${eu.pts - prim.pts} ${eu.pts - prim.pts === 1 ? "ponto" : "pontos"} acima d`}a zona de rebaixamento (${eu.p}º)`; }
+      }
+    }
+    if (!out.des && reta && reta.forca >= 0.4 && reta.itens.length) { out.des = true; out.txt = `reta final: ${reta.itens[0].txt} (${eu.p}º)`; }
+    return out;
+  }
   // ---------- análise do dia (guardada por 1 minuto: o ao vivo redesenha a tela a toda hora)
   const memoAn = new Map();
   function analiseDoDia(dia) {
@@ -3686,6 +3979,12 @@
     const mm = (g) => (g[0] === 45 || g[0] === 90 ? g[0] + "+" : g[0]) + "'";
     if (met === "over") {
       if (!gols) return semMin;
+      // com a condicional (x.fl = o time bem): só conta se ele estava ganhando de 1 aos 75'
+      if (x.fl) {
+        const ate = gols.filter((g) => g[0] <= AN_JAN.ovIni), bem = ate.filter((g) => g[1] === x.fl).length, des = ate.length - bem;
+        const p75 = x.fl === "h" ? `${bem}x${des}` : `${des}x${bem}`;
+        if (bem - des !== 1) return { ok: null, ic: "➖", txt: `condicional não aconteceu (${p75} aos 75') · ${placar}` };
+      }
       const fim = gols.filter((g) => g[0] > AN_JAN.ovIni).map(mm);
       return fim.length ? { ok: true, txt: `gol depois dos 75' (${fim.join(", ")}) · ${placar}` } : { ok: false, txt: `sem gol depois dos 75' · ${placar}` };
     }
@@ -3712,16 +4011,17 @@
       return doFav(g2) ? { ok: true, txt: `${int} no intervalo; ${nf} marcou aos ${mm(g2)} · ${placar}` } : { ok: false, txt: `${int} no intervalo; a zebra marcou aos ${mm(g2)} · ${placar}` };
     }
     if (met === "lay10" && x.pl) {
+      const lim = x.lim || 55;
       if (!gols) { // sem minuto: só dá para saber os casos certos
         if ((x.fl === "h" ? p.fh : p.fa) === 0 && (x.fl === "h" ? p.fa : p.fh) > 0) return { ok: true, txt: `a zebra marcou e o ${nf} não · ${placar}` };
         return semMin;
       }
       const g0 = gols[0];
-      if (!g0 || g0[0] > AN_JAN.laySai) return { ok: false, txt: `0x0 aos ${AN_JAN.laySai}': saída por tempo no prejuízo · ${placar}` };
+      if (!g0 || g0[0] > lim) return { ok: false, txt: `0x0 aos ${lim}': saída no ponto sem volta (red menor que 2 greens) · ${placar}` };
       if (!doFav(g0)) return { ok: true, txt: `a zebra abriu o placar aos ${mm(g0)}: o ${x.pl} morreu · ${placar}` };
       const g1 = gols[1];
-      if (g1 && g1[0] - g0[0] <= AN_JAN.layTol) return { ok: true, txt: `${x.pl} aos ${mm(g0)} e o 2º gol veio aos ${mm(g1)} · ${placar}` };
-      return { ok: false, txt: `${x.pl} aos ${mm(g0)} e nada em ${AN_JAN.layTol} min: correção · ${placar}` };
+      if (g1 && g1[0] <= lim) return { ok: true, txt: `${x.pl} aos ${mm(g0)} e o 2º gol veio aos ${mm(g1)} · ${placar}` };
+      return { ok: false, txt: `${x.pl} aos ${mm(g0)} e nada até os ${lim}': fecho com red de 2 greens · ${placar}` };
     }
     return { ok: null, ic: "", txt: `terminou ${placar}` };
   }
@@ -3762,7 +4062,7 @@
     const linhas = AN_METODOS.filter(([id]) => id !== "decisivos").map(([id, ic, nome]) => `<tr><td class="esq"><i>${ic}</i> ${h(nome)}</td>${cel(D.conta[id].d7)}${cel(D.conta[id].d30)}${cel(D.conta[id].alta)}</tr>`).join("");
     return `<details class="an-desemp"${ler("an_desemp", false) ? " open" : ""}><summary>📈 Desempenho dos métodos${D.primeiro ? ` <span class="sub">desde ${D.primeiro.split("-").reverse().slice(0, 2).join("/")}</span>` : ""}</summary>
       <table class="dados an-desemp-tab"><thead><tr><th class="esq">Método</th><th>7 dias</th><th>30 dias</th><th title="Só os jogos com nota 70 ou mais (30 dias)">Nota 70+</th></tr></thead><tbody>${linhas}</tbody></table>
-      <p class="sub nota">Conta os 8 primeiros de cada método por dia, com o jogo encerrado. Acerto pela saída realista: <b>Over limite</b> = gol depois dos 75'; <b>Back favorito 1º tempo</b> = favorito abre o placar entre 6' e 30'; <b>Favorito no 2º tempo</b> = sem estar ganhando no intervalo, o favorito marca até os 80' antes da zebra (quem já ganhava fica fora da conta); <b>Lay 1x0/0x1</b> = zebra abre o placar, ou o 2º gol sai até 10 min depois do 1x0 (0x0 aos 65' e 1x0 parado contam como erro). Vale também para os dias antigos. Jogos decisivos não têm acerto/erro (é um aviso de importância).</p></details>`;
+      <p class="sub nota">Conta os 8 primeiros de cada método por dia, com o jogo encerrado. Acerto pela saída realista: <b>Over limite</b> = gol depois dos 75'; <b>Back favorito 1º tempo</b> = favorito abre o placar entre 6' e 30'; <b>Favorito no 2º tempo</b> = sem estar ganhando no intervalo, o favorito marca até os 80' antes da zebra (quem já ganhava fica fora da conta); <b>Lay 1x0/0x1</b> = zebra abre o placar, ou o 2º gol sai antes do fecho de 2 greens (0x0 no ponto sem volta e 1x0 parado contam como erro); <b>Over</b> com a condicional só conta quando ela aconteceu. Vale também para os dias antigos. Jogos decisivos não têm acerto/erro (é um aviso de importância).</p></details>`;
   }
   function seloAnalise(code, p) {
     if (!p || !p.h || !p.a || !ST_PRE.includes(p.s)) return null;
@@ -3852,7 +4152,9 @@
   }
   function botaoFecho(code, p, met, x) {
     const k = code + ":" + p.i, on = !!(fechos[k] && fechos[k][met]);
-    return `<button type="button" class="fecho-bt" data-fecho="${met}" data-fk="${h(k)}" data-ffl="${x.fl || "h"}" data-fpl="${x.pl || (x.fl === "a" ? "0x1" : "1x0")}" aria-pressed="${on}">🔔 ${on ? "Aviso de fechamento ligado" : "Avisar a hora de fechar"}</button>`;
+    const lay = met === "lay10", extra = lay ? ` data-foj="${x.oj || ""}" data-ftot="${x.tot || ""}"` : "";
+    const campo = lay && !on ? `<label class="fecho-odd"><span class="sub">odd de entrada (Contra)</span><input type="number" inputmode="decimal" step="0.1" min="1.5" max="60" placeholder="${x.oj ? fNum(x.oj, 1) : "ex.: 9,2"}" data-foddk="${h(k)}"></label>` : "";
+    return `<div class="fecho-linha"><button type="button" class="fecho-bt" data-fecho="${met}" data-fk="${h(k)}" data-ffl="${x.fl || "h"}" data-fpl="${x.pl || (x.fl === "a" ? "0x1" : "1x0")}"${extra} aria-pressed="${on}">🔔 ${on ? "Aviso de fechamento ligado" : "Avisar a hora de fechar"}</button>${campo}</div>`;
   }
 
   // ------------------------------------------------------------ JOGO (página)
@@ -4308,7 +4610,7 @@
     const ladoTime = (tid, pos, prob, cls, oddCasa) => `<div class="cab-time ${cls}">
         <div class="cab-time-nome"><a href="#time/${code}/${tid}"><h2>${h(nomeLongo(tid))}</h2></a>${estrelaTime(tid, 18)}</div>
         <div class="cab-time-linha">${pos ? `<span class="posicao">${pos.pos}º</span>` : ""}${escudo(tid, "esc esc-g")}</div>
-        ${oddCasa ? `<span class="sub odd-casa ${temValor(oddCasa, prob) ? "valor" : ""}" title="${nomeOdds(oddsJ)}">${oddsJ && oddsJ.fonte === "bet365" ? "bet365" : "casas"} <b>${fNum(oddCasa, 2)}</b>${temValor(oddCasa, prob) ? " · valor" : ""}</span>` : ""}
+        ${oddCasa ? `<span class="sub odd-casa ${temValor(oddCasa, prob) ? "valor" : ""}" title="${nomeOdds(oddsJ)}">${rotFonte(oddsJ, true) || "casas"} <b>${fNum(oddCasa, 2)}</b>${temValor(oddCasa, prob) ? " · valor" : ""}</span>` : ""}
         ${prob != null ? `<span class="sub" title="1 ÷ chance calculada pela projeção. Não é a odd da casa de apostas."><span>chance ${fProb(prob)}</span><i class="ponto"> · </i><span>odd justa <b>${fOdd(prob)}</b></span></span>` : ""}</div>`;
     let centro;
     if (fim || vivo || p.s === "AGUARDANDO") {
@@ -4458,14 +4760,14 @@
         if (!o) return TEM_ODDS ? `<p class="sub">Sem odds das casas para este jogo.</p>` : "";
         const lin = (rot, odd, melhor, pr) => `<tr><td class="esq">${rot}</td><td>${fProb(pr)}</td><td>${fOdd(pr)}</td><td>${fNum(odd, 2)}</td><td>${melhor ? fNum(melhor, 2) : "–"}</td>
           <td class="${temValor(odd, pr) ? "ok" : "sub"}">${pctValor(odd, pr) == null ? "–" : (pctValor(odd, pr) > 0 ? "+" : "") + Math.round(pctValor(odd, pr)) + "%"}</td></tr>`;
-        if (o.fonte === "bet365") {
-          // bet365 (5Dollar): odd atual, a de abertura e, quando já saíram, over/under 2,5 e ambas marcam
+        if (o.fonte === "bet365" || o.fonte === "Ticklay") {
+          // bolsa (Ticklay) ou bet365 (5Dollar): odd atual, a de abertura e, quando já saíram, over/under 2,5 e ambas marcam (bet365)
           const ab = o.ab || [];
           const extra = (o.o25 ? lin("Mais de 2,5 gols", o.o25[0], null, proj.ov[2]) + lin("Menos de 2,5 gols", o.o25[1], null, 1 - proj.ov[2]) : "")
             + (o.btts ? lin("Ambas marcam", o.btts[0], null, proj.btts) + lin("Ambas não marcam", o.btts[1], null, 1 - proj.btts) : "");
-          return `<div class="tabela-rolagem"><table class="dados odds-tabela"><thead><tr><th class="esq">Mercado</th><th>Chance</th><th>Odd justa</th><th>bet365</th><th>Abertura</th><th title="Odd × chance − 1">Valor</th></tr></thead>
+          return `<div class="tabela-rolagem"><table class="dados odds-tabela"><thead><tr><th class="esq">Mercado</th><th>Chance</th><th>Odd justa</th><th>${o.fonte === "Ticklay" ? "Bolsa" : "bet365"}</th><th>Abertura</th><th title="Odd × chance − 1">Valor</th></tr></thead>
             <tbody>${lin(h(nomeTime(p.h)), o.c, ab[0], proj.p1)}${lin("Empate", o.e, ab[1], proj.px)}${lin(h(nomeTime(p.a)), o.f, ab[2], proj.p2)}${extra}</tbody></table></div>
-            <p class="sub" style="margin:6px 0 0">Odds da bet365, atualizadas a cada ~3 h. "Abertura" = a primeira odd publicada. Valor positivo = a odd paga mais do que a chance calculada pelo site sugere.${o.o25 || o.btts ? "" : " Over 2,5 e ambas marcam aparecem no dia do jogo."}</p>`;
+            <p class="sub" style="margin:6px 0 0">${o.fonte === "Ticklay" ? `Odds da bolsa Ticklay (a favor), atualizadas a cada 2 h e de 5 em 5 min na última hora${o.b365 ? `; bet365: ${fNum(o.b365.c, 2)} · ${fNum(o.b365.e, 2)} · ${fNum(o.b365.f, 2)}` : ""}. Over e ambas marcam: bet365.` : "Odds da bet365, atualizadas a cada ~3 h."} "Abertura" = a primeira odd publicada. Valor positivo = a odd paga mais do que a chance calculada pelo site sugere.${o.o25 || o.btts ? "" : " Over 2,5 e ambas marcam aparecem no dia do jogo."}</p>`;
         }
         return `<div class="tabela-rolagem"><table class="dados odds-tabela"><thead><tr><th class="esq">Resultado</th><th>Chance</th><th>Odd justa</th><th>Média das casas</th><th>Melhor odd</th><th title="Odd média × chance − 1">Valor</th></tr></thead>
           <tbody>${lin(h(nomeTime(p.h)), o.c, o.mc, proj.p1)}${lin("Empate", o.e, o.me, proj.px)}${lin(h(nomeTime(p.a)), o.f, o.mf, proj.p2)}</tbody></table></div>
@@ -4851,7 +5153,7 @@
       const p = x.p, ko = Date.parse(p.d);
       if (!p.h || !p.a || !(ko > agora - 3.5 * 3600e3 && ko < agora + 3 * 86400e3) || ["FINISHED", "CANCELLED", "POSTPONED", "AWARDED"].includes(p.s)) continue;
       if (!(favoritos.has(chaveFav(x.code, p)) || favTimes.has(String(p.h)) || favTimes.has(String(p.a)) || favLigas.has(x.code))) continue;
-      const k = x.code + ":" + p.i, tr = temFecho(k) ? Object.entries(fechos[k]).map(([m, v]) => ({ m, fl: v.fl, pl: v.pl })) : null;
+      const k = x.code + ":" + p.i, tr = temFecho(k) ? Object.entries(fechos[k]).map(([m, v]) => Object.assign({ m, fl: v.fl, pl: v.pl }, v.lim ? { lim: v.lim } : {})) : null;
       out.push({ k, ko: p.d, h: nomes(p.h), a: nomes(p.a), hn: nomeTime(p.h), an: nomeTime(p.a), url: location.pathname.split("/").pop() + "#jogo/" + x.code + "/" + p.i, ...(tr ? { tr } : {}) });
       if (out.length >= 150) break;
     }
@@ -5229,7 +5531,18 @@
       if (!e) continue;
       for (const met in fechos[k]) {
         const t = fechos[k][met], nf = nomeTime(t.fl === "a" ? p.a : p.h), b = `${k}:${met}`;
-        const passos = passosFecho(met, t.fl, t.pl, e, nf), primeira = !fechoBase.has(b);
+        const passos = passosFecho(met, t.fl, t.pl, e, nf, t.lim), primeira = !fechoBase.has(b);
+        const det = aoVivo(p) ? oddsBolsaDo(code, p) : null, liveOk = det && det.vivo;
+        // lay com o preço da bolsa: o red de verdade (odd de entrada ÷ odd a favor do placar − 1) chegou a 2 greens
+        if (met === "lay10" && t.L > 1 && liveOk && det.cs) {
+          const c = det.cs[t.pl.replace("x", "-")], af = c && c[0];
+          if (af > 1 && t.L / af - 1 >= RED_MAX) passos.push(["real", `❌ Lay ${t.pl}: feche a posição`, `pelo preço da bolsa o red chegou a 2 greens (entrada ${fNum(t.L, 2)}, a favor agora ${fNum(af, 2)})`]);
+        }
+        // over limite: odd do "mais de" da linha seguinte chegou a 2,06 (dobra o valor já descontada a comissão de 5%)
+        if (met === "over" && t.o206 && liveOk && det.ouTodas && e.f === "2" && e.m >= 65) {
+          const linha = ((p.fh || 0) + (p.fa || 0) + 0.5).toFixed(1), x = det.ouTodas[linha], af = x && x.o && x.o[0];
+          if (af >= ALVO_OVER) passos.push(["o206", `⏰ Over limite: odd ${fNum(af, 2)}`, `o "mais de ${linha.replace(".", ",")}" chegou a ${fNum(af, 2)}: hora de entrar (com a comissão de 5%, a partir de ${fNum(ALVO_OVER, 2)} o lucro é igual ao valor)`]);
+        }
         fechoBase.add(b);
         for (const [c, titulo, det] of passos) {
           const ch = b + ":" + c;
@@ -5251,10 +5564,12 @@
     let e = null;
     try { e = estadoFecho(k, p); } catch (x) { e = null; }
     const linhas = Object.entries(fechos[k]).map(([met, t]) => {
-      const nf = nomeTime(t.fl === "a" ? p.a : p.h), ult = e ? passosFecho(met, t.fl, t.pl, e, nf).pop() : null;
+      const nf = nomeTime(t.fl === "a" ? p.a : p.h), ult = e ? passosFecho(met, t.fl, t.pl, e, nf, t.lim).pop() : null;
       const nome = met === "lay10" ? `Lay ${t.pl}` : FECHO_NOME[met];
       const st = ult ? `${ult[1].replace(/^(\S+) [^:]+: /, "$1 ")} · ${ult[2]}` : encerrada(p) ? "jogo encerrado" : aoVivo(p) ? "esperando a janela" : "liga sozinho quando o jogo começar";
-      return `<li><b>${h(nome)}</b><span>${h(st)}</span><button type="button" class="botao-q texto" data-fecho="${met}" data-fk="${h(k)}" data-foff>Desligar</button></li>`;
+      const info = met === "lay10" && t.lim ? ` <small class="sub">fecho ${t.lim}'${t.L ? ` · entrada ${fNum(t.L, 2)} (${t.fonteL === "digitada" ? "sua" : t.fonteL === "bolsa" ? "bolsa" : "odd justa"})` : ""}</small>` : "";
+      const o206 = met === "over" ? `<button type="button" class="chip" data-fecho="over" data-fk="${h(k)}" data-f206 aria-pressed="${!!t.o206}" title="Só com o site aberto: avisa quando a odd do over limite chegar a ${fNum(ALVO_OVER, 2)}">odd ${fNum(ALVO_OVER, 2)}: ${t.o206 ? "ligado" : "desligado"}</button>` : "";
+      return `<li><b>${h(nome)}</b>${info}<span>${h(st)}</span>${o206}<button type="button" class="botao-q texto" data-fecho="${met}" data-fk="${h(k)}" data-foff>Desligar</button></li>`;
     }).join("");
     return `<div class="fecho-faixa"><span class="fecho-tit">🔔 Avisos de fechamento</span><ul>${linhas}</ul></div>`;
   }
@@ -5263,10 +5578,24 @@
     if (!b) return;
     ev.preventDefault(); ev.stopPropagation();
     const k = b.dataset.fk, met = b.dataset.fecho, [code, id] = k.split(":"), p = acharPartida(code, id);
+    if (b.dataset.f206 != null) { // opção: avisar quando a odd do over limite chegar a 2,06
+      if (fechos[k] && fechos[k][met]) { fechos[k][met].o206 = !fechos[k][met].o206; guardar("fechos", fechos); }
+      render(); return;
+    }
     const on = !(fechos[k] && fechos[k][met]) && b.dataset.foff == null;
     if (on) {
       if (!p) return;
-      fechos[k] = Object.assign(fechos[k] || {}, { [met]: { fl: b.dataset.ffl === "a" ? "a" : "h", pl: b.dataset.fpl === "0x1" ? "0x1" : "1x0", ko: p.d } });
+      const novo = { fl: b.dataset.ffl === "a" ? "a" : "h", pl: b.dataset.fpl === "0x1" ? "0x1" : "1x0", ko: p.d };
+      if (met === "lay10") {
+        // odd de entrada: a que a pessoa digitou; sem ela, a da coluna Contra da bolsa; sem bolsa, a odd justa
+        const campo = document.querySelector(`[data-foddk="${CSS.escape(k)}"]`), dig = campo ? Number(String(campo.value).replace(",", ".")) : 0;
+        const det = (ODB.get(k) || {}).d, plk = novo.pl.replace("x", "-"), bol = det && det.cs && det.cs[plk] && det.cs[plk][1];
+        const L = dig > 1 ? dig : bol > 1 ? bol : Number(b.dataset.foj) || 0;
+        const tot = Number(b.dataset.ftot) || 2.7;
+        novo.L = L > 1 ? Math.round(L * 100) / 100 : null; novo.fonteL = dig > 1 ? "digitada" : bol > 1 ? "bolsa" : "justa";
+        novo.lim = limiteLay(L > 1 ? L : 9, tot);
+      }
+      fechos[k] = Object.assign(fechos[k] || {}, { [met]: novo });
       guardar("fechos", fechos);
       if (!favoritos.has(k)) favoritos.add(k);
       favMudou(k); // guarda e manda os favoritos (com os avisos) para o servidor das notificações
@@ -5848,9 +6177,11 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-20-2",
+    v: "2026-12-23-1",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["💹", "Odds da bolsa (Ticklay)", "a odd principal do site agora é a da bolsa: gente apostando a favor e contra. No ao vivo, as odds dos times ficam em cima do gráfico de pressão, com uma linha da chance de cada time (dá para esconder). No pré-jogo, a tabela da bolsa, a odd de abertura, o gráfico da odd e um aviso quando ela mexe 10% ou mais (cruzado com os desfalques). Se a bolsa sair do ar, o site volta para a bet365 e avisa."],
+      ["🎯", "Métodos com requisitos e fecho real", "back favorito só com o perfil que dá certo (marca primeiro no 1º tempo e quase não sofre, contra zebra que sofre primeiro); over limite só com a condicional (desesperado contra time bem, ganhando de 1 aos 75'); lay 1x0/0x1 só com os dois times atacando e fecho no red de 2 greens, com a comissão de 5%. No 1º tempo, a \"leitura da odd\" compara a odd do favorito com o natural e com a pressão."],
       ["🔔", "Aviso de fechamento de posição", "nos jogos com o selo SB, toque em \"Avisar a hora de fechar\" no método (back favorito, favorito no 2º tempo, lay 1x0/0x1 ou gol no final): o site avisa a entrada e a hora de sair pela janela do método (gol do favorito, gol da zebra, correção no 1x0, saída por tempo). Com as notificações ligadas, chega mesmo com o site fechado."],
       ["🎯", "Análise ScanBall mais realista", "cada método agora mostra a chance estimada de green dentro de uma janela de trade de verdade (back favorito: entrada aos 5' e saída até os 30'; favorito no 2º tempo: só se ele não estiver ganhando no intervalo, saída aos 80'; lay 1x0/0x1: a correção conta como erro). Entraram marcou/sofreu primeiro, estilo de jogo (posse), pressão nos primeiros e nos últimos minutos dos jogos passados e a fase dos times. O ✅/❌ segue essas saídas, inclusive nos dias antigos."],
       ["🚑", "Desfalques e escalação provável", "na aba Escalações: lesionados, suspensos, dúvidas e pendurados de cada time, a provável do 365Scores com as posições certas e a escalação ideal do ScanBall (os melhores pelos números, sem os desfalques). Os minutos dos jogadores também carregam bem mais rápido."],
@@ -6011,6 +6342,8 @@
   }
 
   montarTopo();
+  carregarBolsa();
+  setInterval(() => { try { carregarBolsa(); } catch (e) {} }, 60e3);
   render();
   if (window.Contas) window.Contas.iniciar();
   if (window.AoVivo) window.AoVivo.iniciar();

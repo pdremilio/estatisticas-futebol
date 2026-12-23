@@ -202,7 +202,7 @@ const TIPO_DO_EV = (t) => (t === "gol_anulado" ? "gol" : t);
 // Devolve os passos que já aconteceram: [chave, título, detalhe]. Quem chama manda só os que ainda não mandou.
 const FECHO_JAN = { b1Ent: 5, b1Fim: 30, f2Fim: 80, layTol: 10, laySai: 65, ovIni: 75 };
 const FECHO_NOME = { back1: "Back favorito", fav2: "Favorito no 2º tempo", lay10: "Lay", over: "Gol no final" };
-export function passosFecho(met, fl, pl, e, nf) {
+export function passosFecho(met, fl, pl, e, nf, lim) {
   const J = FECHO_JAN, out = [], gl = e.gl || [], g0 = gl[0], meu = (g) => g[1] === fl, mm = (g) => g[0] + "'";
   // minuto corrido para as saídas por tempo (no intervalo fica nos 45; no fim não dispara saída por tempo atrasada)
   const m = e.f === "1" ? Math.min(e.m || 0, 45) : e.f === "ht" ? 45 : e.f === "2" ? Math.max(e.m || 0, 46) : -1;
@@ -231,19 +231,29 @@ export function passosFecho(met, fl, pl, e, nf) {
       } else if (m >= J.f2Fim) P("tempo", "⏱️", "hora de sair", `sem gol até os ${J.f2Fim}': saída por tempo`);
     }
   } else if (met === "lay10") {
-    if (g0 && g0[0] <= J.laySai) {
+    // fecho pelo red máximo de 2 greens: "lim" é o minuto em que isso acontece com o placar parado no 1x0
+    const L = lim > 0 ? lim : 55;
+    if (g0 && g0[0] <= L) {
       if (!meu(g0)) P("ok", "✅", "pode fechar no green", `a zebra marcou aos ${mm(g0)}: o ${pl} morreu`);
       else {
-        P("corr", "⚠️", "favorito abriu o placar", `${pl} aos ${mm(g0)}: espere no máximo até os ${g0[0] + J.layTol}' pelo 2º gol`);
+        P("corr", "⚠️", "favorito abriu o placar", `${pl} aos ${mm(g0)}: segure no máximo até os ${L}' esperando o 2º gol (depois disso o red passa de 2 greens)`);
         const g1 = gl[1];
-        if (g1 && g1[0] - g0[0] <= J.layTol) P("ok2", "✅", "feche no green", `2º gol aos ${mm(g1)}`);
-        else if (m >= g0[0] + J.layTol) P("stop", "❌", "feche a posição (correção)", `${J.layTol} min no ${pl} sem o 2º gol`);
+        if (g1 && g1[0] <= L) P("ok2", "✅", "feche no green", `2º gol aos ${mm(g1)}`);
+        else if (m >= L) P("stop", "❌", "feche a posição", `${L}' no ${pl}: o red chegou a 2 greens`);
       }
-    } else if (m >= J.laySai) P("tempo", "⏱️", "hora de sair", `0x0 aos ${J.laySai}': saída por tempo (um ${pl} tardio é a correção mais violenta)`);
+    } else if (g0 && meu(g0)) P("stop", "❌", "feche já", `${pl} aos ${mm(g0)}, depois do ponto sem volta (${L}'): o red já passou de 2 greens`);
+    else if (g0) P("ok", "✅", "pode fechar no green", `a zebra marcou aos ${mm(g0)}: o ${pl} morreu`);
+    else if (m >= L) P("tempo", "⏱️", "ponto sem volta", `0x0 aos ${L}': fechar agora custa menos de 2 greens; daqui para frente, um gol do favorito passa do limite`);
   } else if (met === "over") {
-    const gf = gl.find((g) => g[0] > J.ovIni);
-    if (e.f === "2" && m >= J.ovIni) P("ent", "⏰", "janela aberta", `${J.ovIni}' no relógio: começa a janela do gol no final`);
-    if (gf) P("ok", "✅", "feche no green", `gol aos ${mm(gf)}`);
+    // com a condicional (fl = o time bem): só vale se ele estiver ganhando de 1 aos 75'
+    const gf = gl.find((g) => g[0] > J.ovIni), ate = gl.filter((g) => g[0] <= J.ovIni), bem = ate.filter(meu).length, des = ate.length - bem;
+    const cond = fl === "h" || fl === "a", condOk = !cond || bem - des === 1;
+    if (e.f === "2" && m >= J.ovIni) {
+      if (!cond) P("ent", "⏰", "janela aberta", `${J.ovIni}' no relógio: começa a janela do gol no final`);
+      else if (condOk) P("ent", "⏰", "condicional cumprida", `${nf} ganha de 1 aos ${J.ovIni}' e o adversário precisa do gol: janela do gol no final aberta`);
+      else P("sem", "➖", "sem condicional", `placar aos ${J.ovIni}': ${fl === "h" ? `${bem}x${des}` : `${des}x${bem}`}`);
+    }
+    if (gf && condOk) P("ok", "✅", "feche no green", `gol aos ${mm(gf)}`);
   }
   return out;
 }
@@ -312,7 +322,7 @@ export class Avisador {
         .map((j) => {
           const x = { k: String(j.k).slice(0, 40), ko: String(j.ko), h: String(j.h).slice(0, 120), a: String(j.a).slice(0, 120), hn: String(j.hn || "").slice(0, 60), an: String(j.an || "").slice(0, 60), url: String(j.url || "./").slice(0, 200) };
           const tr = (Array.isArray(j.tr) ? j.tr : []).filter((t) => t && FECHO_NOME[t.m] && (t.fl === "h" || t.fl === "a")).slice(0, 4)
-            .map((t) => ({ m: t.m, fl: t.fl, pl: t.pl === "0x1" ? "0x1" : "1x0" }));
+            .map((t) => Object.assign({ m: t.m, fl: t.fl, pl: t.pl === "0x1" ? "0x1" : "1x0" }, Number(t.lim) >= 15 && Number(t.lim) <= 89 ? { lim: Math.round(Number(t.lim)) } : {}));
           if (tr.length) x.tr = tr;
           return x;
         });
@@ -414,12 +424,12 @@ export class Avisador {
     const grupos = new Map(); // "met:fl:pl" -> { t, ids }
     for (const id of subs) {
       const s = this.subs.get(id), x = s && (s.jogos || []).find((y) => y.k === j.k);
-      for (const t of (x && x.tr) || []) { const b = `${t.m}:${t.fl}:${t.pl}`; if (!grupos.has(b)) grupos.set(b, { t, ids: [] }); grupos.get(b).ids.push(id); }
+      for (const t of (x && x.tr) || []) { const b = `${t.m}:${t.fl}:${t.pl}:${t.lim || ""}`; if (!grupos.has(b)) grupos.set(b, { t, ids: [] }); grupos.get(b).ids.push(id); }
     }
     if (!grupos.size) return;
     nova.tf = nova.tf || []; nova.trv = nova.trv || [];
     for (const [b, { t, ids }] of grupos) {
-      const nf = t.fl === "h" ? j.hn : j.an, passos = passosFecho(t.m, t.fl, t.pl, nova, nf);
+      const nf = t.fl === "h" ? j.hn : j.an, passos = passosFecho(t.m, t.fl, t.pl, nova, nf, t.lim);
       const novo = !nova.trv.includes(b); // 1ª vez que o servidor olha este método no jogo: só anota o que já aconteceu
       if (novo) nova.trv.push(b);
       for (const [c, titulo, det] of passos) {

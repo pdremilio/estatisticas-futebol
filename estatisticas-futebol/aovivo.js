@@ -1002,6 +1002,15 @@
     // xG por minuto guardado pelo servidor (vale para os minutos antes de este navegador começar a contar)
     const xgH = JSON.stringify(m.xg);
     if (xgH !== JSON.stringify(vv.xgHist || null) && (Object.keys(m.xg.h).length || Object.keys(m.xg.a).length)) { vv.xgHist = m.xg; mudou = true; }
+    // odds da bolsa (Ticklay) guardadas pelo servidor junto com cada foto: [casa, empate, fora] (a favor)
+    const od = {};
+    for (const ch in j.m) {
+      const f = j.m[ch];
+      if (!Array.isArray(f.od) || f.od.length !== 3) continue;
+      const [pe, disp] = ch.split("|"), sl = slotDe(disp, Number(pe));
+      if (sl) od[chaveSlot(sl)] = f.od.map(Number);
+    }
+    if (Object.keys(od).length && JSON.stringify(od) !== JSON.stringify(vv.oddsMin || null)) { vv.oddsMin = od; mudou = true; }
     if (mudou) vv.h365 = { n: Object.keys(j.m).length, em: Date.now() };
     if (lancesDo365(p, j)) mudou = true;
     return mudou;

@@ -1,0 +1,218 @@
+// ---------- Odds da bolsa (Ticklay): a odd principal do site.
+// Não é uma API oficial: é a mesma que a página do Ticklay usa (sem conta). Por isso o servidor busca pouco e guarda:
+//   - pré-jogo: a lista inteira (umas 4 páginas de 100 jogos) a cada 2 h; na última hora antes de um jogo, a 1ª página
+//     de 5 em 5 min. Cada jogo guarda a odd de abertura (a 1ª que o servidor viu), o histórico e a última antes do início.
+//   - ao vivo: a 1ª página a cada minuto (os jogos rolando vêm primeiro na lista, que é por horário). A odd de cada
+//     minuto vai junto da foto do 365Scores (campo "od"), então quem abre o jogo no meio vê a linha desde o começo.
+// Rotas (pelo Coletor365):
+//   /odds?lista=1          -> { ok, em, fora, ev: [[id, início ms, mandante, visitante, [a favor c,e,f], [contra c,e,f], [abertura c,e,f]]] }
+//   /odds?d=ISO&h=..&a=..  -> o jogo achado pelos nomes e pelo horário, com resultado, placar exato, over 2,5 e histórico
+export const TK_API = "https://exchange-api.ticklay.com/api";
+const TK_HDR = { Accept: "application/json", "User-Agent": "Mozilla/5.0 (ScanBall)", Referer: "https://ticklay.com/", Origin: "https://ticklay.com" };
+const LISTA = (off, tipos = "MATCH_ODDS") => `${TK_API}/events?offset=${off}&perPage=100&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=${tipos}&marketsLimit=5&priceDepth=1`;
+const CADA_LISTA = 2 * 3600e3;   // lista inteira
+const CADA_PERTO = 5 * 60e3;     // última hora antes do jogo
+const GUARDA = 2 * 86400e3;      // jogos saem 2 dias depois do início
+const FORA_MS = 5 * 3600e3;      // sem conseguir buscar há 5 h: o site volta para a bet365 e avisa
+
+async function tkJSON(url, ms = 8000) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, headers: TK_HDR });
+    clearTimeout(t);
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) { clearTimeout(t); return null; }
+}
+const r2 = (x) => (x > 1 ? Math.round(x * 100) / 100 : null);
+const melhor = (o, maior) => { const v = Object.values(o || {}).map((p) => Number(p.decimalOdds)).filter((x) => x > 1); return v.length ? (maior ? Math.max(...v) : Math.min(...v)) : null; };
+// a favor = a maior odd oferecida para apostar a favor; contra = a menor para apostar contra
+const par = (r) => (r ? [r2(melhor(r.backPrices, true)), r2(melhor(r.layPrices, false))] : [null, null]);
+// "Casa v Fora": mandante, visitante e empate pela ordem do Ticklay (1 casa, 2 fora, 3 empate)
+function resultado(ev) {
+  const m = Object.values(ev.markets || {}).find((x) => x.marketType === "MATCH_ODDS");
+  if (!m) return null;
+  const rs = Object.values(m.runners || {});
+  const casa = rs.find((r) => r.sortPriority === 1), fora = rs.find((r) => r.sortPriority === 2), emp = rs.find((r) => r.sortPriority === 3 || /draw/i.test(r.name));
+  if (!casa || !fora) return null;
+  return { h: par(casa), d: par(emp), a: par(fora), vol: Math.round(m.volume || 0) };
+}
+const nomesDo = (ev) => { const [h, a] = String(ev.name || "").split(/\s+v\s+/); return [String(h || "").trim(), String(a || "").trim()]; };
+const compDo = (ev) => ((ev.metaTags || []).find((t) => t.type === "COMPETITION") || {}).name || "";
+// fica de fora o que o site nunca vai mostrar (feminino, base, reservas)
+const ignorar = (ev) => /\(W\)|women|ladies|feminin|\bU1\d\b|\bU2[0-3]\b|reserve|youth/i.test(ev.name + " " + compDo(ev));
+
+// ---------- nomes: "Man Utd" (Ticklay) = "Manchester United" (ESPN/365Scores)
+const APELIDO = {
+  "man utd": "manchester united", "man city": "manchester city", "nottm forest": "nottingham forest", "wolves": "wolverhampton wanderers",
+  "spurs": "tottenham hotspur", "sheff utd": "sheffield united", "sheff wed": "sheffield wednesday", "qpr": "queens park rangers",
+  "west brom": "west bromwich albion", "psg": "paris saint germain", "inter": "internazionale", "inter milan": "internazionale",
+  "atl madrid": "atletico madrid", "ath bilbao": "athletic club", "athletic bilbao": "athletic club", "betis": "real betis",
+  "leverkusen": "bayer leverkusen", "gladbach": "borussia monchengladbach", "dortmund": "borussia dortmund", "bayern munich": "bayern munchen",
+  "sporting lisbon": "sporting cp", "atl mineiro": "atletico mineiro", "atletico mg": "atletico mineiro", "athletico pr": "athletico paranaense",
+  "red bull bragantino": "bragantino", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+};
+const GENERICO = new Set(["fc", "afc", "cf", "sc", "ac", "as", "ss", "cd", "ud", "fk", "sv", "club", "clube", "de", "da", "do", "del", "la", "el", "al",
+  "the", "and", "futebol", "football", "calcio", "esporte", "sport", "sporting", "city", "united", "town", "real", "athletic", "atletico", "deportivo"]);
+export function normTk(s) {
+  let x = String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  if (APELIDO[x]) x = APELIDO[x];
+  return x.replace(/\butd\b/g, "united");
+}
+const tokens = (s) => normTk(s).split(" ").filter((w) => w.length >= 3);
+// quanto dois nomes de time batem (0 a 1): palavras iguais ou uma começando a outra ("man" = "manchester");
+// palavras genéricas ("city", "united") só contam se o resto também bater
+export function bateNome(a, b) {
+  const A = tokens(a), B = tokens(b);
+  if (!A.length || !B.length) return 0;
+  if (normTk(a) === normTk(b)) return 1;
+  const igual = (x, y) => x === y || (x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x)));
+  const fortesA = A.filter((w) => !GENERICO.has(w)), fortesB = B.filter((w) => !GENERICO.has(w));
+  const base = fortesA.length && fortesB.length ? [fortesA, fortesB] : [A, B];
+  const [P, Q] = base[0].length <= base[1].length ? base : [base[1], base[0]];
+  const forte = P.filter((x) => Q.some((y) => igual(x, y))).length / P.length;
+  // as palavras genéricas também contam quando os dois nomes têm mais de uma ("Man City" não é "Manchester United")
+  const [P2, Q2] = A.length <= B.length ? [A, B] : [B, A];
+  const todas = P2.filter((x) => Q2.some((y) => igual(x, y))).length / P2.length;
+  return Math.min(forte, todas);
+}
+// o jogo do Ticklay que é o nosso: horário perto (até 3 h; empatando, o mais perto) e os dois nomes batendo
+export function casarJogo(lista, ko, nh, na) {
+  let achou = null, nota = 0;
+  for (const e of lista) {
+    const dt = Math.abs(e.ini - ko);
+    if (dt > 3 * 3600e3) continue;
+    const sh = bateNome(nh, e.h), sa = bateNome(na, e.a);
+    if (sh < 0.6 || sa < 0.6) continue;
+    const n = sh + sa - dt / (24 * 3600e3);
+    if (n > nota) { nota = n; achou = e; }
+  }
+  return achou;
+}
+
+export class Bolsa {
+  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.det = new Map(); }
+  async carregar() {
+    if (this.ind) return;
+    const v = (await this.st.get("tk:ind")) || {};
+    this.ind = v.ind || []; this.cheiaEm = v.cheiaEm || 0; this.pertoEm = v.pertoEm || 0; this.okEm = v.okEm || 0; this.erro = v.erro || "";
+  }
+  async salvarInd() { await this.st.put("tk:ind", { ind: this.ind, cheiaEm: this.cheiaEm, pertoEm: this.pertoEm, okEm: this.okEm, erro: this.erro }); }
+  // uma página da lista -> grava odds e histórico dos jogos dela; devolve os eventos lidos
+  async lerPagina(off, soPerto) {
+    const j = await tkJSON(LISTA(off));
+    if (!j || !Array.isArray(j.events)) return null;
+    const agora = Date.now();
+    for (const ev of j.events) {
+      if (ignorar(ev)) continue;
+      const ini = Date.parse(ev.start) || 0, res = resultado(ev);
+      if (!ini || !res) continue;
+      if (ev.inRunningFlag) { // ao vivo: vai para a foto do 365Scores
+        this.vivo.set(ev.id, { em: agora, res });
+        if (!this.ind.some((y) => y.id === ev.id)) { const [h, a] = nomesDo(ev); this.ind.push({ id: ev.id, ini, h, a, c: compDo(ev) }); }
+        continue;
+      }
+      if (soPerto && ini - agora > 3600e3) continue;
+      const [h, a] = nomesDo(ev);
+      let x = this.ind.find((y) => y.id === ev.id);
+      if (!x) { x = { id: ev.id, ini, h, a, c: compDo(ev) }; this.ind.push(x); }
+      x.ini = ini;
+      const v = [res.h[0], res.d[0], res.a[0]], l = [res.h[1], res.d[1], res.a[1]];
+      if (!v[0] || !v[2]) continue;
+      const e = (await this.st.get("tk:e:" + ev.id)) || { id: ev.id, n: ev.name, ini, c: compDo(ev), ab: v, hist: [] };
+      const ult = e.hist[e.hist.length - 1];
+      x.v = v; x.l = l; x.ab = e.ab; x.vol = res.vol;
+      e.ini = ini; e.v = v; e.l = l; e.vol = res.vol; e.fech = v; // "fech": a última antes do início (é a que fica)
+      if (!ult || ult[1] !== v[0] || ult[2] !== v[1] || ult[3] !== v[2] || agora / 1000 - ult[0] > 6 * 3600) {
+        e.hist.push([Math.round(agora / 1000), v[0], v[1], v[2]]);
+        if (e.hist.length > 200) e.hist.splice(0, e.hist.length - 200);
+      }
+      await this.st.put("tk:e:" + ev.id, e);
+    }
+    return j.events;
+  }
+  // chamado a cada minuto pelo Coletor365. temVivo: tem jogo das nossas ligas rolando agora
+  async passo(temVivo) {
+    await this.carregar();
+    const agora = Date.now();
+    let mudou = false, pedidos = 0;
+    if (agora - this.cheiaEm >= CADA_LISTA) {
+      let ok = false;
+      for (let off = 0; off < 600; off += 100) {
+        const evs = await this.lerPagina(off, false);
+        pedidos++;
+        if (!evs) break;
+        ok = true;
+        if (evs.length < 100) break;
+      }
+      this.cheiaEm = agora; mudou = true;
+      if (ok) { this.okEm = agora; this.erro = ""; this.pertoEm = agora; } else this.erro = "a lista do Ticklay não respondeu";
+    } else {
+      const perto = this.ind.some((x) => x.ini > agora && x.ini - agora <= 3600e3);
+      if (temVivo || (perto && agora - this.pertoEm >= CADA_PERTO)) {
+        const evs = await this.lerPagina(0, true);
+        pedidos++;
+        if (evs) { this.okEm = agora; this.erro = ""; if (perto) this.pertoEm = agora; } else this.erro = "a 1ª página do Ticklay não respondeu";
+        mudou = true;
+      }
+    }
+    // faxina: jogos com mais de 2 dias saem
+    const sai = this.ind.filter((x) => agora - x.ini > GUARDA);
+    if (sai.length) { for (const x of sai) await this.st.delete("tk:e:" + x.id); this.ind = this.ind.filter((x) => agora - x.ini <= GUARDA); mudou = true; }
+    for (const [id, v] of this.vivo) if (agora - v.em > 10 * 60e3) this.vivo.delete(id);
+    if (mudou) await this.salvarInd();
+    return pedidos;
+  }
+  // odd ao vivo [casa, empate, fora] (a favor) do jogo do 365Scores, achado pelos nomes e pelo horário
+  oddVivo(ko, nh, na) {
+    if (!this.ind) return null;
+    const ids = new Set(this.vivo.keys()), cand = this.ind.filter((x) => ids.has(x.id));
+    const e = casarJogo(cand, ko, nh, na);
+    if (!e) return null;
+    const res = this.vivo.get(e.id).res, v = [res.h[0] || res.h[1], res.d[0] || res.d[1], res.a[0] || res.a[1]];
+    return v[0] && v[2] ? v : null;
+  }
+  fora() { return !this.okEm || Date.now() - this.okEm > FORA_MS; }
+  async rota(url) {
+    await this.carregar();
+    const agora = Date.now();
+    if (url.searchParams.has("lista")) {
+      const ev = this.ind.filter((x) => x.v && x.ini > agora - 3 * 3600e3 && x.ini < agora + 8 * 86400e3)
+        .map((x) => [x.id, x.ini, x.h, x.a, x.v, x.l || [], x.ab || [], x.vol || 0]);
+      return { ok: 1, em: this.okEm ? new Date(this.okEm).toISOString() : null, fora: this.fora() ? 1 : 0, erro: this.erro, ev };
+    }
+    if (url.searchParams.has("diag")) return { ok: 1, jogos: this.ind.length, vivos: this.vivo.size, cheia: new Date(this.cheiaEm).toISOString(), ok_em: this.okEm ? new Date(this.okEm).toISOString() : null, erro: this.erro };
+    const ko = Date.parse(url.searchParams.get("d") || ""), nh = url.searchParams.get("h"), na = url.searchParams.get("a");
+    if (!ko || !nh || !na) return { ok: 0, erro: "use ?d=ISO&h=mandante&a=visitante ou ?lista=1" };
+    const x = casarJogo(this.ind, ko, nh, na);
+    if (!x) return { ok: 0, fora: this.fora() ? 1 : 0, erro: "jogo não achado no Ticklay" };
+    const e = (await this.st.get("tk:e:" + x.id)) || {};
+    // detalhe na hora (resultado, placar exato, over/under): guardado por 60 s
+    let d = this.det.get(x.id);
+    if (!d || agora - d.em > 60e3) {
+      const j = await tkJSON(`${TK_API}/events/${x.id}?priceDepth=1`);
+      if (j && j.markets) {
+        const ms = Object.values(j.markets), cs = {}, ou = {};
+        const mcs = ms.find((m) => m.marketType === "CORRECT_SCORE");
+        for (const r of Object.values((mcs && mcs.runners) || {})) { const k = String(r.name).replace(/\s/g, ""); if (/^\d-\d$/.test(k)) cs[k] = par(r); }
+        for (const m of ms) {
+          const lm = /^OVER_UNDER_(\d)(\d)$/.exec(m.marketType || "");
+          if (!lm) continue;
+          const rs = Object.values(m.runners || {}), o = rs.find((r) => /over|mais/i.test(r.name)), u = rs.find((r) => /under|menos/i.test(r.name));
+          ou[lm[1] + "." + lm[2]] = { o: par(o), u: par(u) };
+        }
+        const res = resultado(j);
+        d = { em: agora, mo: res ? { h: res.h, d: res.d, a: res.a } : null, cs, ou, vivo: !!j.inRunningFlag };
+        this.det.set(x.id, d);
+        if (this.det.size > 60) this.det.delete(this.det.keys().next().value);
+      }
+    }
+    return {
+      ok: 1, fora: this.fora() ? 1 : 0, em: new Date((d && d.em) || this.okEm || agora).toISOString(),
+      ev: { id: x.id, n: e.n || `${x.h} v ${x.a}`, ini: new Date(x.ini).toISOString(), c: x.c, vol: x.vol || 0 },
+      mo: (d && d.mo) || (x.v ? { h: [x.v[0], (x.l || [])[0]], d: [x.v[1], (x.l || [])[1]], a: [x.v[2], (x.l || [])[2]] } : null),
+      cs: (d && d.cs) || {}, ou: ((d && d.ou) || {})["2.5"] || {}, ouTodas: (d && d.ou) || {}, vivo: !!(d && d.vivo),
+      ab: e.ab || x.ab || null, fech: e.fech || null, hist: e.hist || [],
+    };
+  }
+}

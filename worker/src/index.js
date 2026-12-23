@@ -22,6 +22,7 @@ import { Avisador } from "./push.js";
 import { Escalador } from "./escalacoes.js";
 import { Jogos365 } from "./jogo365.js";
 import { Analises } from "./analise.js";
+import { Bolsa } from "./ticklay.js";
 const API = "https://api.5dollarfootballapi.com/v1/";
 const INTERVALO = 8000;          // ms entre uma busca e outra, por página (1 página = 7,5 pedidos/min; limite da conta: 10,
                                  // e o robô do GitHub, com jogo ao vivo, usa só a sobra: 1 pedido a cada 75 s)
@@ -369,7 +370,7 @@ async function json365(caminho) {
   } catch (e) { clearTimeout(t); return null; }
 }
 export class Coletor365 {
-  constructor(state) { this.state = state; this.hist = new Map(); this.vistos = new Map(); this.vivos = []; this.erro = ""; this.em = 0; }
+  constructor(state) { this.state = state; this.hist = new Map(); this.vistos = new Map(); this.vivos = []; this.erro = ""; this.em = 0; this.bolsa = new Bolsa(state.storage); }
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/esc") {
@@ -396,6 +397,11 @@ export class Coletor365 {
       const d = await this.an.rota(req, url).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
       return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
+    if (url.pathname === "/odds") {
+      // odds da bolsa (ticklay.js): lista para a página de jogos e o detalhe de um jogo
+      const d = await this.bolsa.rota(url).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
+      return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (url.pathname === "/c365") { await this.coletar().catch((e) => { this.erro = String(e && e.message || e); }); return new Response("ok"); }
     const json = (o, seg = 30) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${seg}` } });
     // o objeto pode ser reiniciado pela Cloudflare entre um minuto e outro: a lista dos jogos rolando fica guardada
@@ -420,6 +426,10 @@ export class Coletor365 {
     return h || null;
   }
   async coletar() {
+    // odds da bolsa (Ticklay): lista a cada 2 h, 1ª página na última hora antes dos jogos e a cada minuto com jogo rolando
+    if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.pend = v.pend || []; this.em = v.em || 0; } }
+    let tkPed = 0;
+    try { tkPed = await this.bolsa.passo((this.vivos || []).length > 0); } catch (e) { tkPed = 1; }
     // só os jogos rolando (lista completa, sem o teto de 100 jogos da "games/current", que nos dias cheios
     // deixava jogos ao vivo das nossas ligas de fora)
     const lista = await json365(`games/allscores/?${Q365}&sports=1&onlyLiveGames=true`);
@@ -454,7 +464,7 @@ export class Coletor365 {
       await this.state.storage.put("fins", this.fins);
     }
     // quem foi lido há mais tempo vai primeiro (com mais de 40 jogos rolando, cada um é lido a cada 1–2 min)
-    const fila = vivos.filter((g) => per365(g.statusText)).sort((x, y) => (this.vistos.get(x.id) || 0) - (this.vistos.get(y.id) || 0)).slice(0, MAX365 - conferir.length);
+    const fila = vivos.filter((g) => per365(g.statusText)).sort((x, y) => (this.vistos.get(x.id) || 0) - (this.vistos.get(y.id) || 0)).slice(0, Math.max(0, MAX365 - conferir.length - tkPed));
     await Promise.all(fila.map((g) => this.lerJogo(g).catch(() => {})));
     this.em = Date.now(); this.erro = "";
     await this.state.storage.put("vivos", { ids: this.vivos, pend: this.pend, em: this.em });
@@ -510,6 +520,9 @@ export class Coletor365 {
     const gh = gol(g.homeCompetitor), ga = gol(g.awayCompetitor);
     if (gh != null && ga != null) foto.g = [gh, ga];
     if (!foto.at && !foto.pa && !foto.xg) return;
+    // odd da bolsa neste minuto: [casa, empate, fora] a favor (Ticklay)
+    const od = this.bolsa.oddVivo(Date.parse(g0.startTime) || 0, (g0.homeCompetitor || {}).name, (g0.awayCompetitor || {}).name);
+    if (od) foto.od = od;
     let h = await this.pegar(g0.id);
     if (!h) {
       h = { id: g0.id, h: (g0.homeCompetitor || {}).name, a: (g0.awayCompetitor || {}).name, ko: g0.startTime, comp: g0.competitionId, m: {} };
@@ -586,6 +599,11 @@ export default {
       const obj = env.C365.get(env.C365.idFromName("unico"));
       const r = await obj.fetch("https://interno/esc" + url.search);
       return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=20", ...h } });
+    }
+    if (url.pathname === "/odds") {
+      const obj = env.C365.get(env.C365.idFromName("unico"));
+      const r = await obj.fetch("https://interno/odds" + url.search);
+      return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${url.searchParams.has("lista") ? 120 : 20}`, ...h } });
     }
     if (url.pathname === "/des") {
       const obj = env.C365.get(env.C365.idFromName("unico"));
