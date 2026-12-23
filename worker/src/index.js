@@ -526,11 +526,43 @@ export class Coletor365 {
   }
 }
 
+// ---------- TESTE: odds de placar exato do Ticklay (bolsa). Só confere se o servidor consegue buscar a lista; não muda nada no site.
+//   /tick?teste=1  -> { ok, status, ms, total, jogos: [ "Time A v Time B · início · 1-0 a favor x contra · 0-1 ... · 0-0 ..." ] }
+// Guarda a resposta por 30 s (todo mundo que abrir usa o mesmo pedido).
+const TICK = "https://exchange-api.ticklay.com/api/events?offset=0&perPage=100&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=CORRECT_SCORE&marketsLimit=1&priceDepth=1";
+let tickMemo = null;
+async function tickTeste() {
+  if (tickMemo && Date.now() - tickMemo.em < 30000) return tickMemo.r;
+  const t0 = Date.now(), r = { ok: 0 };
+  try {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
+    const resp = await fetch(TICK, { signal: ctl.signal, headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0 (ScanBall teste)", Referer: "https://ticklay.com/", Origin: "https://ticklay.com" } });
+    clearTimeout(to);
+    r.status = resp.status; r.ms = Date.now() - t0;
+    const txt = await resp.text();
+    let j = null;
+    try { j = JSON.parse(txt); } catch (e) { r.inicio = txt.slice(0, 300); } // bloqueio da Cloudflare vem em HTML
+    if (j && Array.isArray(j.events)) {
+      const preco = (o) => Object.values(o || {}).map((p) => p.decimalOdds).join("/") || "-";
+      r.ok = 1; r.total = j.total; r.vieram = j.events.length;
+      r.jogos = j.events.slice(0, 12).map((e) => {
+        const m = Object.values(e.markets || {}).find((x) => x.marketType === "CORRECT_SCORE");
+        const pl = m ? Object.values(m.runners || {}).filter((x) => /^(1 - 0|0 - 1|0 - 0)$/.test(x.name)).map((x) => `${x.name.replace(/ /g, "")} ${preco(x.backPrices)} x ${preco(x.layPrices)}`).join(" · ") : "sem placar exato";
+        const liga = (e.metaTags || []).map((t) => t.name).filter(Boolean).slice(0, 2).join(" / ");
+        return `${e.name} · ${e.start} · ${liga} · ${pl}`;
+      });
+    }
+  } catch (e) { r.erro = String((e && e.message) || e); r.ms = Date.now() - t0; }
+  tickMemo = { em: Date.now(), r };
+  return r;
+}
+
 export default {
   async fetch(req, env) {
     const h = cors(req);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
     const url = new URL(req.url);
+    if (url.pathname === "/tick") return new Response(JSON.stringify(await tickTeste(), null, 1), { headers: { "Content-Type": "application/json; charset=utf-8", ...h } });
     if (url.pathname.startsWith("/push/")) {
       const obj = env.AOVIVO.get(env.AOVIVO.idFromName("unico"));
       const r = await obj.fetch(new Request("https://interno" + url.pathname + url.search, { method: req.method, body: req.method === "POST" ? await req.text() : undefined }));
