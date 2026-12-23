@@ -525,6 +525,9 @@ export class Coletor365 {
     // odd da bolsa neste minuto: [casa, empate, fora] a favor (Ticklay)
     const od = this.bolsa.oddVivo(Date.parse(g0.startTime) || 0, (g0.homeCompetitor || {}).name, (g0.awayCompetitor || {}).name);
     if (od) foto.od = od;
+    // over de cada linha (0,5 a 6,5) e lay do 1x0/0x1 neste minuto
+    const ox = this.bolsa.oddVivoX(Date.parse(g0.startTime) || 0, (g0.homeCompetitor || {}).name, (g0.awayCompetitor || {}).name);
+    if (ox) foto.ox = ox;
     let h = await this.pegar(g0.id);
     if (!h) {
       h = { id: g0.id, h: (g0.homeCompetitor || {}).name, a: (g0.awayCompetitor || {}).name, ko: g0.startTime, comp: g0.competitionId, m: {} };

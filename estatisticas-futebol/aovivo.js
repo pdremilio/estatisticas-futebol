@@ -1011,6 +1011,15 @@
       if (sl) od[chaveSlot(sl)] = f.od.map(Number);
     }
     if (Object.keys(od).length && JSON.stringify(od) !== JSON.stringify(vv.oddsMin || null)) { vv.oddsMin = od; mudou = true; }
+    // over de cada linha e lay do 1x0/0x1: [o0,5 ... o6,5, lay 1x0, lay 0x1]; o que o navegador anotou sozinho fica onde o servidor não tem
+    const ox = Object.assign({}, vv.oddsXMin || {});
+    for (const ch in j.m) {
+      const f = j.m[ch];
+      if (!Array.isArray(f.ox) || f.ox.length !== 9) continue;
+      const [pe, disp] = ch.split("|"), sl = slotDe(disp, Number(pe));
+      if (sl) ox[chaveSlot(sl)] = f.ox.map(Number);
+    }
+    if (Object.keys(ox).length && JSON.stringify(ox) !== JSON.stringify(vv.oddsXMin || null)) { vv.oddsXMin = ox; mudou = true; }
     if (mudou) vv.h365 = { n: Object.keys(j.m).length, em: Date.now() };
     if (lancesDo365(p, j)) mudou = true;
     return mudou;

@@ -1837,3 +1837,56 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .odds-duas { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 18px; align-items: start; }
 .odb-cs td:first-child { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 .an-dias { flex-wrap: wrap; }
+/* gráfico das odds separado (estilo bolsa): degraus, escala de odds à direita, odd atual tracejada */
+.odv { margin: 10px 0 4px; padding-top: 8px; border-top: 1px solid var(--linha); }
+.odv-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.odv-sel, .odv-jan, .od-modo { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.odv-chip b { font-variant-numeric: tabular-nums; margin-left: 2px; }
+.odv-chip.k0 b { color: var(--casa); } .odv-chip.k2 b { color: var(--fora); }
+.odv-chip i { font-style: normal; font-size: 10px; margin-left: 3px; } .odv-chip .od-cai { color: #2fbf71; } .odv-chip .od-sobe { color: #e5534b; }
+.odv-area { position: relative; padding-right: 46px; }
+.odv-plot { position: relative; height: 170px; }
+.odv-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
+.odv-grade { stroke: var(--linha); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
+.odv-linha { fill: none; stroke: #f2c14e; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: miter; }
+.odv-atual { stroke: #5b9cf5; stroke-width: 1.5; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; }
+.odv-abriu { stroke: var(--tinta-3); stroke-width: 1; stroke-dasharray: 1 4; vector-effect: non-scaling-stroke; opacity: .8; }
+.odv-marca { stroke: var(--tinta-3); stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; opacity: .6; }
+.odv-marca.gol.c { stroke: var(--casa); opacity: .9; } .odv-marca.gol.f { stroke: var(--fora); opacity: .9; }
+.odv-y { position: absolute; right: 0; transform: translateY(-50%); font-size: 11px; color: var(--tinta-3); font-variant-numeric: tabular-nums; width: 42px; text-align: right; }
+.odv-rot { position: absolute; left: 4px; transform: translateY(-115%); font-size: 11px; font-weight: 700; letter-spacing: .02em; pointer-events: none; }
+.odv-rot.atual { color: #5b9cf5; } .odv-rot.abriu { color: var(--tinta-3); font-weight: 500; left: auto; right: 4px; }
+.odv-mk { position: absolute; top: -2px; transform: translateX(-50%); font-size: 11px; line-height: 1; }
+.odv-mk.ini { font-size: 10px; color: var(--tinta-3); top: auto; bottom: 2px; }
+.odv-x { position: relative; height: 16px; margin-right: 46px; font-size: 11px; color: var(--tinta-3); }
+.odv-x span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.odv-x span:first-child { transform: none; } .odv-x span:last-child:not(:first-child) { transform: translateX(-100%); }
+.odv-nota { margin: 2px 0 0; font-size: 11px; }
+.od-modo { margin-left: auto; }
+.odv-rot.abriu.esq { right: auto; left: 4px; }
+/* modo "Unir": odd em degraus por cima da pressão, escala à direita */
+.pressao .p-odd-deg { fill: none; stroke: #f2c14e; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: miter; }
+.pressao path.p-odd-fundo { fill: none; stroke: var(--superficie); stroke-width: 4; vector-effect: non-scaling-stroke; opacity: .8; }
+.pressao .p-odd-atual { stroke: #5b9cf5; stroke-width: 1.2; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; }
+.pressao-area .pu-y, .pressao-area .pu-atual { position: absolute; right: 2px; transform: translateY(-50%); font-size: 10px; font-variant-numeric: tabular-nums; pointer-events: none;
+  padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--superficie) 80%, transparent); color: var(--tinta-3); z-index: 2; }
+.pressao-area .pu-atual { right: auto; left: 2px; color: #5b9cf5; font-weight: 700; }
+.pu-cab { margin: 2px 0 4px; align-items: center; } .pu-cab .sub { font-size: 11px; }
+.pressao-simb .mk-ex.od-leg { border-top-color: #f2c14e; }
+/* escala das odds do lado esquerdo (gráfico separado e unido) */
+.odv-area { padding-right: 0; padding-left: 46px; }
+.odv-y { right: auto; left: 0; text-align: right; }
+.odv-x { margin-right: 0; margin-left: 46px; }
+.pressao-area .pu-y { right: auto; left: 2px; }
+.pressao-area .pu-atual { left: auto; right: 2px; }
+/* mira do gráfico das odds */
+.odh { position: absolute; pointer-events: none; z-index: 4; }
+.odh-v { width: 0; border-left: 1px dashed color-mix(in srgb, var(--tinta-3) 80%, transparent); }
+.odh-h { height: 0; border-top: 1px dashed color-mix(in srgb, var(--tinta-3) 80%, transparent); }
+.odh-tip { padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: var(--superficie); color: var(--tinta, #e8edf1); border: 1px solid var(--linha); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.odv-plot[data-odh], .pressao-area[data-odh] { cursor: crosshair; touch-action: pan-y; }
+/* séries de over limite e lay do placar */
+.odv-chip.kov, .odv-chip.klay { border-style: dashed; }
+.odv-chip.kov b { color: #f2c14e; } .odv-chip.klay b { color: #e58ac0; }
+.odv-vazio { margin: 18px 0; text-align: center; }

@@ -10,6 +10,8 @@
 export const TK_API = "https://exchange-api.ticklay.com/api";
 const TK_HDR = { Accept: "application/json", "User-Agent": "Mozilla/5.0 (ScanBall)", Referer: "https://ticklay.com/", Origin: "https://ticklay.com" };
 const LISTA = (off, tipos = "MATCH_ODDS") => `${TK_API}/events?offset=${off}&perPage=100&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=${tipos}&marketsLimit=5&priceDepth=1`;
+// ao vivo, uma 2ª busca só dos jogos rolando: over de cada linha e placar exato (para os gráficos de over e de lay)
+const MERC_VIVO = "CORRECT_SCORE,OVER_UNDER_05,OVER_UNDER_15,OVER_UNDER_25,OVER_UNDER_35,OVER_UNDER_45,OVER_UNDER_55,OVER_UNDER_65";
 const CADA_LISTA = 2 * 3600e3;   // lista inteira
 const CADA_PERTO = 5 * 60e3;     // última hora antes do jogo
 const GUARDA = 2 * 86400e3;      // jogos saem 2 dias depois do início
@@ -36,6 +38,23 @@ function resultado(ev) {
   const casa = rs.find((r) => r.sortPriority === 1), fora = rs.find((r) => r.sortPriority === 2), emp = rs.find((r) => r.sortPriority === 3 || /draw/i.test(r.name));
   if (!casa || !fora) return null;
   return { h: par(casa), d: par(emp), a: par(fora), vol: Math.round(m.volume || 0) };
+}
+// [over 0,5 ... over 6,5 (a favor), lay 1x0, lay 0x1 (contra)]; sem preço no livro, vale o último negociado
+function extrasVivo(ev) {
+  const out = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (const m of Object.values(ev.markets || {})) {
+    const lm = /^OVER_UNDER_(\d)5$/.exec(m.marketType || "");
+    if (lm) {
+      const r = Object.values(m.runners || {}).find((x) => /over|mais/i.test(x.name));
+      if (r) out[Number(lm[1])] = par(r)[0] || r2(r.lastMatchedOdds) || 0;
+    } else if (m.marketType === "CORRECT_SCORE") {
+      for (const r of Object.values(m.runners || {})) {
+        const k = String(r.name).replace(/\s/g, "");
+        if (k === "1-0" || k === "0-1") out[k === "1-0" ? 7 : 8] = par(r)[1] || r2(r.lastMatchedOdds) || 0;
+      }
+    }
+  }
+  return out.some((x) => x > 1) ? out : null;
 }
 const nomesDo = (ev) => { const [h, a] = String(ev.name || "").split(/\s+v\s+/); return [String(h || "").trim(), String(a || "").trim()]; };
 const compDo = (ev) => ((ev.metaTags || []).find((t) => t.type === "COMPETITION") || {}).name || "";
@@ -104,7 +123,7 @@ export function casarJogo(lista, ko, nh, na) {
 }
 
 export class Bolsa {
-  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.det = new Map(); }
+  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.vivoX = new Map(); this.det = new Map(); }
   async carregar() {
     if (this.ind) return;
     const v = (await this.st.get("tk:ind")) || {};
@@ -166,6 +185,13 @@ export class Bolsa {
         const evs = await this.lerPagina(0, true);
         pedidos++;
         if (evs) { this.okEm = agora; this.erro = ""; if (perto) this.pertoEm = agora; } else this.erro = "a 1ª página do Ticklay não respondeu";
+        // jogos rolando vêm primeiro na lista: a mesma ordem, só com o over e o placar exato deles
+        const nv = temVivo && evs ? evs.filter((e) => e.inRunningFlag).length : 0;
+        if (nv) {
+          const j = await tkJSON(`${TK_API}/events?offset=0&perPage=${Math.min(40, nv)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=${MERC_VIVO}&marketsLimit=10&priceDepth=1`);
+          pedidos++;
+          if (j && Array.isArray(j.events)) for (const ev of j.events) { if (!ev.inRunningFlag) continue; const x = extrasVivo(ev); if (x) this.vivoX.set(ev.id, { em: agora, x }); }
+        }
         mudou = true;
       }
     }
@@ -173,6 +199,7 @@ export class Bolsa {
     const sai = this.ind.filter((x) => agora - x.ini > GUARDA);
     if (sai.length) { for (const x of sai) await this.st.delete("tk:e:" + x.id); this.ind = this.ind.filter((x) => agora - x.ini <= GUARDA); mudou = true; }
     for (const [id, v] of this.vivo) if (agora - v.em > 10 * 60e3) this.vivo.delete(id);
+    for (const [id, v] of this.vivoX) if (agora - v.em > 10 * 60e3) this.vivoX.delete(id);
     if (mudou) await this.salvarInd();
     return pedidos;
   }
@@ -184,6 +211,13 @@ export class Bolsa {
     if (!e) return null;
     const res = this.vivo.get(e.id).res, v = [res.h[0] || res.h[1], res.d[0] || res.d[1], res.a[0] || res.a[1]];
     return v[0] && v[2] ? v : null;
+  }
+  // over de cada linha e lay do 1x0/0x1 neste minuto (do mesmo jogo achado por oddVivo)
+  oddVivoX(ko, nh, na) {
+    if (!this.ind) return null;
+    const ids = new Set(this.vivoX.keys()), cand = this.ind.filter((x) => ids.has(x.id));
+    const e = casarJogo(cand, ko, nh, na), v = e && this.vivoX.get(e.id);
+    return v && Date.now() - v.em < 3 * 60e3 ? v.x : null;
   }
   fora() { return !this.okEm || Date.now() - this.okEm > FORA_MS; }
   async rota(url) {
