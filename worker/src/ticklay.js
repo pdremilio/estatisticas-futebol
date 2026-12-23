@@ -50,7 +50,7 @@ const APELIDO = {
   "atl madrid": "atletico madrid", "ath bilbao": "athletic club", "athletic bilbao": "athletic club", "betis": "real betis",
   "leverkusen": "bayer leverkusen", "gladbach": "borussia monchengladbach", "dortmund": "borussia dortmund", "bayern munich": "bayern munchen",
   "sporting lisbon": "sporting cp", "atl mineiro": "atletico mineiro", "atletico mg": "atletico mineiro", "athletico pr": "athletico paranaense",
-  "red bull bragantino": "bragantino", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+  "red bull bragantino": "bragantino", "rapid vienna": "rapid wien", "austria vienna": "austria wien", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
 };
 const GENERICO = new Set(["fc", "afc", "cf", "sc", "ac", "as", "ss", "cd", "ud", "fk", "sv", "club", "clube", "de", "da", "do", "del", "la", "el", "al",
   "the", "and", "futebol", "football", "calcio", "esporte", "sport", "sporting", "city", "united", "town", "real", "athletic", "atletico", "deportivo"]);
@@ -60,13 +60,26 @@ export function normTk(s) {
   return x.replace(/\butd\b/g, "united");
 }
 const tokens = (s) => normTk(s).split(" ").filter((w) => w.length >= 3);
+// grafias diferentes da mesma palavra: "Olympiakos" = "Olympiacos", "Fenerbahce" = "Fenerbahçe", uma letra trocada em palavra longa (8 letras ou mais)
+const fonetica = (w) => w.replace(/ph/g, "f").replace(/k/g, "c").replace(/y/g, "i").replace(/w/g, "v").replace(/(.)\1/g, "$1");
+function umaLetra(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, dif = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++dif > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return dif + (a.length - i) + (b.length - j) <= 1;
+}
+const parecidos = (x, y) => (x.length >= 5 && y.length >= 5 && fonetica(x) === fonetica(y)) || (x.length >= 8 && y.length >= 8 && umaLetra(x, y));
 // quanto dois nomes de time batem (0 a 1): palavras iguais ou uma começando a outra ("man" = "manchester");
 // palavras genéricas ("city", "united") só contam se o resto também bater
 export function bateNome(a, b) {
   const A = tokens(a), B = tokens(b);
   if (!A.length || !B.length) return 0;
   if (normTk(a) === normTk(b)) return 1;
-  const igual = (x, y) => x === y || (x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x)));
+  const igual = (x, y) => x === y || (x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x))) || parecidos(x, y);
   const fortesA = A.filter((w) => !GENERICO.has(w)), fortesB = B.filter((w) => !GENERICO.has(w));
   const base = fortesA.length && fortesB.length ? [fortesA, fortesB] : [A, B];
   const [P, Q] = base[0].length <= base[1].length ? base : [base[1], base[0]];

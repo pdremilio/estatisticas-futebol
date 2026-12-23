@@ -2311,17 +2311,30 @@
     "atl madrid": "atletico madrid", "ath bilbao": "athletic club", "athletic bilbao": "athletic club", "betis": "real betis",
     "leverkusen": "bayer leverkusen", "gladbach": "borussia monchengladbach", "dortmund": "borussia dortmund", "bayern munich": "bayern munchen",
     "sporting lisbon": "sporting cp", "atl mineiro": "atletico mineiro", "atletico mg": "atletico mineiro", "athletico pr": "athletico paranaense",
-    "red bull bragantino": "bragantino", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+    "red bull bragantino": "bragantino", "rapid vienna": "rapid wien", "austria vienna": "austria wien", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
   };
   const GEN_TK = new Set(["fc", "afc", "cf", "sc", "ac", "as", "ss", "cd", "ud", "fk", "sv", "club", "clube", "de", "da", "do", "del", "la", "el", "al",
     "the", "and", "futebol", "football", "calcio", "esporte", "sport", "sporting", "city", "united", "town", "real", "athletic", "atletico", "deportivo"]);
   const normTk = (s) => { let x = String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); if (APELIDO_TK[x]) x = APELIDO_TK[x]; return x.replace(/\butd\b/g, "united"); };
+  // grafias diferentes da mesma palavra ("Olympiakos" = "Olympiacos") ou uma letra trocada em palavra longa (8 letras ou mais) (igual ao servidor)
+  const foneticaTk = (w) => w.replace(/ph/g, "f").replace(/k/g, "c").replace(/y/g, "i").replace(/w/g, "v").replace(/(.)\1/g, "$1");
+  function umaLetraTk(a, b) {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, dif = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++dif > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return dif + (a.length - i) + (b.length - j) <= 1;
+  }
+  const parecidosTk = (x, y) => (x.length >= 5 && y.length >= 5 && foneticaTk(x) === foneticaTk(y)) || (x.length >= 8 && y.length >= 8 && umaLetraTk(x, y));
   // mesma conta do servidor (ticklay.js): quanto dois nomes de time batem, de 0 a 1
   function bateNomeTk(a, b) {
     const A = normTk(a).split(" ").filter((w) => w.length >= 3), B = normTk(b).split(" ").filter((w) => w.length >= 3);
     if (!A.length || !B.length) return 0;
     if (normTk(a) === normTk(b)) return 1;
-    const igual = (x, y) => x === y || (x.startsWith(y) || y.startsWith(x));
+    const igual = (x, y) => x === y || (x.startsWith(y) || y.startsWith(x)) || parecidosTk(x, y);
     const fA = A.filter((w) => !GEN_TK.has(w)), fB = B.filter((w) => !GEN_TK.has(w));
     const base = fA.length && fB.length ? [fA, fB] : [A, B];
     const [P, Q] = base[0].length <= base[1].length ? base : [base[1], base[0]];
