@@ -190,7 +190,17 @@ export class Bolsa {
     // detalhe na hora (resultado, placar exato, over/under): guardado por 60 s
     let d = this.det.get(x.id);
     if (!d || agora - d.em > 60e3) {
-      const j = await tkJSON(`${TK_API}/events/${x.id}?priceDepth=1`);
+      // os preços só vêm pedindo os mercados pelo número: 1º a lista dos mercados (guardada por 10 min), depois os preços
+      let ids = this.mids && this.mids.get(x.id);
+      if (!ids || agora - ids.em > 10 * 60e3) {
+        const j0 = await tkJSON(`${TK_API}/events/${x.id}?priceDepth=1`);
+        const lst = j0 && j0.markets ? Object.values(j0.markets).filter((m) => /^(MATCH_ODDS|CORRECT_SCORE|OVER_UNDER_\d\d)$/.test(m.marketType || "")).map((m) => m.id) : [];
+        ids = { em: agora, l: lst };
+        if (!this.mids) this.mids = new Map();
+        this.mids.set(x.id, ids);
+        if (this.mids.size > 80) this.mids.delete(this.mids.keys().next().value);
+      }
+      const j = ids.l.length ? await tkJSON(`${TK_API}/events/${x.id}?priceDepth=1&marketIds=${encodeURIComponent(ids.l.join(","))}`) : null;
       if (j && j.markets) {
         const ms = Object.values(j.markets), cs = {}, ou = {};
         const mcs = ms.find((m) => m.marketType === "CORRECT_SCORE");
@@ -210,7 +220,7 @@ export class Bolsa {
     return {
       ok: 1, fora: this.fora() ? 1 : 0, em: new Date((d && d.em) || this.okEm || agora).toISOString(),
       ev: { id: x.id, n: e.n || `${x.h} v ${x.a}`, ini: new Date(x.ini).toISOString(), c: x.c, vol: x.vol || 0 },
-      mo: (d && d.mo) || (x.v ? { h: [x.v[0], (x.l || [])[0]], d: [x.v[1], (x.l || [])[1]], a: [x.v[2], (x.l || [])[2]] } : null),
+      mo: (d && d.mo && d.mo.h && d.mo.h[0] > 1 && d.mo.a && d.mo.a[0] > 1 ? d.mo : null) || (x.v ? { h: [x.v[0], (x.l || [])[0]], d: [x.v[1], (x.l || [])[1]], a: [x.v[2], (x.l || [])[2]] } : null),
       cs: (d && d.cs) || {}, ou: ((d && d.ou) || {})["2.5"] || {}, ouTodas: (d && d.ou) || {}, vivo: !!(d && d.vivo),
       ab: e.ab || x.ab || null, fech: e.fech || null, hist: e.hist || [],
     };

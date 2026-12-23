@@ -3633,7 +3633,7 @@
   function favoritoAn(code, p, proj) {
     const o = oddsDo(code, p);
     let ph = proj.p1, pa = proj.p2, fonte = "projeção do site";
-    if (o && o.c && o.e && o.f) { const t = 1 / o.c + 1 / o.e + 1 / o.f; ph = 1 / o.c / t; pa = 1 / o.f / t; fonte = rotFonte(o); }
+    if (o && o.c && o.e && o.f) { const t = 1 / o.c + 1 / o.e + 1 / o.f; ph = 1 / o.c / t; pa = 1 / o.f / t; fonte = rotFonte(o, true); }
     const l = ph >= pa ? "h" : "a";
     return { l, z: l === "h" ? "a" : "h", pf: Math.max(ph, pa), odd: o && o.c && o.f ? (l === "h" ? o.c : o.f) : null, fonte, temOdd: fonte !== "projeção do site" };
   }
@@ -3704,7 +3704,7 @@
     const tagEsc = escF ? ["⚠️", `${nF} com time ${escF.k === "reserva" ? "reserva" : "mesclado"}`, "alerta"] : null;
     const motivo = rF && rF.forca >= 0.3 && rZ && !rZ.itens.length ? ["💥", `${nF} precisa do resultado e o ${nZ} não tem nada em jogo`] : null;
     const oddRot = (l) => `${l === "h" ? "casa" : "fora"}`;
-    const comOdd = (x) => Object.assign(x, fv.odd ? { odd: fv.odd, oddRot: oddRot(fv.l) + " · " + rotFonte({ fonte: fv.fonte }, true), fonte: fv.fonte } : {});
+    const comOdd = (x) => Object.assign(x, fv.odd ? { odd: fv.odd, oddRot: oddRot(fv.l) + " · " + fv.fonte, fonte: fv.fonte } : {});
 
     // gols esperados de cada lado, ajustados até a chance do favorito bater com a das casas (mantendo o total de gols)
     let lh = proj.lh, la = proj.la;
