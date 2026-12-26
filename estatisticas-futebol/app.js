@@ -1428,14 +1428,18 @@
     if (ultimoSlot.ad) eixo += `<span class="acr" style="left:100%">+${ultimoSlot.ad}</span>`;
 
     const od = null; // a linha de chance saiu: no modo "Unir" vai a odd em degraus (oddsUnidas)
-    const odU = !compacto && odModo() === "unir" ? oddsUnidas(p, code ? oddsBolsaDo(code, p) : null, pr, n, L, H, atual, evs) : null;
+    const odU = (!compacto || noGraf) && odModo() === "unir" ? oddsUnidas(p, code ? oddsBolsaDo(code, p) : null, pr, n, L, H, atual, evs) : null;
     const conta = (l, ks) => evs.filter((x) => x.l === l && ks.includes(x.k)).length;
     const resumo = (l) => `${conta(l, ["gol", "alvo", "trave"])} no gol/trave · ${conta(l, ["fora", "bloq"])} fora/bloq.`;
     const svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${faixa}
           <line x1="0" x2="${W}" y1="${meio}" y2="${meio}" class="p-eixo"/>${linhas}${barras}${odU ? odU.svg : ""}</svg>`;
     if (noRadar) {
-      return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}" data-jogo="${h(String(p.i))}"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
-        <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p></div>`;
+      // janela só do gráfico: as odds também (separado embaixo, unido por cima da pressão, ou escondido)
+      const comOdds = noGraf && p.vv && (p.vv.oddsMin || code);
+      const modos = comOdds ? `<div class="gsb-odds"><span class="sub">Odds</span><span class="od-modo" role="group" aria-label="Gráfico das odds">${[["sep", "Separado"], ["unir", "Unir"], ["nao", "Esconder"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}</span></div>` : "";
+      const sep = comOdds && odModo() === "sep" ? graficoOddsSep(p, code ? oddsBolsaDo(code, p) : null, pr, n, atual, evs) : "";
+      return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}${odU ? odU.rot : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
+        <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p>${modos}${sep}</div>`;
     }
     if (compacto) {
       return `<div class="pressao-avisos">${blocoAlerta(p, true)}</div><div class="pressao pressao-mini"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${marcasAv}</div>${blocoPressao5(p, true)}</div>`;
@@ -2263,7 +2267,7 @@
   function grafJanela(p, code, vivo, fim) {
     const v = p.vv || {};
     const sit = vivo ? (p.s === "PAUSED" ? "Intervalo" : v.min ? `${(v.per || 1) >= 2 ? "2ºT" : "1ºT"} ${h(v.min)}` : "Ao vivo") : fim ? "Fim" : `${DIA_CURTO(p.d)} ${hora(p.d)}`;
-    const graf = graficoPressao(p, "graf");
+    const graf = graficoPressao(p, "graf", code);
     return `<section class="rsb gsb">
       <div class="gsb-cab">
         <a class="gsb-jogo" href="${location.pathname}#jogo/${h(code)}/${h(p.i)}" target="_blank" rel="noopener" title="Abrir o jogo no ScanBall"><b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}<span class="gsb-placar">${vivo || fim ? `${p.fh ?? "–"}-${p.fa ?? "–"}` : "×"}</span>${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b></a>

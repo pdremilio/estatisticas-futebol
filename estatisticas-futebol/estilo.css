@@ -1890,3 +1890,12 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .odv-chip.kov, .odv-chip.klay { border-style: dashed; }
 .odv-chip.kov b { color: #f2c14e; } .odv-chip.klay b { color: #e58ac0; }
 .odv-vazio { margin: 18px 0; text-align: center; }
+/* janela só do gráfico: botões das odds e o gráfico das odds embaixo */
+.gsb-odds { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; flex-wrap: wrap; }
+.gsb-odds .od-modo { margin-left: 0; }
+.gsb .pressao-graf .odv { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin: 4px 0 0; padding-top: 4px; }
+.gsb .pressao-graf .odv-area { flex: 1 1 auto; min-height: 60px; display: flex; }
+.gsb .pressao-graf .odv-plot { height: auto; flex: 1; }
+.gsb .pressao-graf .odv-nota { display: none; }
+.gsb .pressao-graf .odv-chip, .gsb-odds .chip, .gsb .pressao-graf .odv-jan .chip { font-size: 11px; padding: 2px 8px; }
+.pressao-graf .pu-cab { margin: 0 0 4px; }
