@@ -1177,6 +1177,14 @@
       if ([dg, da, dc, df, dt, de, dam, dvm].some((x) => Math.abs(x) > 6)) return; // salto estranho (troca de jogo, correção grande)
       // contador voltou (correção): tira a provisória mais nova daquele tipo que só esta fonte tinha
       for (const [dx, ks] of [[dg, ["gol"]], [da, ["alvo"]], [dt, ["trave"]], [de, ["esc"]], [dam, ["amarelo"]], [dvm, ["vermelho"]]]) {
+        if (dx < 0 && ks[0] === "gol") {
+          // gol anulado (VAR): o placar desta fonte voltou. Se há mais marcas de gol daquele time do que gols no placar,
+          // sai a mais nova (a outra fonte, quando também voltar, já encontra a conta certa e não tira mais nada)
+          const narrL = vv.pr ? (vv.pr.ev0 || vv.pr.ev).filter((e) => e.l === l && e.k === "gol").length : 0;
+          let sobra = narrL + rap.pend.filter((x) => x.l === l && x.k === "gol").length - Number(cur.gol[i]);
+          for (let j = rap.pend.length - 1; j >= 0 && sobra > 0; j--) if (rap.pend[j].l === l && rap.pend[j].k === "gol") { rap.pend.splice(j, 1); sobra--; mudou = true; }
+          continue;
+        }
         for (let n = dx; n < 0; n++) {
           const j = rap.pend.map((x) => !x.hist && x.l === l && ks.includes(x.k) && x.src && x.src[fonte] && Object.keys(x.src).length === 1).lastIndexOf(true);
           if (j >= 0) { rap.pend.splice(j, 1); mudou = true; }
@@ -1859,6 +1867,13 @@
       const v = f.per * 1000 + f.m, naoVisto = faixas.some((x) => v > x.de && v < x.ate);
       if (ant && naoVisto) {
         for (const [l, i] of [["h", 0], ["a", 1]]) {
+          // gol anulado (VAR): o placar voltou; sai a marca de gol mais nova daquele time até este minuto
+          // (só tira se sobrar marca: se o contador ao vivo já tirou, não tira outra)
+          if (f.v.g && ant.g && f.v.g[i] < ant.g[i]) {
+            const ate = (x) => x.l === l && x.k === "gol" && valMin(x) <= v;
+            let sobra = narr.filter((y) => y.e.l === l && y.me && y.me.per * 1000 + y.me.m <= v).length + rap.pend.filter(ate).length - f.v.g[i];
+            for (let j = rap.pend.length - 1; j >= 0 && sobra > 0; j--) if (ate(rap.pend[j])) { rap.pend.splice(j, 1); sobra--; criou = true; }
+          }
           const d = (k) => (f.v[k] && ant[k] ? Math.max(0, f.v[k][i] - ant[k][i]) : 0);
           const dg = d("g"), novos = [];
           for (let n = 0; n < dg; n++) novos.push("gol");

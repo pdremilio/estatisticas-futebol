@@ -1012,7 +1012,7 @@
   // ---------- odds da bolsa (Ticklay) no gráfico: a chance de cada time pela odd "a favor" de cada minuto
   // (1/odd, tirada a margem). Linha da casa em cima quando ela é favorita; cai quando a odd sobe.
   function oddsDoGrafico(p, pr, n, L, H, atual) {
-    const om = p.vv && p.vv.oddsMin;
+    const om = oddsMinDe(p);
     if (!om) return null;
     const pts = [];
     for (let i = 0; i <= atual && i < n; i++) {
@@ -1072,11 +1072,21 @@
   // ---------- séries de odds ao vivo: resultado (0 casa, 1 empate, 2 fora), "ov" = over limite (a linha de gols + 0,5)
   // e "lay" = lay do placar mínimo do favorito (1x0 ou 0x1, preço contra). O servidor guarda over e placar a cada minuto;
   // enquanto a página está aberta, o navegador também anota o que vê no detalhe da bolsa (só onde o servidor não tem)
+  // odds do resultado minuto a minuto: as do servidor, completadas pelas que o navegador anotou do detalhe da bolsa
+  // (quando o servidor não acha o jogo na bolsa, ex.: nome diferente, o gráfico não fica reto)
+  function oddsMinDe(p) {
+    const vv = p.vv || {};
+    if (!vv.oddsMoCli) return vv.oddsMin || null;
+    const m = Object.assign({}, vv.oddsMoCli, vv.oddsMin || {});
+    return Object.keys(m).length ? m : null;
+  }
   function anotarOx(p, det, pr, atual) {
     const vv = p.vv; if (!vv) return {};
     vv.oddsXMin = vv.oddsXMin || {};
     if (det && det.vivo && pr && atual >= 0 && pr.slots[atual]) {
       const sl = pr.slots[atual], ch = sl.per + ":" + sl.b + ":" + sl.ad;
+      const mo = det.mo;
+      if (mo && mo.h && mo.d && mo.a && mo.h[0] > 1 && mo.a[0] > 1 && !(vv.oddsMin && vv.oddsMin[ch])) { vv.oddsMoCli = vv.oddsMoCli || {}; if (!vv.oddsMoCli[ch]) vv.oddsMoCli[ch] = [mo.h[0], mo.d[0], mo.a[0]]; }
       if (!vv.oddsXMin[ch]) {
         const ou = det.ouTodas || {}, cs = det.cs || {}, x = [0, 0, 0, 0, 0, 0, 0, 0, 0];
         for (let i = 0; i <= 6; i++) { const l = ou[i + ".5"]; x[i] = l && l.o && l.o[0] > 1 ? l.o[0] : 0; }
@@ -1087,7 +1097,7 @@
     return vv.oddsXMin;
   }
   function seriesVivo(p, det, pr, n, atual, evs) {
-    const om = (p.vv && p.vv.oddsMin) || {}, oxm = pr ? anotarOx(p, det, pr, atual) : {};
+    const oxm = pr ? anotarOx(p, det, pr, atual) : {}, om = oddsMinDe(p) || {};
     const fech = det && Array.isArray(det.fech) && det.fech[0] > 1 ? det.fech : null;
     const gols = (evs || []).filter((e) => e.k === "gol").map((e) => e.i);
     const vivo = [];
@@ -1106,7 +1116,8 @@
   // botões: Casa · Empate · Fora · Over limite · Lay do placar (com a odd de agora e a seta dos últimos 5 min)
   function botoesSerie(p, s) {
     const { vivo, base, fav, k, gAgora } = s;
-    const ultO = (vivo.filter((q) => q.o).pop() || {}).o || base || [], antO = (vivo.filter((q) => q.o).slice(-6)[0] || {}).o || base || [];
+    // com o jogo rolando e sem odd ao vivo do resultado, mostra "–" (a odd de antes do jogo pareceria a de agora)
+    const ultO = (vivo.filter((q) => q.o).pop() || {}).o || (vivo.length ? [] : base) || [], antO = (vivo.filter((q) => q.o).slice(-6)[0] || {}).o || base || [];
     const comX = vivo.filter((q) => q.x), ultX = (comX[comX.length - 1] || {}), antX = comX.length > 5 ? comX[comX.length - 6] : null;
     const vX = (q, kk) => (!q || !q.x ? 0 : kk === "ov" ? q.x[Math.min(6, q.g || 0)] : q.x[fav === 0 ? 7 : 8]);
     const seta = (a, b) => (!(a > 1) || !(b > 1) ? "" : b < a * 0.97 ? '<i class="od-cai">▼</i>' : b > a * 1.03 ? '<i class="od-sobe">▲</i>' : "");
@@ -1159,8 +1170,10 @@
       eixoX = [{ x: 0, txt: rotT(t0) }, { x: 1, txt: comJogo ? "agora" : rotT(t1) }];
     }
     const janBt = comJogo ? `<span class="odv-jan" role="group" aria-label="Período">${[["jogo", "Jogo"], ["tudo", "Desde a abertura"]].map(([v, r]) => `<button type="button" class="chip" data-odjan="${v}" aria-pressed="${jan === v}">${r}</button>`).join("")}</span>` : "";
-    const graf = svgOddsDegrau(pts, k, { marcas, eixoX, abriu: comJogo && fech && resK ? fech[k] : null, xFim, abriuEsq: jan === "tudo" });
-    const vazio = `<p class="sub odv-vazio">Ainda sem odds de ${k === "ov" ? "over" : "placar exato"} neste jogo. O servidor guarda a cada minuto; com esta página aberta, o site também vai anotando.</p>`;
+    // com o jogo rolando e sem nenhuma odd ao vivo do resultado, a linha seria só a odd de antes do jogo esticada (reta): melhor avisar
+    const semVivo = comJogo && jan === "jogo" && resK && !vivo.some((q) => q.o);
+    const graf = semVivo ? "" : svgOddsDegrau(pts, k, { marcas, eixoX, abriu: comJogo && fech && resK ? fech[k] : null, xFim, abriuEsq: jan === "tudo" });
+    const vazio = `<p class="sub odv-vazio">Ainda sem odds ${k === "ov" ? "de over" : k === "lay" ? "de placar exato" : "ao vivo do resultado"} neste jogo. O servidor guarda a cada minuto; com esta página aberta, o site também vai anotando.</p>`;
     const nota = k === "ov" ? "Over limite: a odd a favor do over da linha de agora (gols + 0,5); a cada gol a linha sobe e a odd dá um salto. "
       : k === "lay" ? `Lay do ${s.fav === 0 ? "1x0" : "0x1"}: o preço contra na bolsa (quanto menor, menor o risco). ` : "";
     return `<div class="odv" data-jogo="${h(String(p.i))}"><div class="odv-cab"><span class="odv-sel" role="group" aria-label="Qual odd">${botoesSerie(p, s)}</span>${janBt}</div>
@@ -1275,7 +1288,7 @@
     const ratioNat = nat0[k] / natT[k]; // odd do favorito só pelo tempo (0x0): sobe esse tanto
     const agora = od.ult.o[k], ratioReal = agora / ini[k], desvio = ratioReal / ratioNat - 1;
     // odd que despencou em 2 minutos sem gol
-    const om = p.vv.oddsMin || {}, ks = Object.keys(om).filter((x) => x.startsWith("1:")).sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]));
+    const om = oddsMinDe(p) || {}, ks = Object.keys(om).filter((x) => x.startsWith("1:")).sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]));
     const recentes = ks.slice(-3).map((x) => om[x][k]).filter((x) => x > 1);
     const despencou = recentes.length >= 2 && recentes[recentes.length - 1] < recentes[0] * 0.9;
     const p10 = pressaoMomento(p, 10), pf = p10 && p10.tot >= 0.5 ? (favL === "h" ? p10.h : 100 - p10.h) : null;
@@ -1468,7 +1481,7 @@
         <button type="button" class="pressao-engr" data-prconfig aria-expanded="${!!estado.prConfig}" title="Escolher o que aparece no gráfico">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>Exibir</button></div>
       ${config}
-      ${(() => { const det = code ? oddsBolsaDo(code, p) : null, ini = det && det.fech; const odx = od || (p.vv && p.vv.oddsMin ? oddsDoGrafico(p, pr, n, L, H, atual) : null); return leituraOdd(p, odx, ini) + chipOdds(p, odx, ini); })()}
+      ${(() => { const det = code ? oddsBolsaDo(code, p) : null, ini = det && det.fech; if (det) anotarOx(p, det, pr, atual); const odx = od || (oddsMinDe(p) ? oddsDoGrafico(p, pr, n, L, H, atual) : null); return leituraOdd(p, odx, ini) + chipOdds(p, odx, ini); })()}
       ${odU ? odU.cab : ""}
       <div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${marcasAv}${odU ? odU.rot : ""}</div>
       <div class="pressao-eixo" aria-hidden="true">${eixo}</div>
@@ -2539,11 +2552,21 @@
     "atl madrid": "atletico madrid", "ath bilbao": "athletic club", "athletic bilbao": "athletic club", "betis": "real betis",
     "leverkusen": "bayer leverkusen", "gladbach": "borussia monchengladbach", "dortmund": "borussia dortmund", "bayern munich": "bayern munchen",
     "sporting lisbon": "sporting cp", "atl mineiro": "atletico mineiro", "atletico mg": "atletico mineiro", "athletico pr": "athletico paranaense",
-    "red bull bragantino": "bragantino", "rapid vienna": "rapid wien", "austria vienna": "austria wien", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+    "red bull bragantino": "bragantino", "rapid vienna": "rapid wien", "austria vienna": "austria wien", "club football estrela": "estrela da amadora", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+    // nomes da bolsa (padrão Betfair) e do 365 que não batem com os da ESPN só pelas palavras
+    "stade rennais": "rennes", "stade brestois": "brest", "stade de reims": "reims", "st etienne": "saint etienne", "paris st g": "paris saint germain",
+    "fc cologne": "fc koln", "cologne": "fc koln", "koln": "fc koln", "mgladbach": "borussia monchengladbach", "borussia m gladbach": "borussia monchengladbach",
+    "b monchengladbach": "borussia monchengladbach", "hertha bsc": "hertha berlin", "hertha": "hertha berlin", "wsg wattens": "wsg tirol", "wattens": "wsg tirol",
+    "lafc": "los angeles fc", "dc utd": "dc united washington", "dc united": "dc united washington", "d c united": "dc united washington",
+    "sporting kc": "sporting kansas city", "atletico go": "atletico goianiense", "atl goianiense": "atletico goianiense", "america mg": "america mineiro",
+    "atletico pr": "athletico paranaense", "fc kobenhavn": "fc copenhagen", "kobenhavn": "fc copenhagen", "copenhagen": "fc copenhagen",
+    "ob": "odense", "odense bk": "odense", "ob odense": "odense", "al feiha": "al fayha", "al taawon": "al taawoun", "al taawon fc": "al taawoun",
+    "n e c": "nec nijmegen", "nec": "nec nijmegen", "psv": "psv eindhoven", "az": "az alkmaar", "spal": "spal ferrara",
   };
+  const LETRA_TK = { "ø": "o", "œ": "oe", "æ": "ae", "ß": "ss", "ı": "i", "ł": "l", "đ": "d", "þ": "th" }; // "Brøndby" = "Brondby" (igual ao servidor)
   const GEN_TK = new Set(["fc", "afc", "cf", "sc", "ac", "as", "ss", "cd", "ud", "fk", "sv", "club", "clube", "de", "da", "do", "del", "la", "el", "al",
     "the", "and", "futebol", "football", "calcio", "esporte", "sport", "sporting", "city", "united", "town", "real", "athletic", "atletico", "deportivo"]);
-  const normTk = (s) => { let x = String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); if (APELIDO_TK[x]) x = APELIDO_TK[x]; return x.replace(/\butd\b/g, "united"); };
+  const normTk = (s) => { let x = String(s || "").toLowerCase().replace(/[øœæßıłđþ]/g, (c) => LETRA_TK[c]).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); if (APELIDO_TK[x]) x = APELIDO_TK[x]; return x.replace(/\butd\b/g, "united"); };
   // grafias diferentes da mesma palavra ("Olympiakos" = "Olympiacos") ou uma letra trocada em palavra longa (8 letras ou mais) (igual ao servidor)
   const foneticaTk = (w) => w.replace(/ph/g, "f").replace(/k/g, "c").replace(/y/g, "i").replace(/w/g, "v").replace(/(.)\1/g, "$1");
   function umaLetraTk(a, b) {
@@ -4977,7 +5000,8 @@
     const ladoTime = (tid, pos, prob, cls, oddCasa) => `<div class="cab-time ${cls}">
         <div class="cab-time-nome"><a href="#time/${code}/${tid}"><h2>${h(nomeLongo(tid))}</h2></a>${estrelaTime(tid, 18)}</div>
         <div class="cab-time-linha">${pos ? `<span class="posicao">${pos.pos}º</span>` : ""}${escudo(tid, "esc esc-g")}</div>
-        ${oddCasa ? `<span class="sub odd-casa ${temValor(oddCasa, prob) ? "valor" : ""}" title="${nomeOdds(oddsJ)}">${rotFonte(oddsJ, true) || "casas"} <b>${fNum(oddCasa, 2)}</b>${temValor(oddCasa, prob) ? " · valor" : ""}</span>` : ""}
+        ${oddCasa ? (() => { const val = !vivo && !fim && temValor(oddCasa, prob); // "valor" só faz sentido antes do jogo (com bola rolando, a odd já mudou)
+          return `<span class="sub odd-casa ${val ? "valor" : ""}" title="${nomeOdds(oddsJ)}${vivo || fim ? " (de quando a página abriu; a odd ao vivo está no gráfico)" : ""}">${rotFonte(oddsJ, true) || "casas"} <b>${fNum(oddCasa, 2)}</b>${val ? " · valor" : ""}</span>`; })() : ""}
         ${prob != null ? `<span class="sub" title="1 ÷ chance calculada pela projeção. Não é a odd da casa de apostas."><span>chance ${fProb(prob)}</span><i class="ponto"> · </i><span>odd justa <b>${fOdd(prob)}</b></span></span>` : ""}</div>`;
     let centro;
     if (fim || vivo || p.s === "AGUARDANDO") {
