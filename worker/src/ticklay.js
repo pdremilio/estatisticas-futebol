@@ -69,12 +69,23 @@ const APELIDO = {
   "atl madrid": "atletico madrid", "ath bilbao": "athletic club", "athletic bilbao": "athletic club", "betis": "real betis",
   "leverkusen": "bayer leverkusen", "gladbach": "borussia monchengladbach", "dortmund": "borussia dortmund", "bayern munich": "bayern munchen",
   "sporting lisbon": "sporting cp", "atl mineiro": "atletico mineiro", "atletico mg": "atletico mineiro", "athletico pr": "athletico paranaense",
-  "red bull bragantino": "bragantino", "rapid vienna": "rapid wien", "austria vienna": "austria wien", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+  "red bull bragantino": "bragantino", "rapid vienna": "rapid wien", "austria vienna": "austria wien", "club football estrela": "estrela da amadora", "vasco": "vasco da gama", "wolfsburg": "vfl wolfsburg", "stuttgart": "vfb stuttgart",
+    // nomes da bolsa (padrão Betfair) e do 365 que não batem com os da ESPN só pelas palavras
+    "stade rennais": "rennes", "stade brestois": "brest", "stade de reims": "reims", "st etienne": "saint etienne", "paris st g": "paris saint germain",
+    "fc cologne": "fc koln", "cologne": "fc koln", "koln": "fc koln", "mgladbach": "borussia monchengladbach", "borussia m gladbach": "borussia monchengladbach",
+    "b monchengladbach": "borussia monchengladbach", "hertha bsc": "hertha berlin", "hertha": "hertha berlin", "wsg wattens": "wsg tirol", "wattens": "wsg tirol",
+    "lafc": "los angeles fc", "dc utd": "dc united washington", "dc united": "dc united washington", "d c united": "dc united washington",
+    "sporting kc": "sporting kansas city", "atletico go": "atletico goianiense", "atl goianiense": "atletico goianiense", "america mg": "america mineiro",
+    "atletico pr": "athletico paranaense", "fc kobenhavn": "fc copenhagen", "kobenhavn": "fc copenhagen", "copenhagen": "fc copenhagen",
+    "ob": "odense", "odense bk": "odense", "ob odense": "odense", "al feiha": "al fayha", "al taawon": "al taawoun", "al taawon fc": "al taawoun",
+    "n e c": "nec nijmegen", "nec": "nec nijmegen", "psv": "psv eindhoven", "az": "az alkmaar", "spal": "spal ferrara",
 };
+// letras que não se separam do acento: "Brøndby" = "Brondby", "Preußen" = "Preussen", "Kasımpaşa" = "Kasimpasa"
+const LETRA = { "ø": "o", "œ": "oe", "æ": "ae", "ß": "ss", "ı": "i", "ł": "l", "đ": "d", "þ": "th" };
 const GENERICO = new Set(["fc", "afc", "cf", "sc", "ac", "as", "ss", "cd", "ud", "fk", "sv", "club", "clube", "de", "da", "do", "del", "la", "el", "al",
   "the", "and", "futebol", "football", "calcio", "esporte", "sport", "sporting", "city", "united", "town", "real", "athletic", "atletico", "deportivo"]);
 export function normTk(s) {
-  let x = String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  let x = String(s || "").toLowerCase().replace(/[øœæßıłđþ]/g, (c) => LETRA[c]).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
   if (APELIDO[x]) x = APELIDO[x];
   return x.replace(/\butd\b/g, "united");
 }
