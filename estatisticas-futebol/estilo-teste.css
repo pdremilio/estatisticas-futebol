@@ -1925,3 +1925,32 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .mj-l .ic { display: inline-block; width: 8px; height: 11px; border-radius: 2px; vertical-align: -1px; }
 .mj-ligas, .mj-nada { margin: 8px 0 0; font-size: 12px; color: var(--tinta-2); line-height: 1.4; }
 .mj-ligas b { color: var(--tinta); }
+
+/* ---------- tamanho do gráfico das odds (P/M/G) e as odds no card do painel ao vivo */
+.odv-dir { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.odv-tam { display: inline-flex; align-items: center; gap: 3px; }
+.odv-tam .sub { font-size: 11px; margin-right: 2px; }
+.odv-tam .chip { min-width: 26px; padding: 2px 7px; font-size: 11px; justify-content: center; }
+.odv.tam-p .odv-plot { height: 95px; } .odv.tam-m .odv-plot { height: 140px; } .odv.tam-g .odv-plot { height: 210px; }
+/* janela só do gráfico: o tamanho divide o espaço com o gráfico de pressão */
+.gsb .pressao-graf .odv.tam-p { flex: .45 1 0; } .gsb .pressao-graf .odv.tam-m { flex: .8 1 0; } .gsb .pressao-graf .odv.tam-g { flex: 1.4 1 0; }
+.gsb .pressao-graf .odv .odv-plot { height: auto; }
+/* card do painel ao vivo */
+.pv-odds-modo { margin: 6px 0 0; }
+.pv-odds-modo .chip { font-size: 11px; padding: 2px 8px; }
+.odv-mini { margin: 6px 0 0; padding-top: 6px; }
+.odv-mini .odv-chip, .odv-mini .odv-tam .chip { font-size: 11px; padding: 2px 7px; }
+.odv-mini.tam-p .odv-plot { height: 70px; } .odv-mini.tam-m .odv-plot { height: 105px; } .odv-mini.tam-g .odv-plot { height: 160px; }
+.painel-vivo-card .odv-plot, .painel-vivo-card .pressao-area.com-odds { cursor: crosshair; }
+
+/* ---------- odd oferecida (amarela) e correspondida (clara) */
+.odv-tipo { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.odv-tipo .chip { padding: 2px 8px; font-size: 11px; }
+.odv-linha.corresp { stroke: var(--tinta); stroke-width: 1.6; }
+.pressao path.p-odd-deg.corresp { stroke: var(--tinta); stroke-width: 1.6; }
+.odv-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 4px; font-size: 11.5px; }
+.odv-leg b { color: var(--tinta); font-variant-numeric: tabular-nums; }
+.odv-leg i { display: inline-block; width: 14px; height: 0; border-top: 2px solid #f2c14e; vertical-align: middle; margin-right: 5px; }
+.odv-leg i.l-co { border-color: var(--tinta); }
+.painel-vivo-card .pu-cab .odv-chip { font-size: 11px; padding: 2px 7px; }
+.painel-vivo-card .pu-cab > .sub { font-size: 11px; }

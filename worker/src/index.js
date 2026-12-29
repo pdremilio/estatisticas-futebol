@@ -372,7 +372,30 @@ async function json365(caminho) {
   } catch (e) { clearTimeout(t); return null; }
 }
 export class Coletor365 {
-  constructor(state) { this.state = state; this.hist = new Map(); this.vistos = new Map(); this.vivos = []; this.erro = ""; this.em = 0; this.bolsa = new Bolsa(state.storage); }
+  constructor(state) { this.state = state; this.hist = new Map(); this.vistos = new Map(); this.vivos = []; this.erro = ""; this.em = 0; this.bolsa = new Bolsa(state.storage); this.par = new Map(); this.olhandoEm = 0; }
+  ritmo() { return Date.now() - this.olhandoEm < 90e3 ? 10e3 : 30e3; }
+  // leitura rápida das odds enquanto houver jogo das nossas ligas rolando. Não grava nada: as amostras ficam na memória e
+  // vão para o armazenamento junto da foto de cada minuto
+  async alarm() {
+    if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.pend = v.pend || []; this.em = v.em || 0; } }
+    if (!this.vivos.length || Date.now() - this.em > 3 * 60e3) return; // sem jogo: para (a coleta de cada minuto religa)
+    const ok = await this.bolsa.rapido().catch(() => false);
+    await this.state.storage.setAlarm(Date.now() + (ok ? this.ritmo() : 60e3));
+  }
+  // /odds?vivo=1: as odds mais novas de todos os jogos rolando num pedido só, pelo número do 365Scores
+  async oddsVivo() {
+    const agora = Date.now(), dormia = this.ritmo() > 10e3;
+    this.olhandoEm = agora;
+    if (dormia && this.vivos.length) await this.state.storage.setAlarm(agora + 50); // chegou alguém: acelera já
+    const j = {};
+    for (const id of this.vivos) {
+      const ev = this.par.get(id), l = ev && this.bolsa.am.get(ev);
+      if (!l || !l.length) continue;
+      const x = this.bolsa.vivoX.get(ev), q = l.filter((y) => agora / 1000 - y[0] < 180);
+      j[id] = { q: q.length ? q : l.slice(-1), ...(x ? { t: Math.round(x.em / 1000), x: x.x, c: x.c } : {}) };
+    }
+    return { ok: 1, em: new Date(agora).toISOString(), j };
+  }
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/esc") {
@@ -401,7 +424,7 @@ export class Coletor365 {
     }
     if (url.pathname === "/odds") {
       // odds da bolsa (ticklay.js): lista para a página de jogos e o detalhe de um jogo
-      const d = await this.bolsa.rota(url).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
+      const d = await (url.searchParams.has("vivo") ? this.oddsVivo() : this.bolsa.rota(url)).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
       return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
     if (url.pathname === "/c365") { await this.coletar().catch((e) => { this.erro = String(e && e.message || e); }); return new Response("ok"); }
@@ -413,7 +436,7 @@ export class Coletor365 {
     if (url.searchParams.has("d")) return json(await this.porTimes(url.searchParams.get("d"), url.searchParams.get("h"), url.searchParams.get("a")), 300);
     if (url.searchParams.has("vivos")) {
       const jogos = [];
-      for (const id of this.vivos) { const h = await this.pegar(id); if (h) jogos.push(h); }
+      for (const id of this.vivos) { const h = await this.pegar(id); if (h) jogos.push(h.q ? { ...h, q: undefined } : h); } // sem as amostras rápidas (pesariam)
       return json({ ok: 1, em: new Date(this.em).toISOString(), jogos });
     }
     const id = Number(url.searchParams.get("id"));
@@ -470,6 +493,8 @@ export class Coletor365 {
     await Promise.all(fila.map((g) => this.lerJogo(g).catch(() => {})));
     this.em = Date.now(); this.erro = "";
     await this.state.storage.put("vivos", { ids: this.vivos, pend: this.pend, em: this.em });
+    for (const id of this.par.keys()) if (!agoraIds.has(id)) this.par.delete(id);
+    if (this.vivos.length && (await this.state.storage.getAlarm()) == null) await this.state.storage.setAlarm(Date.now() + this.ritmo());
     // faxina 1 vez por hora: jogos com mais de 3 dias saem do armazenamento
     if (Date.now() - (this.faxinaEm || 0) > 3600e3) {
       this.faxinaEm = Date.now();
@@ -516,7 +541,7 @@ export class Coletor365 {
       const v = k === "xg" ? Number(String(x.value).replace(",", ".").replace(/[^\d.]/g, "")) : Number(String(x.value).replace(/[^\d]/g, ""));
       if (String(x.value).trim() !== "" && !isNaN(v)) tot[k][x.competitorId === casa ? 0 : 1] = v;
     }
-    const foto = {};
+    const foto = {}, seg = Math.round(Date.now() / 1000);
     for (const k in tot) if (tot[k][0] != null && tot[k][1] != null) foto[k] = tot[k];
     const gol = (c) => { const v = Number((c || {}).score); return isNaN(v) || v < 0 ? null : v; };
     const gh = gol(g.homeCompetitor), ga = gol(g.awayCompetitor);
@@ -524,10 +549,10 @@ export class Coletor365 {
     if (!foto.at && !foto.pa && !foto.xg) return;
     // odd da bolsa neste minuto: [casa, empate, fora] a favor (Ticklay)
     const od = this.bolsa.oddVivo(Date.parse(g0.startTime) || 0, (g0.homeCompetitor || {}).name, (g0.awayCompetitor || {}).name);
-    if (od) foto.od = od;
+    if (od) { this.par.set(g0.id, od.id); foto.od = od.o; if (od.c) foto.oc = od.c; } // oc: a última odd correspondida de cada um
     // over de cada linha (0,5 a 6,5) e lay do 1x0/0x1 neste minuto
     const ox = this.bolsa.oddVivoX(Date.parse(g0.startTime) || 0, (g0.homeCompetitor || {}).name, (g0.awayCompetitor || {}).name);
-    if (ox) foto.ox = ox;
+    if (ox) { foto.ox = ox.x; if (ox.c) foto.oxc = ox.c; }
     let h = await this.pegar(g0.id);
     if (!h) {
       h = { id: g0.id, h: (g0.homeCompetitor || {}).name, a: (g0.awayCompetitor || {}).name, ko: g0.startTime, comp: g0.competitionId, m: {} };
@@ -537,7 +562,11 @@ export class Coletor365 {
     }
     const chave = per + "|" + disp.replace(/\s+/g, "");
     const ant = h.m[chave];
-    if (ant && JSON.stringify(ant) === JSON.stringify(foto)) return;
+    foto.t = (ant && ant.t) || seg; // a hora da foto: o site encaixa as amostras rápidas das odds entre um minuto e outro
+    // amostras rápidas das odds (a cada 10 a 30 s): [segundos, casa, empate, fora, e as três correspondidas]
+    const novas = od ? (this.bolsa.am.get(od.id) || []).filter((x) => !h.q || !h.q.length || x[0] > h.q[h.q.length - 1][0]) : [];
+    if (novas.length) { h.q = (h.q || []).concat(novas).slice(-700); }
+    else if (ant && JSON.stringify(ant) === JSON.stringify(foto)) return;
     h.m[chave] = foto;
     h.st = g.statusText || ""; h.em = Date.now();
     await this.state.storage.put("g:" + g0.id, h);
@@ -608,7 +637,7 @@ export default {
     if (url.pathname === "/odds") {
       const obj = env.C365.get(env.C365.idFromName("unico"));
       const r = await obj.fetch("https://interno/odds" + url.search);
-      return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${url.searchParams.has("lista") ? 120 : 20}`, ...h } });
+      return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": url.searchParams.has("vivo") ? "no-store" : `public, max-age=${url.searchParams.has("lista") ? 120 : 20}`, ...h } });
     }
     if (url.pathname === "/des") {
       const obj = env.C365.get(env.C365.idFromName("unico"));

@@ -4,6 +4,8 @@
 //     de 5 em 5 min. Cada jogo guarda a odd de abertura (a 1ª que o servidor viu), o histórico e a última antes do início.
 //   - ao vivo: a 1ª página a cada minuto (os jogos rolando vêm primeiro na lista, que é por horário). A odd de cada
 //     minuto vai junto da foto do 365Scores (campo "od"), então quem abre o jogo no meio vê a linha desde o começo.
+//   - leitura rápida (só o resultado, só os jogos rolando: resposta pequena): a cada 10 s com alguém olhando e a cada
+//     30 s sem ninguém. Mais rápido não adianta: a própria bolsa só renova essa resposta a cada 5 a 30 s.
 // Rotas (pelo Coletor365):
 //   /odds?lista=1          -> { ok, em, fora, ev: [[id, início ms, mandante, visitante, [a favor c,e,f], [contra c,e,f], [abertura c,e,f]]] }
 //   /odds?d=ISO&h=..&a=..  -> o jogo achado pelos nomes e pelo horário, com resultado, placar exato, over 2,5 e histórico
@@ -29,7 +31,8 @@ async function tkJSON(url, ms = 8000) {
 const r2 = (x) => (x > 1 ? Math.round(x * 100) / 100 : null);
 const melhor = (o, maior) => { const v = Object.values(o || {}).map((p) => Number(p.decimalOdds)).filter((x) => x > 1); return v.length ? (maior ? Math.max(...v) : Math.min(...v)) : null; };
 // a favor = a maior odd oferecida para apostar a favor; contra = a menor para apostar contra
-const par = (r) => (r ? [r2(melhor(r.backPrices, true)), r2(melhor(r.layPrices, false))] : [null, null]);
+// correspondida = a última odd em que uma aposta foi de fato casada (pode ser antiga se ninguém negociou depois)
+const par = (r) => (r ? [r2(melhor(r.backPrices, true)), r2(melhor(r.layPrices, false)), r2(r.lastMatchedOdds)] : [null, null, null]);
 // "Casa v Fora": mandante, visitante e empate pela ordem do Ticklay (1 casa, 2 fora, 3 empate)
 function resultado(ev) {
   const m = Object.values(ev.markets || {}).find((x) => x.marketType === "MATCH_ODDS");
@@ -39,22 +42,23 @@ function resultado(ev) {
   if (!casa || !fora) return null;
   return { h: par(casa), d: par(emp), a: par(fora), vol: Math.round(m.volume || 0) };
 }
-// [over 0,5 ... over 6,5 (a favor), lay 1x0, lay 0x1 (contra)]; sem preço no livro, vale o último negociado
+// x: [over 0,5 ... over 6,5 (a favor), lay 1x0, lay 0x1 (contra)]; sem preço no livro, vale o último negociado
+// c: os mesmos nove, só com a última odd correspondida
 function extrasVivo(ev) {
-  const out = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const out = [0, 0, 0, 0, 0, 0, 0, 0, 0], c = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (const m of Object.values(ev.markets || {})) {
     const lm = /^OVER_UNDER_(\d)5$/.exec(m.marketType || "");
     if (lm) {
       const r = Object.values(m.runners || {}).find((x) => /over|mais/i.test(x.name));
-      if (r) out[Number(lm[1])] = par(r)[0] || r2(r.lastMatchedOdds) || 0;
+      if (r) { const [fav, , cor] = par(r), i = Number(lm[1]); out[i] = fav || cor || 0; c[i] = cor || 0; }
     } else if (m.marketType === "CORRECT_SCORE") {
       for (const r of Object.values(m.runners || {})) {
         const k = String(r.name).replace(/\s/g, "");
-        if (k === "1-0" || k === "0-1") out[k === "1-0" ? 7 : 8] = par(r)[1] || r2(r.lastMatchedOdds) || 0;
+        if (k === "1-0" || k === "0-1") { const [, contra, cor] = par(r), i = k === "1-0" ? 7 : 8; out[i] = contra || cor || 0; c[i] = cor || 0; }
       }
     }
   }
-  return out.some((x) => x > 1) ? out : null;
+  return out.some((x) => x > 1) ? { x: out, c } : null;
 }
 const nomesDo = (ev) => { const [h, a] = String(ev.name || "").split(/\s+v\s+/); return [String(h || "").trim(), String(a || "").trim()]; };
 const compDo = (ev) => ((ev.metaTags || []).find((t) => t.type === "COMPETITION") || {}).name || "";
@@ -134,13 +138,42 @@ export function casarJogo(lista, ko, nh, na) {
 }
 
 export class Bolsa {
-  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.vivoX = new Map(); this.det = new Map(); }
+  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.vivoX = new Map(); this.det = new Map(); this.am = new Map(); this.nv = 0; this.exEm = 0; }
   async carregar() {
     if (this.ind) return;
     const v = (await this.st.get("tk:ind")) || {};
     this.ind = v.ind || []; this.cheiaEm = v.cheiaEm || 0; this.pertoEm = v.pertoEm || 0; this.okEm = v.okEm || 0; this.erro = v.erro || "";
   }
   async salvarInd() { await this.st.put("tk:ind", { ind: this.ind, cheiaEm: this.cheiaEm, pertoEm: this.pertoEm, okEm: this.okEm, erro: this.erro }); }
+  // amostras do ao vivo: [segundos, casa, empate, fora, e as três correspondidas]; só entra quando algo mudou
+  anotar(id, res, agora) {
+    const v = [res.h[0] || res.h[1], res.d[0] || res.d[1] || 0, res.a[0] || res.a[1], res.h[2] || 0, res.d[2] || 0, res.a[2] || 0];
+    if (!v[0] || !v[2]) return;
+    const l = this.am.get(id) || [], u = l[l.length - 1];
+    if (u && v.every((x, i) => x === u[i + 1])) return;
+    l.push([Math.round(agora / 1000), ...v]);
+    if (l.length > 60) l.shift();
+    this.am.set(id, l);
+  }
+  // over de cada linha e placar exato dos jogos rolando (resposta maior: no máximo a cada 30 s)
+  async lerExtras(nv) {
+    this.exEm = Date.now();
+    const j = await tkJSON(`${TK_API}/events?offset=0&perPage=${Math.min(40, nv)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=${MERC_VIVO}&marketsLimit=10&priceDepth=1`);
+    if (j && Array.isArray(j.events)) for (const ev of j.events) { if (!ev.inRunningFlag) continue; const x = extrasVivo(ev); if (x) this.vivoX.set(ev.id, { em: Date.now(), x: x.x, c: x.c }); }
+  }
+  // leitura rápida: só os jogos rolando, só o resultado. Devolve false se a bolsa não respondeu (quem chama espera mais)
+  async rapido() {
+    if (!this.nv) return true;
+    const j = await tkJSON(`${TK_API}/events?offset=0&perPage=${Math.min(60, this.nv + 3)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=MATCH_ODDS&marketsLimit=5&priceDepth=1`, 5000);
+    if (!j || !Array.isArray(j.events)) return false;
+    const agora = Date.now();
+    for (const ev of j.events) {
+      const res = ev.inRunningFlag && !ignorar(ev) ? resultado(ev) : null;
+      if (res) { this.vivo.set(ev.id, { em: agora, res }); this.anotar(ev.id, res, agora); }
+    }
+    if (this.nv <= 20 && agora - this.exEm >= 28e3) await this.lerExtras(this.nv);
+    return true;
+  }
   // uma página da lista -> grava odds e histórico dos jogos dela; devolve os eventos lidos
   async lerPagina(off, soPerto) {
     const j = await tkJSON(LISTA(off));
@@ -151,7 +184,7 @@ export class Bolsa {
       const ini = Date.parse(ev.start) || 0, res = resultado(ev);
       if (!ini || !res) continue;
       if (ev.inRunningFlag) { // ao vivo: vai para a foto do 365Scores
-        this.vivo.set(ev.id, { em: agora, res });
+        this.vivo.set(ev.id, { em: agora, res }); this.anotar(ev.id, res, agora);
         if (!this.ind.some((y) => y.id === ev.id)) { const [h, a] = nomesDo(ev); this.ind.push({ id: ev.id, ini, h, a, c: compDo(ev) }); }
         continue;
       }
@@ -160,14 +193,14 @@ export class Bolsa {
       let x = this.ind.find((y) => y.id === ev.id);
       if (!x) { x = { id: ev.id, ini, h, a, c: compDo(ev) }; this.ind.push(x); }
       x.ini = ini;
-      const v = [res.h[0], res.d[0], res.a[0]], l = [res.h[1], res.d[1], res.a[1]];
+      const v = [res.h[0], res.d[0], res.a[0]], l = [res.h[1], res.d[1], res.a[1]], cor = [res.h[2], res.d[2], res.a[2]];
       if (!v[0] || !v[2]) continue;
       const e = (await this.st.get("tk:e:" + ev.id)) || { id: ev.id, n: ev.name, ini, c: compDo(ev), ab: v, hist: [] };
       const ult = e.hist[e.hist.length - 1];
       x.v = v; x.l = l; x.ab = e.ab; x.vol = res.vol;
-      e.ini = ini; e.v = v; e.l = l; e.vol = res.vol; e.fech = v; // "fech": a última antes do início (é a que fica)
+      e.ini = ini; e.v = v; e.l = l; e.vol = res.vol; e.fech = v; e.fechC = cor; // "fech": a última antes do início (é a que fica); "fechC": a correspondida
       if (!ult || ult[1] !== v[0] || ult[2] !== v[1] || ult[3] !== v[2] || agora / 1000 - ult[0] > 6 * 3600) {
-        e.hist.push([Math.round(agora / 1000), v[0], v[1], v[2]]);
+        e.hist.push([Math.round(agora / 1000), v[0], v[1], v[2], ...cor.map((o) => o || 0)]);
         if (e.hist.length > 200) e.hist.splice(0, e.hist.length - 200);
       }
       await this.st.put("tk:e:" + ev.id, e);
@@ -198,11 +231,8 @@ export class Bolsa {
         if (evs) { this.okEm = agora; this.erro = ""; if (perto) this.pertoEm = agora; } else this.erro = "a 1ª página do Ticklay não respondeu";
         // jogos rolando vêm primeiro na lista: a mesma ordem, só com o over e o placar exato deles
         const nv = temVivo && evs ? evs.filter((e) => e.inRunningFlag).length : 0;
-        if (nv) {
-          const j = await tkJSON(`${TK_API}/events?offset=0&perPage=${Math.min(40, nv)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=${MERC_VIVO}&marketsLimit=10&priceDepth=1`);
-          pedidos++;
-          if (j && Array.isArray(j.events)) for (const ev of j.events) { if (!ev.inRunningFlag) continue; const x = extrasVivo(ev); if (x) this.vivoX.set(ev.id, { em: agora, x }); }
-        }
+        if (evs) this.nv = nv;
+        if (nv) { await this.lerExtras(nv); pedidos++; }
         mudou = true;
       }
     }
@@ -211,24 +241,28 @@ export class Bolsa {
     if (sai.length) { for (const x of sai) await this.st.delete("tk:e:" + x.id); this.ind = this.ind.filter((x) => agora - x.ini <= GUARDA); mudou = true; }
     for (const [id, v] of this.vivo) if (agora - v.em > 10 * 60e3) this.vivo.delete(id);
     for (const [id, v] of this.vivoX) if (agora - v.em > 10 * 60e3) this.vivoX.delete(id);
+    for (const [id, l] of this.am) if (agora / 1000 - l[l.length - 1][0] > 3600 && !this.vivo.has(id)) this.am.delete(id);
+    if (!temVivo) this.nv = 0;
     if (mudou) await this.salvarInd();
     return pedidos;
   }
-  // odd ao vivo [casa, empate, fora] (a favor) do jogo do 365Scores, achado pelos nomes e pelo horário
+  // odd ao vivo do jogo do 365Scores, achado pelos nomes e pelo horário: { o: [casa, empate, fora] a favor, c: a última correspondida }
   oddVivo(ko, nh, na) {
     if (!this.ind) return null;
     const ids = new Set(this.vivo.keys()), cand = this.ind.filter((x) => ids.has(x.id));
     const e = casarJogo(cand, ko, nh, na);
     if (!e) return null;
     const res = this.vivo.get(e.id).res, v = [res.h[0] || res.h[1], res.d[0] || res.d[1], res.a[0] || res.a[1]];
-    return v[0] && v[2] ? v : null;
+    if (!v[0] || !v[2]) return null;
+    const c = [res.h[2] || 0, res.d[2] || 0, res.a[2] || 0];
+    return { id: e.id, o: v, c: c.some((x) => x > 1) ? c : null };
   }
-  // over de cada linha e lay do 1x0/0x1 neste minuto (do mesmo jogo achado por oddVivo)
+  // over de cada linha e lay do 1x0/0x1 neste minuto: { x: no livro, c: a última correspondida }
   oddVivoX(ko, nh, na) {
     if (!this.ind) return null;
     const ids = new Set(this.vivoX.keys()), cand = this.ind.filter((x) => ids.has(x.id));
     const e = casarJogo(cand, ko, nh, na), v = e && this.vivoX.get(e.id);
-    return v && Date.now() - v.em < 3 * 60e3 ? v.x : null;
+    return v && Date.now() - v.em < 3 * 60e3 ? { x: v.x, c: v.c && v.c.some((y) => y > 1) ? v.c : null } : null;
   }
   fora() { return !this.okEm || Date.now() - this.okEm > FORA_MS; }
   async rota(url) {
@@ -280,7 +314,7 @@ export class Bolsa {
       ev: { id: x.id, n: e.n || `${x.h} v ${x.a}`, ini: new Date(x.ini).toISOString(), c: x.c, vol: x.vol || 0 },
       mo: (d && d.mo && d.mo.h && d.mo.h[0] > 1 && d.mo.a && d.mo.a[0] > 1 ? d.mo : null) || (x.v ? { h: [x.v[0], (x.l || [])[0]], d: [x.v[1], (x.l || [])[1]], a: [x.v[2], (x.l || [])[2]] } : null),
       cs: (d && d.cs) || {}, ou: ((d && d.ou) || {})["2.5"] || {}, ouTodas: (d && d.ou) || {}, vivo: !!(d && d.vivo),
-      ab: e.ab || x.ab || null, fech: e.fech || null, hist: e.hist || [],
+      ab: e.ab || x.ab || null, fech: e.fech || null, fechC: e.fechC || null, hist: e.hist || [],
     };
   }
 }
