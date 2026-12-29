@@ -1935,6 +1935,7 @@
     return { art: melhor("g", "a"), gar: melhor("a", "g") };
   }
   function campinho(p, e) {
+    cjDados.clear();
     const lados = {}, posOf = {};
     for (const l of ["h", "a"]) { lados[l] = e[l] ? linhasDaFormacao(e[l]) : null; posOf[l] = e[l] && !e[l].linhas ? posicoesPT(e[l]) : new Map(); }
     if (!lados.h && !lados.a) return "";
@@ -1947,9 +1948,11 @@
       const noJogo = `${j.g ? `<i class="cj-g" title="Gols neste jogo">${"⚽".repeat(Math.min(j.g, 3))}</i>` : ""}${j.vm ? '<i class="ic vermelho"></i>' : j.am ? '<i class="ic amarelo"></i>' : ""}${j.sai ? '<i class="cj-sai" title="Substituído">▼</i>' : ""}`;
       const sel = top.art === String(j.id) ? " art" : top.gar === String(j.id) ? " gar" : "";
       const ambos = top.art === String(j.id) && top.gar === String(j.id);
-      const nums = s ? `<span class="cj-num${sel}${ambos ? " ambos" : ""}">${s.g ? `<b>${s.g}</b>G` : ""}${s.a ? ` <b>${s.a}</b>A` : ""}${!s.g && !s.a ? `${s.jg}J` : ""}</span>` : "";
-      const marcaSit = sit && sit.k !== "pend" ? `<i class="cj-sit" title="${h(sitTxt(sit))}">${SIT_IC[sit.k]}</i>` : "";
-      return `<div class="cj ${l === "h" ? "c" : "f"}" title="${h(j.n)}${sig ? ` · ${POS_PT[sig] || sig}` : ""}${j.sigNat && j.sigNat !== j.sig ? ` (costuma jogar de ${POS_PT[j.sigNat] || j.sigNat})` : ""}${s ? ` · temporada: ${s.jg} jogos, ${s.g} gols, ${s.a} assist.` : ""}${sit ? ` · ${sitTxt(sit)}` : ""}">
+      const nums = s ? numCampo(p, l, j, s, sel, ambos) : "";
+      const marcaSit = sit && sit.k !== "pend" ? `<i class="cj-sit">${SIT_IC[sit.k]}</i>` : "";
+      const chave = `${p.i}:${l}:${j.id || "n" + j.num + j.n}`;
+      cjDados.set(chave, { p, l, j, sig, sit });
+      return `<div class="cj ${l === "h" ? "c" : "f"}${cjMenu.k === chave ? " aberto" : ""}" data-cj="${h(chave)}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${h(j.n)}${sig ? ` · ${POS_PT[sig] || sig}` : ""}: ver números na temporada">
         <span class="cj-bola">${h(j.num)}${noJogo || marcaSit ? `<span class="cj-ic">${marcaSit}${noJogo}</span>` : ""}</span>${sig ? `<span class="cj-pos">${sig}</span>` : ""}<span class="cj-nome">${h(nome)}</span>${nums}</div>`;
     };
     const horiz = estado.campoVis === "h";
@@ -1964,13 +1967,128 @@
       return `<div class="campo-metade ${l}">${ordem.map((linha) => `<div class="campo-linha">${(virar ? linha.slice().reverse() : linha).map((j) => jogador(l, j, top)).join("")}</div>`).join("")}</div>`;
     };
     const cab = (l, tid) => `<div class="campo-cab ${l === "h" ? "c" : "f"}">${escudo(tid)}<b>${h(nomeTime(tid))}</b><span class="sub">${h((e[l] && e[l].form) || "")}${e[l] && e[l].ideal ? " · ideal" : e[l] && e[l].prov365 ? (e[l].conf ? " · confirmada" : " · provável") : e[l] && e[l].prov ? " · provável" : ""}</span></div>`;
-    const vis = `<div class="campo-vis alternar" role="group" aria-label="Campinho">${[["v", "Em pé"], ["h", "Deitado"]].map(([k, r]) => `<button type="button" data-campovis="${k}" aria-pressed="${(horiz ? "h" : "v") === k}">${r}</button>`).join("")}</div>`;
+    const vis = `<div class="campo-topo"><div class="campo-vis alternar" role="group" aria-label="Campinho">${[["v", "Em pé"], ["h", "Deitado"]].map(([k, r]) => `<button type="button" data-campovis="${k}" aria-pressed="${(horiz ? "h" : "v") === k}">${r}</button>`).join("")}</div>
+      <label class="campo-num-esc"><span>Embaixo do jogador</span><select data-camponum>${NUM_CAMPO.map(([k, r]) => `<option value="${k}"${estado.campoNum === k ? " selected" : ""}>${r}</option>`).join("")}</select></label></div>`;
     const campo = horiz
       ? `<div class="campo-cabs">${cab("h", p.h)}${cab("a", p.a)}</div><div class="campo-rolar"><div class="campo horiz">${metade("h")}<div class="campo-meio"></div>${metade("a")}</div></div>`
       : `${cab("a", p.a)}<div class="campo">${metade("a")}<div class="campo-meio"></div>${metade("h")}</div>${cab("h", p.h)}`;
     return `<div class="campo-bloco">${vis}${campo}
-      <p class="sub nota">Números de cada jogador na temporada, somando todas as competições do time (liga, copas e continental): <b>G</b> gols · <b>A</b> assistências · <b>J</b> jogos. <span class="cj-num art">dourado</span> = artilheiro do time, <span class="cj-num gar">azul</span> = líder de assistências.</p></div>`;
+      <p class="sub nota">${legendaNumCampo(p)} Toque no jogador para ver todos os números dele.</p></div>`;
   }
+  // ---------- número embaixo de cada jogador no campinho (o usuário escolhe qual) e o menu do jogador
+  const NUM_CAMPO = [["auto", "Gols e assistências"], ["g", "Gols"], ["a", "Assistências"], ["ga", "Gols + assistências (soma)"], ["jg", "Jogos"],
+    ["min", "Minutos jogados"], ["t5", "Titular nas últimas partidas"], ["cg", "Chutes no gol"], ["cart", "Cartões"]];
+  estado.campoNum = ler("campo_num", "auto");
+  if (!NUM_CAMPO.some(([k]) => k === estado.campoNum)) estado.campoNum = "auto";
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (!t.matches || !t.matches("select[data-camponum]")) return;
+    estado.campoNum = t.value;
+    guardar("campo_num", estado.campoNum);
+    aoVivoAtualizado();
+  });
+  function numCampo(p, l, j, s, sel, ambos) {
+    const k = estado.campoNum, b = (v) => `<b>${v}</b>`;
+    let cls = "", txt;
+    if (k === "g") { txt = `${b(s.g)}G`; if (sel === " art" || ambos) cls = " art"; }
+    else if (k === "a") { txt = `${b(s.a)}A`; if (sel === " gar" || ambos) cls = " gar"; }
+    else if (k === "ga") txt = `${b(s.g + s.a)} G+A`;
+    else if (k === "jg") txt = `${b(s.jg)}J`;
+    else if (k === "min") txt = s.min == null ? "…" : s.min < 0 ? "–" : `${b(fMin(s.min))}'`;
+    else if (k === "t5") { const t5 = tit5De(p, l, j), n5 = nJogos5(p, l); txt = t5 == null ? "…" : `${b(t5)}/${n5}`; }
+    else if (k === "cg") txt = `${b(s.cg)} CG`;
+    else if (k === "cart") txt = s.am || s.vm ? `${s.am ? `<i class="ic amarelo"></i>${b(s.am)}` : ""}${s.vm ? ` <i class="ic vermelho"></i>${b(s.vm)}` : ""}` : "0";
+    else { txt = `${s.g ? `${b(s.g)}G` : ""}${s.a ? ` ${b(s.a)}A` : ""}${!s.g && !s.a ? `${s.jg}J` : ""}`; cls = sel + (ambos ? " ambos" : ""); }
+    return `<span class="cj-num${cls}${k === "cart" ? " cart" : ""}">${txt}</span>`;
+  }
+  function legendaNumCampo(p) {
+    const k = estado.campoNum, soma = "na temporada, somando todas as competições do time (liga, copas e continental)";
+    const leg = { g: `Gols de cada jogador ${soma}. <span class="cj-num art">dourado</span> = artilheiro do time.`,
+      a: `Assistências de cada jogador ${soma}. <span class="cj-num gar">azul</span> = líder de assistências.`,
+      ga: `Gols + assistências de cada jogador ${soma}.`, jg: `Jogos de cada jogador ${soma}.`,
+      min: `Minutos jogados ${soma}. "…" = ainda carregando.`, cg: `Chutes no gol (CG) de cada jogador ${soma}.`,
+      cart: `Cartões amarelos e vermelhos ${soma}.`,
+      t5: `Em quantas das últimas ${nJogos5(p, "h") || nJogos5(p, "a") || 10} partidas (todas as competições) o jogador começou como titular. "…" = ainda carregando.` };
+    return leg[k] || `Números de cada jogador ${soma}: <b>G</b> gols · <b>A</b> assistências · <b>J</b> jogos (quando não tem gol nem assistência). <span class="cj-num art">dourado</span> = artilheiro do time, <span class="cj-num gar">azul</span> = líder de assistências.`;
+  }
+  // o menu fica fora do campinho (no fim da página): o ao vivo redesenha o campo a cada poucos segundos e o menu continua aberto
+  const cjDados = new Map(), cjMenu = { el: null, k: null };
+  function fecharMenuCj() {
+    if (cjMenu.el) cjMenu.el.remove();
+    const k = cjMenu.k;
+    cjMenu.el = null; cjMenu.k = null;
+    if (k) document.querySelectorAll(".cj.aberto").forEach((x) => x.classList.remove("aberto"));
+  }
+  function nomeCompEspn(lg) {
+    for (const c of Object.values((DADOS && DADOS.competicoes) || {})) if (c && c.espn === lg) return c.nome;
+    return lg;
+  }
+  function menuCjHtml(x) {
+    const { p, l, j, sig, sit } = x;
+    const s = temporadaDe(p, l, j), t5 = tit5De(p, l, j), n5 = nJogos5(p, l);
+    const goleiro = sig === "GOL" || /^G/.test(j.pos || "");
+    const linha = (rot, v, dica) => `<div class="mj-l"${dica ? ` title="${h(dica)}"` : ""}><span>${rot}</span><b>${v}</b></div>`;
+    const pos = sig ? `${POS_PT[sig] || sig}${j.sigNat && j.sigNat !== sig ? ` · costuma jogar de ${(POS_PT[j.sigNat] || j.sigNat).toLowerCase()}` : ""}` : "";
+    const noJogo = [j.g ? `${j.g} ${j.g === 1 ? "gol" : "gols"}` : "", j.a ? `${j.a} ${j.a === 1 ? "assistência" : "assistências"}` : "",
+      j.am ? "cartão amarelo" : "", j.vm ? "cartão vermelho" : "", j.sai ? "substituído" : "", j.ent ? "entrou no decorrer" : ""].filter(Boolean);
+    let corpo;
+    if (!s) corpo = `<p class="mj-nada">Sem os números da temporada deste jogador (a ESPN não mandou ou ainda está carregando).</p>`;
+    else {
+      const media = (v) => (s.jg ? fNum(v / s.jg, 2) : "–");
+      const ls = [linha("Jogos", s.jg), linha("Minutos", fMin(s.min)),
+        n5 ? linha(`Titular (últ. ${n5})`, t5 == null ? "…" : `${t5}/${n5}`, `Em quantas das últimas ${n5} partidas começou como titular`) : "",
+        goleiro ? linha("Defesas", s.df) : "", goleiro ? linha("Gols sofridos", s.gs) : "",
+        linha("Gols", s.g), linha("Assistências", s.a),
+        linha("Chutes no gol", `${s.cg}${s.ch ? ` <small>de ${s.ch}</small>` : ""}`, "Chutes no gol, de todos os chutes"),
+        linha("Cartões", `<i class="ic amarelo"></i>${s.am} <i class="ic vermelho"></i>${s.vm}`),
+        s.jg >= 3 && (s.g || s.a) ? linha("Por jogo", `${media(s.g)} G · ${media(s.a)} A`, "Média por jogo disputado") : ""].join("");
+      const ligas = Object.entries(s.porLiga || {}).filter(([, v]) => v.jg > 0).map(([lg, v]) => `${h(nomeCompEspn(lg))} <b>${v.jg}</b>`);
+      corpo = `<div class="mj-grade">${ls}</div>${ligas.length > 1 ? `<p class="mj-ligas">Jogos por competição: ${ligas.join(" · ")}</p>` : ""}${s.semEst ? `<p class="mj-nada">A ESPN mandou poucos números deste jogador.</p>` : ""}`;
+    }
+    return `<div class="mj-cab"><span class="mj-bola ${l === "h" ? "c" : "f"}">${h(j.num)}</span><div class="mj-nome"><b>${h(j.n)}</b><span>${h(nomeTime(l === "h" ? p.h : p.a))}${pos ? ` · ${h(pos)}` : ""}</span></div>
+      <button type="button" class="mj-fechar" data-mjfechar aria-label="Fechar">✕</button></div>
+      ${sit ? `<p class="mj-sit ${sit.k}">${SIT_IC[sit.k]} ${h(sitTxt(sit))}</p>` : ""}
+      ${noJogo.length ? `<p class="mj-jogo"><span>Neste jogo:</span> ${h(noJogo.join(" · "))}</p>` : ""}
+      <p class="mj-tit">Na temporada <small>todas as competições</small></p>${corpo}`;
+  }
+  function abrirMenuCj(anc) {
+    const k = anc.dataset.cj, x = cjDados.get(k);
+    if (!x) return;
+    if (cjMenu.k === k) { fecharMenuCj(); return; }
+    fecharMenuCj();
+    const el = document.createElement("div");
+    el.className = "menu-jog";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", "Números de " + x.j.n);
+    el.innerHTML = menuCjHtml(x);
+    document.body.appendChild(el);
+    cjMenu.el = el; cjMenu.k = k;
+    anc.classList.add("aberto");
+    // perto do jogador: embaixo dele (ou em cima, se não couber), sem sair da tela; no celular estreito, fixo embaixo
+    const r = anc.getBoundingClientRect(), w = el.offsetWidth, hh = el.offsetHeight, vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    if (vw < 560) { el.classList.add("folha"); return; }
+    let left = r.left + r.width / 2 - w / 2;
+    left = Math.max(8, Math.min(left, vw - w - 8));
+    let top = r.bottom + 6;
+    if (top + hh > vh - 8 && r.top - hh - 6 > 8) top = r.top - hh - 6;
+    el.style.left = left + window.scrollX + "px";
+    el.style.top = top + window.scrollY + "px";
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!t.closest) return;
+    const cj = t.closest(".cj[data-cj]");
+    if (cj) { abrirMenuCj(cj); return; }
+    if (t.closest("[data-mjfechar]")) { fecharMenuCj(); return; }
+    if (cjMenu.el && !t.closest(".menu-jog")) fecharMenuCj();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && cjMenu.el) { fecharMenuCj(); return; }
+    const t = e.target;
+    if ((e.key === "Enter" || e.key === " ") && t.matches && t.matches(".cj[data-cj]")) { e.preventDefault(); abrirMenuCj(t); }
+  });
+  window.addEventListener("resize", () => { if (cjMenu.el && !cjMenu.el.classList.contains("folha")) fecharMenuCj(); });
+  window.addEventListener("hashchange", fecharMenuCj);
   // colunas da lista de jogadores (números na temporada); clicar no título ordena pela coluna
   const COLS_ESC = [
     ["jg", "J", "Jogos na temporada"], ["min", "Min", "Minutos jogados na temporada"], ["g", "G", "Gols"], ["a", "A", "Assistências"],
@@ -6571,9 +6689,11 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-23-3",
+    v: "2026-12-29-1",
     titulo: "O que mudou no ScanBall",
     itens: [
+      ["👕", "Números do jogador na escalação", "toque no jogador no campinho e abre um cartão com os números dele na temporada: jogos, minutos, titularidade, gols, assistências, chutes, cartões e jogos por competição (goleiro: defesas e gols sofridos)."],
+      ["🔢", "Você escolhe o número do campinho", "em \"Embaixo do jogador\", escolha o que aparece debaixo de cada um: gols e assistências, gols, assistências, jogos, minutos, titular nas últimas partidas, chutes no gol ou cartões. O site guarda a escolha."],
       ["📈", "Gráfico das odds no estilo da bolsa", "no ao vivo, a odd em degraus com a escala ao lado, a odd de agora tracejada e a última antes do jogo pontilhada. Escolha Casa, Empate ou Fora, veja só o jogo ou desde a abertura, e use Separado, Unir ao gráfico (por cima da pressão) ou Esconder. Também na aba Odds, antes do jogo."],
       ["🎯", "Mira no gráfico", "passe o mouse (ou o dedo) no gráfico das odds: uma linha segue o cursor e mostra a odd e o minuto daquele momento."],
       ["⏰", "Over limite e lay no gráfico", "além do resultado, o gráfico mostra a odd do over da linha de agora (gols + 0,5) e o lay do 1x0/0x1 do favorito, minuto a minuto."],

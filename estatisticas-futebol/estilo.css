@@ -1887,3 +1887,41 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .gsb .pressao-graf .odv-nota { display: none; }
 .gsb .pressao-graf .odv-chip, .gsb-odds .chip, .gsb .pressao-graf .odv-jan .chip { font-size: 11px; padding: 2px 8px; }
 .pressao-graf .pu-cab { margin: 0 0 4px; }
+
+/* ---------- campinho: escolha do número embaixo do jogador e o menu com os números do jogador */
+.campo-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px; margin: 0 auto 8px; }
+.campo-topo .campo-vis { margin: 0; }
+.campo-num-esc { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--tinta-2); }
+.campo-num-esc select { font: inherit; font-size: 13px; color: var(--tinta); background: var(--superficie); border: 1px solid var(--linha); border-radius: 8px; padding: 5px 8px; cursor: pointer; }
+.cj[data-cj] { cursor: pointer; border-radius: 10px; padding: 2px 0; outline: none; transition: background .12s; }
+.cj[data-cj]:hover, .cj[data-cj]:focus-visible { background: rgba(255,255,255,.12); }
+.cj.aberto { background: rgba(255,255,255,.2); }
+.cj[data-cj]:hover .cj-nome, .cj.aberto .cj-nome { text-decoration: underline; text-underline-offset: 2px; }
+.cj-num.cart .ic { display: inline-block; width: 6px; height: 9px; border-radius: 1.5px; vertical-align: -1px; margin-right: 1px; }
+.cj-num .ic.amarelo, .mj-l .ic.amarelo { background: var(--cartao); } .cj-num .ic.vermelho, .mj-l .ic.vermelho { background: var(--derrota); }
+.menu-jog {
+  position: absolute; z-index: 1000; width: min(300px, calc(100vw - 16px)); max-height: min(75vh, 520px); overflow-y: auto;
+  background: var(--superficie); color: var(--tinta); border: 1px solid var(--linha); border-radius: 12px;
+  box-shadow: 0 12px 32px -10px rgba(0,0,0,.45); padding: 12px; font-size: 14px;
+}
+.menu-jog.folha { position: fixed; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 70vh; }
+.mj-cab { display: flex; align-items: center; gap: 10px; }
+.mj-bola { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 700 15px var(--fonte-titulo); color: #fff; }
+.mj-bola.c { background: var(--casa); } .mj-bola.f { background: var(--fora); }
+.mj-nome { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
+.mj-nome b { font-size: 15px; overflow-wrap: anywhere; }
+.mj-nome span { font-size: 12px; color: var(--tinta-2); }
+.mj-fechar { all: unset; cursor: pointer; flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: var(--tinta-2); font-size: 14px; }
+.mj-fechar:hover, .mj-fechar:focus-visible { background: var(--superficie-2); color: var(--tinta); }
+.mj-sit, .mj-jogo { margin: 8px 0 0; font-size: 13px; line-height: 1.35; padding: 6px 8px; border-radius: 8px; background: var(--superficie-2); }
+.mj-jogo span { color: var(--tinta-2); }
+.mj-tit { margin: 12px 0 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--tinta-3); }
+.mj-tit small { font-weight: 600; text-transform: none; letter-spacing: 0; margin-left: 4px; }
+.mj-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mj-l { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 8px; background: var(--superficie-2); }
+.mj-l span { font-size: 11px; color: var(--tinta-2); }
+.mj-l b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.mj-l b small { font-size: 11px; font-weight: 600; color: var(--tinta-2); }
+.mj-l .ic { display: inline-block; width: 8px; height: 11px; border-radius: 2px; vertical-align: -1px; }
+.mj-ligas, .mj-nada { margin: 8px 0 0; font-size: 12px; color: var(--tinta-2); line-height: 1.4; }
+.mj-ligas b { color: var(--tinta); }
