@@ -78,7 +78,7 @@ const APELIDO = {
     "sporting kc": "sporting kansas city", "atletico go": "atletico goianiense", "atl goianiense": "atletico goianiense", "america mg": "america mineiro",
     "atletico pr": "athletico paranaense", "fc kobenhavn": "fc copenhagen", "kobenhavn": "fc copenhagen", "copenhagen": "fc copenhagen",
     "ob": "odense", "odense bk": "odense", "ob odense": "odense", "al feiha": "al fayha", "al taawon": "al taawoun", "al taawon fc": "al taawoun",
-    "n e c": "nec nijmegen", "nec": "nec nijmegen", "psv": "psv eindhoven", "az": "az alkmaar", "spal": "spal ferrara",
+    "n e c": "nec nijmegen", "nec": "nec nijmegen", "psv": "psv eindhoven", "az": "az alkmaar", "spal": "spal ferrara", "al hazm ksa": "al hazem", "al hazm": "al hazem",
 };
 // letras que não se separam do acento: "Brøndby" = "Brondby", "Preußen" = "Preussen", "Kasımpaşa" = "Kasimpasa"
 const LETRA = { "ø": "o", "œ": "oe", "æ": "ae", "ß": "ss", "ı": "i", "ł": "l", "đ": "d", "þ": "th" };

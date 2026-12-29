@@ -2561,7 +2561,7 @@
     "sporting kc": "sporting kansas city", "atletico go": "atletico goianiense", "atl goianiense": "atletico goianiense", "america mg": "america mineiro",
     "atletico pr": "athletico paranaense", "fc kobenhavn": "fc copenhagen", "kobenhavn": "fc copenhagen", "copenhagen": "fc copenhagen",
     "ob": "odense", "odense bk": "odense", "ob odense": "odense", "al feiha": "al fayha", "al taawon": "al taawoun", "al taawon fc": "al taawoun",
-    "n e c": "nec nijmegen", "nec": "nec nijmegen", "psv": "psv eindhoven", "az": "az alkmaar", "spal": "spal ferrara",
+    "n e c": "nec nijmegen", "nec": "nec nijmegen", "psv": "psv eindhoven", "az": "az alkmaar", "spal": "spal ferrara", "al hazm ksa": "al hazem", "al hazm": "al hazem",
   };
   const LETRA_TK = { "ø": "o", "œ": "oe", "æ": "ae", "ß": "ss", "ı": "i", "ł": "l", "đ": "d", "þ": "th" }; // "Brøndby" = "Brondby" (igual ao servidor)
   const GEN_TK = new Set(["fc", "afc", "cf", "sc", "ac", "as", "ss", "cd", "ud", "fk", "sv", "club", "clube", "de", "da", "do", "del", "la", "el", "al",
@@ -3558,7 +3558,7 @@
   const PINO_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z" fill="currentColor"/></svg>';
   function linhaJogo(code, p) {
     const fim = encerrada(p), vivo = aoVivo(p);
-    const k = chaveFav(code, p), fav = favoritos.has(k);
+    const k = chaveFav(code, p);
     let oddH = "", oddA = "", chance = "", casas = "";
     if (p.h && p.a) {
       const { proj } = projecaoDo(code, p);

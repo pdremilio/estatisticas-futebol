@@ -1144,7 +1144,7 @@
     else rap.buracos.push({ de, ate });
   }
   function contarFonte(p, fonte, cur, sl, soBase) {
-    const vv = p.vv, ch = chaveJogo(p);
+    const vv = p.vv;
     const rap = (vv.rap = vv.rap || novoRap());
     if (!rap.ult || Array.isArray(rap.ult) || rap.ult.gol !== undefined) rap.ult = {}; // formato antigo
     rap.corrida = rap.corrida || [];
@@ -1719,7 +1719,7 @@
   // substituição da 5Dollar: entra na lista na hora, já com os nomes (a narração da ESPN só confirma)
   function subs5d(p, d5, eventos) {
     if (!Array.isArray(eventos)) return false;
-    const vv = p.vv, ch = chaveJogo(p);
+    const vv = p.vv;
     const rap = (vv.rap = vv.rap || novoRap());
     const primeira = !d5.subsOk, atual = minutoDe(slotDe(vv.clk, vv.per));
     let mudou = false;
@@ -1833,7 +1833,6 @@
     }
     if (!d5.ult && m.ult) d5.ult = { at: m.ult.at, da: m.ult.da };
     if (vv.pr) {
-      const ch = chaveJogo(p);
       const rap = (vv.rap = vv.rap || novoRap());
       const val = (x) => x.per * 1000 + x.m;
       const maxFoto = Math.max(0, ...Object.keys(j.m).map((k) => { const [pe, mi] = k.split(":").map(Number); return pe * 1000 + mi; }));
@@ -1855,7 +1854,7 @@
   }
   // faixas: minutos (per*1000+m) que este navegador não contou: de < minuto < ate
   function lancesDoHistorico(p, mapa, faixas, fonteHist = "5d") {
-    const vv = p.vv, pr = vv.pr, ch = chaveJogo(p);
+    const vv = p.vv, pr = vv.pr;
     const rap = (vv.rap = vv.rap || novoRap());
     // gols da narração que já existem (o gol do contador só entra se a narração ainda não tem)
     const narr = (pr.ev0 || pr.ev).filter((e) => e.k === "gol").map((e) => ({ e, me: minutoDe(pr.slots[e.i]), usado: false }));
