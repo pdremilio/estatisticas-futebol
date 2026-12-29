@@ -97,6 +97,22 @@ jobs:
           cp index.html estilo.css app.js motor.js config.js contas.js aovivo.js _site/
           if [ -d escudos ]; then cp -r escudos _site/; fi
           for f in teste.html app-teste.js aovivo-teste.js estilo-teste.css motor-teste.js dados5.js cache5.json extra5d.js cache5d.json odds_casas.json titulares5.json manifest.webmanifest sw.js icone-192.png icone-512.png icone-mascara-512.png icone-apple-180.png; do if [ -f "$f" ]; then cp "$f" _site/; fi; done
+          # código compactado (esbuild): ~26% menos para baixar e mais rápido para o celular ler. O repositório fica
+          # com o código legível; só a cópia publicada é compactada. Se a ferramenta falhar, publica sem compactar.
+          if npx --yes esbuild@0.28.2 --version >/dev/null 2>&1; then
+            for f in app.js app-teste.js aovivo.js aovivo-teste.js motor.js motor-teste.js contas.js estilo.css estilo-teste.css; do
+              if [ -f "_site/$f" ]; then
+                ext="${f##*.}"
+                if npx --yes esbuild@0.28.2 "_site/$f" --minify --charset=utf8 --log-level=error --outfile="_site/min.$ext" && [ -s "_site/min.$ext" ]; then
+                  mv "_site/min.$ext" "_site/$f"
+                else
+                  rm -f "_site/min.$ext"; echo "Não compactei $f (segue normal)."
+                fi
+              fi
+            done
+          else
+            echo "esbuild indisponível: publico sem compactar."
+          fi
           # versões para o navegador guardar os arquivos: código (muda só quando o código muda) e dados (cada execução)
           VC=$(cat _site/app.js _site/motor.js _site/aovivo.js _site/estilo.css _site/contas.js _site/config.js | sha1sum | cut -c1-10)
           sed -i "s/__VC__/$VC/; s/__VD__/${GITHUB_RUN_ID}/" _site/index.html
