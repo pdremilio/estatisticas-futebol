@@ -1056,6 +1056,7 @@
     const yPct = (v) => ((Y(v) / H) * 100).toFixed(2);
     let ticks = OD_TICKS.filter((t) => t >= lo && t <= hi);
     if (ticks.length > 6) { const passo = Math.ceil(ticks.length / 5); ticks = ticks.filter((_, i) => i % passo === 0); }
+    ticks = ticks.reduce((l, t) => (l.length && Math.abs(Y(l[l.length - 1]) - Y(t)) < H * 0.16 ? l : l.concat(t)), []); // gráfico baixo: rótulos não se encostam
     if (ticks.length < 2) ticks = [lo * 1.02, Math.sqrt(lo * hi), hi / 1.02].map((t) => Number(t.toFixed(2)));
     const grade = ticks.map((t) => `<line x1="0" x2="${W}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" class="odv-grade"/>`).join("");
     const rotY = ticks.map((t) => `<span class="odv-y" style="top:${yPct(t)}%">${fNum(t, t >= 10 ? 1 : 2)}</span>`).join("");
@@ -1520,7 +1521,7 @@
       const comOdds = noGraf && p.vv && (p.vv.oddsMin || code);
       const modos = comOdds ? `<div class="gsb-odds"><span class="sub">Odds</span><span class="od-modo" role="group" aria-label="Gráfico das odds">${[["sep", "Separado"], ["unir", "Unir"], ["nao", "Esconder"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}</span></div>` : "";
       const sep = comOdds && odModo() === "sep" ? graficoOddsSep(p, code ? oddsBolsaDo(code, p) : null, pr, n, atual, evs) : "";
-      return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}${odU ? odU.rot : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
+      return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}${sep ? ` com-sep g-${odTam()}` : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}${odU ? odU.rot : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
         <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p>${modos}${sep}</div>`;
     }
     if (compacto) {
@@ -2339,7 +2340,7 @@
   const botaoGraf = (code, p, cls = "") => `<button type="button" class="botao-janela ${cls}" data-grafjanela="${h(code)}/${h(p.i)}" title="Abrir só o gráfico de pressão numa janela pequena (tamanho fixo)" aria-label="Abrir só o gráfico de pressão numa janela">${GRAF_SVG}${cls.includes("so-icone") ? "" : "Só o gráfico"}</button>`;
   function abrirGrafico(rota) {
     const url = location.pathname + "?janela=1&graf=1#jogo/" + rota;
-    const w = window.open(url, "sbg_" + rota.replace(/\W/g, "_"), "popup=yes,width=480,height=230");
+    const w = window.open(url, "sbg_" + rota.replace(/\W/g, "_"), odModo() === "sep" ? "popup=yes,width=600,height=440" : "popup=yes,width=480,height=230");
     if (!w) location.href = url;
   }
   function abrirRadar(rota) {

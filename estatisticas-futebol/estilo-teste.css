@@ -1881,9 +1881,23 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 /* janela só do gráfico: botões das odds e o gráfico das odds embaixo */
 .gsb-odds { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; flex-wrap: wrap; }
 .gsb-odds .od-modo { margin-left: 0; }
-.gsb .pressao-graf .odv { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin: 4px 0 0; padding-top: 4px; }
-.gsb .pressao-graf .odv-area { flex: 1 1 auto; min-height: 60px; display: flex; }
-.gsb .pressao-graf .odv-plot { height: auto; flex: 1; }
+/* a pressão e as odds dividem a altura que sobra (P/M/G diz quanto vai para as odds), cada uma com um mínimo; as barras
+   têm um teto e o que sobrar numa janela alta vai para as odds. Janela pequena demais: rola, em vez de cortar */
+.gsb .pressao-graf.com-sep { overflow-y: auto; scrollbar-width: thin; }
+.gsb .com-sep > * { flex: none; }
+.gsb .com-sep .odv { display: contents; }
+.gsb .com-sep .odv-cab { margin: 2px 0 4px; padding-top: 5px; border-top: 1px solid var(--linha); justify-content: flex-start; gap: 4px 10px; }
+.gsb .com-sep .pressao-area { flex: 1 1 0; min-height: calc(40px + 2 * var(--zona, 22px)); max-height: calc(var(--teto, max(110px, 25vh)) + 2 * var(--zona, 22px)); }
+.gsb .com-sep .odv-area { flex: var(--od, 1) 1 0; min-height: 66px; display: flex; }
+.gsb .com-sep .odv-plot { height: auto !important; flex: 1; }
+.gsb .com-sep.g-p { --od: .55; --teto: max(150px, 34vh); } .gsb .com-sep.g-g { --od: 1.9; --teto: max(80px, 17vh); }
+@media (max-height: 480px) {
+  .gsb .com-sep .pressao-info { display: none; }
+  .gsb .com-sep .odv-x { height: 14px; line-height: 14px; font-size: 10.5px; }
+  .gsb .com-sep .gsb-odds { margin: 1px 0; }
+  .gsb .pressao-graf.com-sep .odv-chip, .gsb .pressao-graf.com-sep .gsb-odds .chip, .gsb .pressao-graf.com-sep .odv-dir .chip { font-size: 10.5px; padding: 0 7px; min-height: 0; line-height: 18px; }
+  .gsb .com-sep .odv-cab { margin: 1px 0 2px; padding-top: 3px; } .gsb .com-sep .odv-leg { margin: 0 0 1px; }
+}
 .gsb .pressao-graf .odv-nota { display: none; }
 .gsb .pressao-graf .odv-chip, .gsb-odds .chip, .gsb .pressao-graf .odv-jan .chip { font-size: 11px; padding: 2px 8px; }
 .pressao-graf .pu-cab { margin: 0 0 4px; }
@@ -1932,9 +1946,6 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .odv-tam .sub { font-size: 11px; margin-right: 2px; }
 .odv-tam .chip { min-width: 26px; padding: 2px 7px; font-size: 11px; justify-content: center; }
 .odv.tam-p .odv-plot { height: 95px; } .odv.tam-m .odv-plot { height: 140px; } .odv.tam-g .odv-plot { height: 210px; }
-/* janela só do gráfico: o tamanho divide o espaço com o gráfico de pressão */
-.gsb .pressao-graf .odv.tam-p { flex: .45 1 0; } .gsb .pressao-graf .odv.tam-m { flex: .8 1 0; } .gsb .pressao-graf .odv.tam-g { flex: 1.4 1 0; }
-.gsb .pressao-graf .odv .odv-plot { height: auto; }
 /* card do painel ao vivo */
 .pv-odds-modo { margin: 6px 0 0; }
 .pv-odds-modo .chip { font-size: 11px; padding: 2px 8px; }
