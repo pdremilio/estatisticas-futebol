@@ -1022,7 +1022,11 @@
       pts.push({ i, ph: inv[0] / t, pa: inv[2] / t, o });
     }
     if (!pts.length) return null;
-    const ult = pts[pts.length - 1], ant = pts.filter((q) => q.i <= ult.i - 5).pop() || null;
+    let ult = pts[pts.length - 1];
+    const ant = pts.filter((q) => q.i <= ult.i - 5).pop() || null;
+    // a leitura rápida é a mais nova: a odd "de agora" é a mesma do gráfico das odds
+    const rq = p.vv && p.vv.oddsQ, rap = rq && rq[rq.length - 1];
+    if (rap && rap[1] > 1 && rap[3] > 1) ult = Object.assign({}, ult, { o: [rap[1], rap[2], rap[3]] });
     if (pts.length < 2) return { svg: "", ult, ant };
     const x = (i) => (i * L + L / 2).toFixed(1), y = (v) => (H - 3 - v * (H - 6)).toFixed(1);
     const linha = (k, cls) => { const pt = pts.map((q) => `${x(q.i)},${y(q[k])}`).join(" "); return `<polyline class="p-odd-fundo" points="${pt}"/><polyline class="p-odd ${cls}" points="${pt}"/>`; };
@@ -1032,11 +1036,17 @@
   // escala de odds à direita e a odd atual tracejada. "Jogo" = minuto a minuto; "Desde a abertura" = o histórico do servidor + o jogo
   const OD_TICKS = [1.01, 1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.2, 2.5, 2.75, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 9, 10, 12, 15, 17.5, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500, 1000];
   const odModo = () => estado.prOpc.oddsModo || "sep";
+  // qual odd o gráfico mostra: "of" = a oferecida na bolsa, "co" = a última correspondida (aposta casada), "duas"
+  const odTipo = () => (["of", "co", "duas"].includes(estado.prOpc.oddsTipo) ? estado.prOpc.oddsTipo : "of");
+  const botoesOdTipo = () => `<span class="odv-tipo" role="group" aria-label="Oferecida ou correspondida">${[["of", "Oferecida", "O melhor preço que está na bolsa naquele minuto"], ["co", "Correspondida", "A última odd em que uma aposta foi casada"], ["duas", "As duas", "As duas linhas no mesmo gráfico"]].map(([v, r, t]) => `<button type="button" class="chip" data-odtipo="${v}" aria-pressed="${odTipo() === v}" title="${t}">${r}</button>`).join("")}</span>`;
+  const legendaDuas = (ult) => `<p class="sub odv-leg"><span><i class="l-of"></i>oferecida${ult && ult[0] > 1 ? ` <b>${fNum(ult[0], 2)}</b>` : ""}</span><span><i class="l-co"></i>correspondida <b>${ult && ult[1] > 1 ? fNum(ult[1], 2) : "–"}</b></span></p>`;
+  const odTam = () => (["p", "m", "g"].includes(estado.prOpc.oddsTam) ? estado.prOpc.oddsTam : "m");
+  const botoesOdTam = () => `<span class="odv-tam" role="group" aria-label="Tamanho do gráfico das odds"><span class="sub">Tamanho</span>${[["p", "P", "Pequeno"], ["m", "M", "Médio"], ["g", "G", "Grande"]].map(([v, r, t]) => `<button type="button" class="chip" data-odtam="${v}" aria-pressed="${odTam() === v}" title="${t}">${r}</button>`).join("")}</span>`;
   estado.odSel = estado.odSel || {};
   function svgOddsDegrau(pts, k, extras) {
     // pts: [{x: 0..1, o: [casa, empate, fora]}] em ordem; extras: {marcas, eixoX, abriu, xFim}
-    const vals = pts.map((q) => q.o[k]).filter((v) => v > 1);
-    if (vals.length < 1) return "";
+    if (!pts.some((q) => q.o[k] > 1)) return "";
+    const vals = pts.flatMap((q) => [q.o[k], q.c]).filter((v) => v > 1);
     const W = 1000, H = 170, pT = 10, pB = 10;
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (extras.abriu > 1) { lo = Math.min(lo, extras.abriu); hi = Math.max(hi, extras.abriu); }
@@ -1046,6 +1056,7 @@
     const yPct = (v) => ((Y(v) / H) * 100).toFixed(2);
     let ticks = OD_TICKS.filter((t) => t >= lo && t <= hi);
     if (ticks.length > 6) { const passo = Math.ceil(ticks.length / 5); ticks = ticks.filter((_, i) => i % passo === 0); }
+    ticks = ticks.reduce((l, t) => (l.length && Math.abs(Y(l[l.length - 1]) - Y(t)) < H * 0.16 ? l : l.concat(t)), []); // gráfico baixo: rótulos não se encostam
     if (ticks.length < 2) ticks = [lo * 1.02, Math.sqrt(lo * hi), hi / 1.02].map((t) => Number(t.toFixed(2)));
     const grade = ticks.map((t) => `<line x1="0" x2="${W}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" class="odv-grade"/>`).join("");
     const rotY = ticks.map((t) => `<span class="odv-y" style="top:${yPct(t)}%">${fNum(t, t >= 10 ? 1 : 2)}</span>`).join("");
@@ -1055,6 +1066,10 @@
     vp.forEach((q, j) => { const x = (q.x * W).toFixed(1), y = Y(q.o[k]).toFixed(1); d += j === 0 ? `M${x},${y}` : `H${x}V${y}`; });
     const xFim = Math.max(vp[vp.length - 1].x, extras.xFim == null ? 0 : extras.xFim);
     d += `H${(xFim * W).toFixed(1)}`;
+    let d2 = "";
+    const vc = pts.filter((q) => q.c > 1);
+    vc.forEach((q, j) => { const x = (q.x * W).toFixed(1), y = Y(q.c).toFixed(1); d2 += j === 0 ? `M${x},${y}` : `H${x}V${y}`; });
+    if (d2) d2 += `H${(xFim * W).toFixed(1)}`;
     const atual = vp[vp.length - 1].o[k], yA = Y(atual).toFixed(1);
     const ab = extras.abriu > 1 && Math.abs(extras.abriu / atual - 1) > 0.03
       ? `<line x1="0" x2="${W}" y1="${Y(extras.abriu).toFixed(1)}" y2="${Y(extras.abriu).toFixed(1)}" class="odv-abriu"/>` : "";
@@ -1062,10 +1077,10 @@
     const marcas = (extras.marcas || []).map((m) => `<line x1="${(m.x * W).toFixed(1)}" x2="${(m.x * W).toFixed(1)}" y1="0" y2="${H}" class="odv-marca ${m.cls || ""}"/>`).join("");
     const rotMarcas = (extras.marcas || []).filter((m) => m.txt).map((m) => `<span class="odv-mk ${m.cls || ""}" style="left:${(m.x * 100).toFixed(2)}%" title="${h(m.tit || "")}">${m.txt}</span>`).join("");
     const eixoX = (extras.eixoX || []).map((e) => `<span style="left:${(e.x * 100).toFixed(2)}%">${h(e.txt)}</span>`).join("");
-    const mira = { lo, hi, pf: pT / H, pb: pB / H, xf: xFim, p: vp.map((q) => [Number(q.x.toFixed(4)), q.o[k], q.lbl || ""]) };
+    const mira = { lo, hi, pf: pT / H, pb: pB / H, xf: xFim, p: vp.map((q) => [Number(q.x.toFixed(4)), q.o[k], q.lbl || "", q.c > 1 ? q.c : 0]) };
     return `<div class="odv-area"><div class="odv-plot" data-odh="${h(JSON.stringify(mira))}">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${grade}${marcas}${ab}
-          <line x1="0" x2="${W}" y1="${yA}" y2="${yA}" class="odv-atual"/><path d="${d}" class="odv-linha k${k}"/></svg>
+          <line x1="0" x2="${W}" y1="${yA}" y2="${yA}" class="odv-atual"/><path d="${d}" class="odv-linha k${k}${extras.corresp ? " corresp" : ""}"/>${d2 ? `<path d="${d2}" class="odv-linha corresp"/>` : ""}</svg>
         <span class="odv-rot atual" style="top:${yPct(atual)}%">ODD ${fNum(atual, 2)}</span>${rotAb}${rotMarcas}</div>${rotY}</div>
       <div class="odv-x" aria-hidden="true">${eixoX}</div>`;
   }
@@ -1087,6 +1102,11 @@
       const sl = pr.slots[atual], ch = sl.per + ":" + sl.b + ":" + sl.ad;
       const mo = det.mo;
       if (mo && mo.h && mo.d && mo.a && mo.h[0] > 1 && mo.a[0] > 1 && !(vv.oddsMin && vv.oddsMin[ch])) { vv.oddsMoCli = vv.oddsMoCli || {}; if (!vv.oddsMoCli[ch]) vv.oddsMoCli[ch] = [mo.h[0], mo.d[0], mo.a[0]]; }
+      if (mo && mo.h && mo.d && mo.a && mo.h[2] > 1 && mo.a[2] > 1) { vv.oddsCMin = vv.oddsCMin || {}; if (!vv.oddsCMin[ch]) vv.oddsCMin[ch] = [mo.h[2], mo.d[2] || 0, mo.a[2]]; }
+      if (!(vv.oddsXCMin && vv.oddsXCMin[ch])) {
+        const ou = det.ouTodas || {}, cs = det.cs || {}, x = [0, 1, 2, 3, 4, 5, 6].map((i) => { const l = ou[i + ".5"]; return (l && l.o && l.o[2]) || 0; }).concat([(cs["1-0"] || [])[2] || 0, (cs["0-1"] || [])[2] || 0]);
+        if (x.some((v) => v > 1)) { vv.oddsXCMin = vv.oddsXCMin || {}; vv.oddsXCMin[ch] = x; }
+      }
       if (!vv.oddsXMin[ch]) {
         const ou = det.ouTodas || {}, cs = det.cs || {}, x = [0, 0, 0, 0, 0, 0, 0, 0, 0];
         for (let i = 0; i <= 6; i++) { const l = ou[i + ".5"]; x[i] = l && l.o && l.o[0] > 1 ? l.o[0] : 0; }
@@ -1096,29 +1116,66 @@
     }
     return vv.oddsXMin;
   }
+  // leituras rápidas (a cada 10 a 30 s) entre as fotos de cada minuto: a posição sai da hora da foto anterior
+  function rapidasDe(vv, pr, atual) {
+    const ft = (vv.oddsFt || []).map(([t, ch]) => [t, pr.idx[ch]]).filter((x) => x[1] != null && x[1] <= atual);
+    if (!ft.length) return [];
+    const out = [];
+    let k = 0;
+    const pos = (t) => {
+      while (k + 1 < ft.length && ft[k + 1][0] <= t) k++;
+      if (ft[k][0] > t) return null;
+      const prox = ft[k + 1], dm = (t - ft[k][0]) / 60;
+      if (prox && prox[0] - ft[k][0] > 240) return dm < 1 ? ft[k][1] + dm : null; // intervalo (ou o servidor ficou sem ler): não estica
+      return Math.min(ft[k][1] + dm, prox ? prox[1] : Math.max(atual, ft[k][1]) + 0.49);
+    };
+    for (const q of vv.oddsQ || []) { const xi = pos(q[0]); if (xi != null) out.push({ i: Math.min(atual, Math.floor(xi + 0.5)), xi, o: [q[1], q[2], q[3]], oc: q[4] > 1 || q[6] > 1 ? [q[4], q[5], q[6]] : null, x: null, xc: null }); }
+    const z = vv.oxAgora;
+    if (z && z.t > ft[ft.length - 1][0]) { k = 0; const xi = pos(z.t); if (xi != null) out.push({ i: Math.min(atual, Math.floor(xi + 0.5)), xi, o: null, oc: null, x: z.x, xc: z.c }); }
+    return out;
+  }
+  const posV = (q) => (q.xi == null ? q.i : q.xi);
+  // a leitura de uns 5 minutos antes da última (para as setas de subiu/caiu)
+  const antes5 = (l) => { if (!l.length) return null; const fim = posV(l[l.length - 1]) - 5; for (let i = l.length - 1; i >= 0; i--) if (posV(l[i]) <= fim) return l[i]; return null; };
   function seriesVivo(p, det, pr, n, atual, evs) {
-    const oxm = pr ? anotarOx(p, det, pr, atual) : {}, om = oddsMinDe(p) || {};
-    const fech = det && Array.isArray(det.fech) && det.fech[0] > 1 ? det.fech : null;
+    const oxm = pr ? anotarOx(p, det, pr, atual) : {}, om = oddsMinDe(p) || {}, tipo = odTipo();
+    const ocm = (p.vv && p.vv.oddsCMin) || {}, xcm = (p.vv && p.vv.oddsXCMin) || {};
+    const fechO = det && Array.isArray(det.fech) && det.fech[0] > 1 ? det.fech : null, fechC = det && Array.isArray(det.fechC) && det.fechC[0] > 1 ? det.fechC : null;
+    const fech = tipo === "co" ? fechC : fechO;
     const gols = (evs || []).filter((e) => e.k === "gol").map((e) => e.i);
     const vivo = [];
     if (pr) for (let i = 0; i <= atual && i < n; i++) {
       const sl = pr.slots[i], ch = sl.per + ":" + sl.b + ":" + sl.ad, o = om[ch], x = oxm[ch];
-      if ((o && o[0] > 1 && o[2] > 1) || (x && x.some((v) => v > 1))) vivo.push({ i, o: o && o[0] > 1 ? o : null, x: x || null, g: gols.filter((gi) => gi <= i).length });
+      if ((o && o[0] > 1 && o[2] > 1) || (x && x.some((v) => v > 1))) vivo.push({ i, o: o && o[0] > 1 ? o : null, x: x || null, oc: ocm[ch] || null, xc: xcm[ch] || null, g: gols.filter((gi) => gi <= i).length });
     }
-    const base = fech || ((vivo.find((q) => q.o) || {}).o) || null;
-    const fav = base && base[2] < base[0] ? 2 : 0;
+    if (vivo.length && p.vv.oddsQ) {
+      const rap = rapidasDe(p.vv, pr, atual), ft = p.vv.oddsFt || [], ultF = ft.length ? pr.idx[ft[ft.length - 1][1]] : null;
+      // depois da última foto do servidor, a leitura rápida é mais nova que a anotada do detalhe (que pode ter até 1 min)
+      if (rap.length && ultF != null) for (let i = vivo.length - 1; i >= 0 && vivo[i].i > ultF; i--) {
+        vivo[i].o = vivo[i].oc = null;
+        if (p.vv.oxAgora) vivo[i].x = vivo[i].xc = null;
+        if (!vivo[i].x) vivo.splice(i, 1);
+      }
+      for (const q of rap) { q.g = gols.filter((gi) => gi <= q.i).length; vivo.push(q); }
+      vivo.sort((a, b) => posV(a) - posV(b));
+    }
+    // o favorito sai sempre da oferecida (não muda ao trocar o tipo de odd)
+    const baseO = fechO || ((vivo.find((q) => q.o) || {}).o) || null, fav = baseO && baseO[2] < baseO[0] ? 2 : 0;
+    if (tipo === "co") vivo.forEach((q) => { q.o = q.oc; q.x = q.xc; });
+    const base = tipo === "co" ? fechC || ((vivo.find((q) => q.o) || {}).o) || null : baseO;
     const sel = estado.odSel[p.i];
     const k = ((sel === "ov" || sel === "lay") && vivo.length) || sel === 0 || sel === 1 || sel === 2 ? sel : fav;
-    const valor = (q) => (k === "ov" ? (q.x ? q.x[Math.min(6, q.g || 0)] : 0) : k === "lay" ? (q.x ? q.x[fav === 0 ? 7 : 8] : 0) : q.o ? q.o[k] : 0);
+    const pegaV = (o, x, g) => (k === "ov" ? (x ? x[Math.min(6, g || 0)] : 0) : k === "lay" ? (x ? x[fav === 0 ? 7 : 8] : 0) : o ? o[k] : 0);
+    const valor = (q) => pegaV(q.o, q.x, q.g), valorC = tipo === "duas" ? (q) => pegaV(q.oc, q.xc, q.g) : () => 0;
     const gAgora = gols.filter((gi) => gi <= atual).length;
-    return { vivo, fech, base, fav, k, valor, gAgora };
+    return { vivo, fech, fechC: tipo === "duas" ? fechC : null, base, fav, k, valor, valorC, tipo, gAgora };
   }
   // botões: Casa · Empate · Fora · Over limite · Lay do placar (com a odd de agora e a seta dos últimos 5 min)
   function botoesSerie(p, s) {
     const { vivo, base, fav, k, gAgora } = s;
     // com o jogo rolando e sem odd ao vivo do resultado, mostra "–" (a odd de antes do jogo pareceria a de agora)
-    const ultO = (vivo.filter((q) => q.o).pop() || {}).o || (vivo.length ? [] : base) || [], antO = (vivo.filter((q) => q.o).slice(-6)[0] || {}).o || base || [];
-    const comX = vivo.filter((q) => q.x), ultX = (comX[comX.length - 1] || {}), antX = comX.length > 5 ? comX[comX.length - 6] : null;
+    const ultO = (vivo.filter((q) => q.o).pop() || {}).o || (vivo.length ? [] : base) || [], antO = (antes5(vivo.filter((q) => q.o)) || vivo.find((q) => q.o) || {}).o || base || [];
+    const comX = vivo.filter((q) => q.x), ultX = (comX[comX.length - 1] || {}), antX = antes5(comX);
     const vX = (q, kk) => (!q || !q.x ? 0 : kk === "ov" ? q.x[Math.min(6, q.g || 0)] : q.x[fav === 0 ? 7 : 8]);
     const seta = (a, b) => (!(a > 1) || !(b > 1) ? "" : b < a * 0.97 ? '<i class="od-cai">▼</i>' : b > a * 1.03 ? '<i class="od-sobe">▲</i>' : "");
     const nomes = [nomeTime(p.h), "Empate", nomeTime(p.a)];
@@ -1135,20 +1192,22 @@
   }
   const nomeSerie = (p, s) => (s.k === "ov" ? `over limite (gols + 0,5), a favor` : s.k === "lay" ? `lay do ${s.fav === 0 ? "1x0" : "0x1"} (contra)` : `odd do ${[nomeTime(p.h), "empate", nomeTime(p.a)][s.k]}`);
   // monta os pontos do jogo (minuto a minuto) e, se pedido, junta o histórico de antes do jogo
-  function graficoOddsSep(p, det, pr, n, atual, evs) {
-    const ko = Date.parse(p.d), s = seriesVivo(p, det, pr, n, atual, evs), { vivo, fech, k, valor } = s;
+  function graficoOddsSep(p, det, pr, n, atual, evs, mini) {
+    const ko = Date.parse(p.d), s = seriesVivo(p, det, pr, n, atual, evs), { vivo, fech, fechC, k, valor, valorC, tipo } = s;
     const resK = typeof k === "number";
-    const pre = resK ? ((det && det.hist) || []).filter((x) => x[1] > 1 && x[3] > 1 && x[0] * 1000 < ko).map((x) => ({ t: x[0] * 1000, o: [x[1], x[2], x[3]] })) : [];
-    if (!vivo.length && !pre.length && !fech) return "";
-    const comJogo = vivo.length > 0, jan = comJogo ? estado.prOpc.oddsJan || "jogo" : "tudo";
+    const pre = resK ? ((det && det.hist) || []).filter((x) => x[1] > 1 && x[3] > 1 && x[0] * 1000 < ko)
+      .map((x) => ({ t: x[0] * 1000, o: tipo === "co" ? [x[4], x[5], x[6]] : [x[1], x[2], x[3]], c: tipo === "duas" ? x[4 + k] || 0 : 0 })).filter((x) => x.o[k] > 1) : [];
+    if (!vivo.length && !pre.length && !fech && !(tipo === "co" && det && det.fech)) return "";
+    if (mini && !vivo.length) return "";
+    const comJogo = vivo.length > 0, jan = mini ? "jogo" : comJogo ? estado.prOpc.oddsJan || "jogo" : "tudo";
     const minSlot = (i) => { const sl = pr.slots[i]; return sl.b + (sl.ad || 0) + (sl.per >= 2 ? 15 : 0); };
     const rotMin = (i) => { const sl = pr.slots[i]; return `${sl.b}${sl.ad ? "+" + sl.ad : ""}'`; };
-    const ponto = (x, q, lbl) => ({ x, o: { [k]: valor(q) }, lbl });
+    const ponto = (x, q, lbl) => ({ x, o: { [k]: valor(q) }, c: valorC(q), lbl }), cFech = fechC && resK ? fechC[k] : 0;
     let pts = [], marcas = [], eixoX = [], xFim = null;
     if (jan === "jogo") {
       const X = (i) => (i + 0.5) / n;
-      if (fech && resK) pts.push({ x: 0, o: { [k]: fech[k] }, lbl: "antes do jogo" });
-      vivo.forEach((q) => pts.push(ponto(X(q.i), q, rotMin(q.i))));
+      if (fech && resK) pts.push({ x: 0, o: { [k]: fech[k] }, c: cFech, lbl: "antes do jogo" });
+      vivo.forEach((q) => pts.push(ponto(X(posV(q)), q, rotMin(q.i))));
       xFim = X(atual);
       pr.slots.forEach((sl, i) => { if (!sl.ad && sl.b % 15 === 0 && (sl.per === 1 || sl.b > 45)) eixoX.push({ x: (i + 1) / n, txt: String(sl.b) }); });
       eixoX.unshift({ x: 0, txt: "0" });
@@ -1159,52 +1218,59 @@
       const t0 = pre.length ? pre[0].t : comJogo ? ko : ko - 3600e3, tAg = comJogo ? ko + minSlot(vivo[vivo.length - 1].i) * 60e3 : Math.max(Date.now(), pre.length ? pre[pre.length - 1].t : ko);
       const t1 = Math.max(tAg, t0 + 60e3), X = (t) => Math.min(1, Math.max(0, (t - t0) / (t1 - t0)));
       const rotT = (t) => { const iso = new Date(t).toISOString(); return dataCurta(iso) + " " + hora(iso); };
-      pre.forEach((q) => pts.push({ x: X(q.t), o: { [k]: q.o[k] }, lbl: rotT(q.t) }));
+      pre.forEach((q) => pts.push({ x: X(q.t), o: { [k]: q.o[k] }, c: q.c, lbl: rotT(q.t) }));
       if (comJogo) {
-        if (fech && resK) pts.push({ x: X(ko), o: { [k]: fech[k] }, lbl: "início" });
-        vivo.forEach((q) => pts.push(ponto(X(ko + minSlot(q.i) * 60e3), q, rotMin(q.i))));
+        if (fech && resK) pts.push({ x: X(ko), o: { [k]: fech[k] }, c: cFech, lbl: "início" });
+        vivo.forEach((q) => pts.push(ponto(X(ko + (minSlot(q.i) + posV(q) - q.i) * 60e3), q, rotMin(q.i))));
         marcas.push({ x: X(ko), cls: "ini", txt: "início", tit: "início do jogo" });
         (evs || []).filter((e) => e.k === "gol").forEach((e) => marcas.push({ x: X(ko + minSlot(e.i) * 60e3), cls: "gol " + (e.l === "h" ? "c" : "f"), txt: "⚽" }));
       }
       xFim = 1;
       eixoX = [{ x: 0, txt: rotT(t0) }, { x: 1, txt: comJogo ? "agora" : rotT(t1) }];
     }
-    const janBt = comJogo ? `<span class="odv-jan" role="group" aria-label="Período">${[["jogo", "Jogo"], ["tudo", "Desde a abertura"]].map(([v, r]) => `<button type="button" class="chip" data-odjan="${v}" aria-pressed="${jan === v}">${r}</button>`).join("")}</span>` : "";
+    const janBt = comJogo && !mini ? `<span class="odv-jan" role="group" aria-label="Período">${[["jogo", "Jogo"], ["tudo", "Desde a abertura"]].map(([v, r]) => `<button type="button" class="chip" data-odjan="${v}" aria-pressed="${jan === v}">${r}</button>`).join("")}</span>` : "";
     // com o jogo rolando e sem nenhuma odd ao vivo do resultado, a linha seria só a odd de antes do jogo esticada (reta): melhor avisar
     const semVivo = comJogo && jan === "jogo" && resK && !vivo.some((q) => q.o);
-    const graf = semVivo ? "" : svgOddsDegrau(pts, k, { marcas, eixoX, abriu: comJogo && fech && resK ? fech[k] : null, xFim, abriuEsq: jan === "tudo" });
+    const graf = semVivo ? "" : svgOddsDegrau(pts, k, { marcas, eixoX, abriu: comJogo && fech && resK ? fech[k] : null, xFim, abriuEsq: jan === "tudo", corresp: tipo === "co" });
+    const ultPt = (f) => { for (let i = pts.length - 1; i >= 0; i--) if (f(pts[i]) > 1) return f(pts[i]); return 0; };
+    const leg = graf && tipo === "duas" ? legendaDuas([ultPt((q) => q.o[k]), ultPt((q) => q.c)]) : "";
     const vazio = `<p class="sub odv-vazio">Ainda sem odds ${k === "ov" ? "de over" : k === "lay" ? "de placar exato" : "ao vivo do resultado"} neste jogo. O servidor guarda a cada minuto; com esta página aberta, o site também vai anotando.</p>`;
     const nota = k === "ov" ? "Over limite: a odd a favor do over da linha de agora (gols + 0,5); a cada gol a linha sobe e a odd dá um salto. "
       : k === "lay" ? `Lay do ${s.fav === 0 ? "1x0" : "0x1"}: o preço contra na bolsa (quanto menor, menor o risco). ` : "";
-    return `<div class="odv" data-jogo="${h(String(p.i))}"><div class="odv-cab"><span class="odv-sel" role="group" aria-label="Qual odd">${botoesSerie(p, s)}</span>${janBt}</div>
-      ${graf || vazio}
-      <p class="sub odv-nota">${nota}Bolsa (Ticklay)${jan === "jogo" ? ", minuto a minuto" : ""}. A linha tracejada é a odd de agora${comJogo && fech && resK ? "; a pontilhada, a última antes do jogo" : ""}.</p></div>`;
+    return `<div class="odv tam-${odTam()}${mini ? " odv-mini" : ""}" data-jogo="${h(String(p.i))}"><div class="odv-cab"><span class="odv-sel" role="group" aria-label="Qual odd">${botoesSerie(p, s)}</span><span class="odv-dir">${janBt}${botoesOdTipo()}${botoesOdTam()}</span></div>
+      ${leg}${graf || (tipo === "co" ? '<p class="sub odv-vazio">Ainda sem odd correspondida para mostrar aqui. O servidor guarda uma por minuto; os jogos de antes desta novidade não têm.</p>' : vazio)}
+      ${mini ? "" : `<p class="sub odv-nota">${nota}${tipo === "of" ? "" : "Correspondida: a última odd em que uma aposta foi casada; se ninguém negocia, ela fica parada (depois de um gol pode estar velha). "}Bolsa (Ticklay)${jan === "jogo" ? (p.vv && p.vv.oddsQ ? ", lida a cada 10 a 30 segundos" : ", minuto a minuto") : ""}. A linha tracejada é a odd de agora${comJogo && fech && resK ? "; a pontilhada, a última antes do jogo" : ""}.</p>`}</div>`;
   }
   // modo "Unir": a mesma odd em degraus (não a chance) por cima do gráfico de pressão, com a escala de odds ao lado.
   // Odd caindo = o time ficando mais favorito (no gol do Olympiacos a linha dele desce, igual na bolsa)
   function oddsUnidas(p, det, pr, n, L, H, atual, evs) {
-    const s = seriesVivo(p, det, pr, n, atual, evs), { vivo, fech, k, valor } = s;
+    const s = seriesVivo(p, det, pr, n, atual, evs), { vivo, fech, fechC, k, valor, valorC, tipo } = s;
     if (!vivo.length) return null;
     const X = (i) => i * L + L / 2;
     const rotMin = (i) => { const sl = pr.slots[i]; return `${sl.b}${sl.ad ? "+" + sl.ad : ""}'`; };
-    const cab = `<div class="odv-cab pu-cab"><span class="odv-sel" role="group" aria-label="Qual odd">${botoesSerie(p, s)}</span><span class="sub">linha amarela: ${h(nomeSerie(p, s))}</span></div>`;
-    const pts = (fech && typeof k === "number" ? [{ x: 0, v: fech[k], lbl: "antes do jogo" }] : []).concat(vivo.map((q) => ({ x: X(q.i), v: valor(q), lbl: rotMin(q.i) }))).filter((q) => q.v > 1);
+    const cab = `<div class="odv-cab pu-cab"><span class="odv-sel" role="group" aria-label="Qual odd">${botoesSerie(p, s)}</span>${botoesOdTipo()}<span class="sub">linha ${tipo === "co" ? "clara" : "amarela"}: ${h(nomeSerie(p, s))}${tipo === "co" ? " (correspondida)" : tipo === "duas" ? "; clara: a correspondida" : ""}</span></div>`;
+    const pts = (fech && typeof k === "number" ? [{ x: 0, v: fech[k], c: fechC ? fechC[k] : 0, lbl: "antes do jogo" }] : []).concat(vivo.map((q) => ({ x: X(posV(q)), v: valor(q), c: valorC(q), lbl: rotMin(q.i) }))).filter((q) => q.v > 1);
     if (!pts.length) return { svg: "", rot: "", cab, mira: "" };
-    let lo = Math.min(...pts.map((q) => q.v)), hi = Math.max(...pts.map((q) => q.v));
+    const todasV = pts.flatMap((q) => [q.v, q.c]).filter((v) => v > 1);
+    let lo = Math.min(...todasV), hi = Math.max(...todasV);
     lo = Math.max(1.01, lo / 1.04); hi *= 1.04;
     if (hi / lo < 1.25) { const m = Math.sqrt(hi * lo); lo = Math.max(1.01, m / 1.118); hi = m * 1.118; }
     const L0 = Math.log(lo), L1 = Math.log(hi), pad = 4, Y = (v) => pad + (1 - (Math.log(v) - L0) / (L1 - L0)) * (H - 2 * pad);
     let d = "";
     pts.forEach((q, j) => { d += j === 0 ? `M${q.x.toFixed(1)},${Y(q.v).toFixed(1)}` : `H${q.x.toFixed(1)}V${Y(q.v).toFixed(1)}`; });
-    d += `H${X(atual).toFixed(1)}`;
+    const xF = Math.max(X(atual), pts[pts.length - 1].x);
+    d += `H${xF.toFixed(1)}`;
+    let d2 = "";
+    pts.filter((q) => q.c > 1).forEach((q, j) => { d2 += j === 0 ? `M${q.x.toFixed(1)},${Y(q.c).toFixed(1)}` : `H${q.x.toFixed(1)}V${Y(q.c).toFixed(1)}`; });
+    if (d2) d2 += `H${xF.toFixed(1)}`;
     const agora = pts[pts.length - 1].v, yA = Y(agora).toFixed(1), W = n * L;
     let ticks = OD_TICKS.filter((t) => t >= lo && t <= hi);
     if (ticks.length > 5) { const passo = Math.ceil(ticks.length / 4); ticks = ticks.filter((_, i) => i % passo === 0); }
     const topo = (v) => `calc(var(--zona, 22px) + ${(Y(v) / H).toFixed(4)} * (100% - 2 * var(--zona, 22px)))`;
     const rot = ticks.map((t) => `<span class="pu-y" style="top:${topo(t)}">${fNum(t, t >= 10 ? 1 : 2)}</span>`).join("")
       + `<span class="pu-atual" style="top:${topo(agora)}">ODD ${fNum(agora, 2)}</span>`;
-    const svg = `<line x1="0" x2="${W}" y1="${yA}" y2="${yA}" class="p-odd-atual"/><path d="${d}" class="p-odd-fundo"/><path d="${d}" class="p-odd-deg"/>`;
-    const mira = { lo, hi, pf: pad / H, pb: pad / H, xf: X(atual) / W, p: pts.map((q) => [Number((q.x / W).toFixed(4)), q.v, q.lbl]) };
+    const svg = `<line x1="0" x2="${W}" y1="${yA}" y2="${yA}" class="p-odd-atual"/><path d="${d}" class="p-odd-fundo"/><path d="${d}" class="p-odd-deg${tipo === "co" ? " corresp" : ""}"/>${d2 ? `<path d="${d2}" class="p-odd-deg corresp"/>` : ""}`;
+    const mira = { lo, hi, pf: pad / H, pb: pad / H, xf: xF / W, p: pts.map((q) => [Number((q.x / W).toFixed(4)), q.v, q.lbl, q.c > 1 ? q.c : 0]) };
     return { svg, rot, cab, mira: ` data-odh="${h(JSON.stringify(mira))}"` };
   }
   // ---------- mira: passando o mouse (ou o dedo) no gráfico das odds, uma linha segue o cursor e mostra a odd daquele momento
@@ -1230,7 +1296,7 @@
     const v = pega("odh-v"), hz = pega("odh-h"), tip = pega("odh-tip");
     v.style.cssText = `left:${x}px;top:${rs.top - rc.top}px;height:${rs.height}px`;
     hz.style.cssText = `top:${y}px;left:${rs.left - rc.left}px;width:${rs.width}px`;
-    tip.textContent = `${fNum(q[1], q[1] >= 100 ? 0 : 2)}${q[2] ? " · " + q[2] : ""}`;
+    tip.textContent = `${fNum(q[1], q[1] >= 100 ? 0 : 2)}${q[3] ? " · corresp. " + fNum(q[3], q[3] >= 100 ? 0 : 2) : ""}${q[2] ? " · " + q[2] : ""}`;
     const tw = tip.offsetWidth || 80;
     tip.style.cssText = `left:${Math.min(Math.max(0, x - tw / 2), rc.width - tw)}px;top:${Math.max(0, y - 24)}px`;
   }
@@ -1242,8 +1308,10 @@
     cancelAnimationFrame(miraRaf); miraRaf = requestAnimationFrame(() => moverMira(cont, ev));
   }, { passive: true });
   document.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest("[data-odsel], [data-odjan], [data-prodds]");
+    const t = e.target.closest && e.target.closest("[data-odsel], [data-odjan], [data-prodds], [data-odtam], [data-odtipo]");
     if (!t) return;
+    if (t.dataset.odtipo) { estado.prOpc.oddsTipo = t.dataset.odtipo; guardar("pr_opc", estado.prOpc); aoVivoAtualizado(); return; }
+    if (t.dataset.odtam) { estado.prOpc.oddsTam = t.dataset.odtam; guardar("pr_opc", estado.prOpc); aoVivoAtualizado(); return; }
     if (t.dataset.odsel != null) { const c = t.closest("[data-jogo]"); if (c) { const v = t.dataset.odsel; estado.odSel[c.dataset.jogo] = /^\d$/.test(v) ? Number(v) : v; } }
     else if (t.dataset.odjan) { estado.prOpc.oddsJan = t.dataset.odjan; guardar("pr_opc", estado.prOpc); }
     else if (t.dataset.prodds) { estado.prOpc.oddsModo = t.dataset.prodds; guardar("pr_opc", estado.prOpc); }
@@ -1441,7 +1509,9 @@
     if (ultimoSlot.ad) eixo += `<span class="acr" style="left:100%">+${ultimoSlot.ad}</span>`;
 
     const od = null; // a linha de chance saiu: no modo "Unir" vai a odd em degraus (oddsUnidas)
-    const odU = (!compacto || noGraf) && odModo() === "unir" ? oddsUnidas(p, code ? oddsBolsaDo(code, p) : null, pr, n, L, H, atual, evs) : null;
+    // no painel ao vivo (cards) as odds vêm do que o servidor guardou minuto a minuto: não busca a bolsa de cada jogo (pesaria)
+    const detCard = compacto === true && code ? oddsBolsaCache(code, p) : null;
+    const odU = (!compacto || noGraf || compacto === true) && odModo() === "unir" ? oddsUnidas(p, compacto === true ? detCard : code ? oddsBolsaDo(code, p) : null, pr, n, L, H, atual, evs) : null;
     const conta = (l, ks) => evs.filter((x) => x.l === l && ks.includes(x.k)).length;
     const resumo = (l) => `${conta(l, ["gol", "alvo", "trave"])} no gol/trave · ${conta(l, ["fora", "bloq"])} fora/bloq.`;
     const svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${faixa}
@@ -1451,11 +1521,14 @@
       const comOdds = noGraf && p.vv && (p.vv.oddsMin || code);
       const modos = comOdds ? `<div class="gsb-odds"><span class="sub">Odds</span><span class="od-modo" role="group" aria-label="Gráfico das odds">${[["sep", "Separado"], ["unir", "Unir"], ["nao", "Esconder"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}</span></div>` : "";
       const sep = comOdds && odModo() === "sep" ? graficoOddsSep(p, code ? oddsBolsaDo(code, p) : null, pr, n, atual, evs) : "";
-      return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}${odU ? odU.rot : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
+      return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}${sep ? ` com-sep g-${odTam()}` : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}${odU ? odU.rot : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
         <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p>${modos}${sep}</div>`;
     }
     if (compacto) {
-      return `<div class="pressao-avisos">${blocoAlerta(p, true)}</div><div class="pressao pressao-mini"><div class="pressao-area" ${estiloArea}>${svg}${marcasHtml}${marcasAv}</div>${blocoPressao5(p, true)}</div>`;
+      const comOdds = code && p.vv && p.vv.oddsMin;
+      const modos = comOdds ? `<div class="gsb-odds pv-odds-modo"><span class="sub">Odds</span><span class="od-modo" role="group" aria-label="Gráfico das odds">${[["sep", "Separado"], ["unir", "Unir"], ["nao", "Esconder"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}</span></div>` : "";
+      const sep = comOdds && odModo() === "sep" ? graficoOddsSep(p, detCard, pr, n, atual, evs, true) : "";
+      return `<div class="pressao-avisos">${blocoAlerta(p, true)}</div><div class="pressao pressao-mini${odU ? " pv-com-odds" : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${marcasAv}${odU ? odU.rot : ""}</div>${blocoPressao5(p, true)}${modos}${sep}</div>`;
     }
     const simb = TIPOS_MARCA.filter(([k]) => opc[k] && k !== "esc" && k !== "aviso").map(([k]) => {
       const ex = k === "cartao" ? '<i class="mk-ex mk-amarelo"></i><i class="mk-ex mk-vermelho"></i>' : `<i class="mk-ex mk-${k}">${iconeMarca(k)}</i>`;
@@ -2267,7 +2340,7 @@
   const botaoGraf = (code, p, cls = "") => `<button type="button" class="botao-janela ${cls}" data-grafjanela="${h(code)}/${h(p.i)}" title="Abrir só o gráfico de pressão numa janela pequena (tamanho fixo)" aria-label="Abrir só o gráfico de pressão numa janela">${GRAF_SVG}${cls.includes("so-icone") ? "" : "Só o gráfico"}</button>`;
   function abrirGrafico(rota) {
     const url = location.pathname + "?janela=1&graf=1#jogo/" + rota;
-    const w = window.open(url, "sbg_" + rota.replace(/\W/g, "_"), "popup=yes,width=480,height=230");
+    const w = window.open(url, "sbg_" + rota.replace(/\W/g, "_"), odModo() === "sep" ? "popup=yes,width=600,height=440" : "popup=yes,width=480,height=230");
     if (!w) location.href = url;
   }
   function abrirRadar(rota) {
@@ -2463,7 +2536,7 @@
       return `<article class="painel painel-vivo-card" role="link" tabindex="0" data-ir="jogo/${x.code}/${p.i}">
         <div class="pv-topo">${seloComp(x.code)}<span class="sub">${h(nomeComp(x.code))}</span>${fav ? `<i class="fav-time">${estrelaJogoSvg(chaveFav(x.code, p), 12)}</i>` : ""}${mp.g}<span class="pv-min">${p.s === "PAUSED" ? '<span class="vivo">Intervalo</span>' : v.min ? `<span class="vivo-min">${h(v.min)}</span>` : '<span class="vivo">Ao vivo</span>'}</span>${modoPv === "lista" ? botaoFix(x) : ""}${botaoRadar(x.code, p, "so-icone")}${botaoJanela(x.code, p, "so-icone")}</div>
         <div class="pv-placar"><span class="pv-time c">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${marcaVermelho(p, "h")}${mp.h}</span><span class="pv-gols">${p.fh ?? "–"}<i>x</i>${p.fa ?? "–"}</span><span class="pv-time f">${mp.a}${marcaVermelho(p, "a")}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span></div>
-        ${graficoPressao(p, true) || (temAoVivo(p) ? '<p class="sub pv-carregando">Carregando lances…</p>' : '<p class="sub pv-carregando">Sem dados ao vivo para este jogo.</p>')}
+        ${graficoPressao(p, true, x.code) || (temAoVivo(p) ? '<p class="sub pv-carregando">Carregando lances…</p>' : '<p class="sub pv-carregando">Sem dados ao vivo para este jogo.</p>')}
         ${est}${radarLances(p)}${ultimos ? `<ul class="pv-ev">${ultimos}</ul>` : ""}
       </article>`;
     };
@@ -3534,6 +3607,8 @@
   // ---------- odds da bolsa (Ticklay) no pré-jogo: o servidor acha o jogo pelos nomes e pelo horário
   //   /odds?d=&h=&a= -> { ok, ev: { n, ini }, em, mo: { h, d, a }, cs: { "1-0", "0-1", "0-0" }, ou: { o, u } }, cada um [a favor, contra]
   const ODB = new Map();
+  // só o que já foi buscado (sem ir à bolsa de novo)
+  const oddsBolsaCache = (code, p) => { const c = ODB.get(code + ":" + p.i); return c ? c.d : null; };
   function oddsBolsaDo(code, p) {
     if (!PUSH_BASE() || !p || !p.h || !p.a || !p.d || encerrada(p)) return null;
     const k = code + ":" + p.i, c = ODB.get(k), ttl = aoVivo(p) ? 30e3 : 3 * 60e3;
@@ -6455,6 +6530,8 @@
 
   // ------------------------------------------------------------ eventos
   app.addEventListener("click", (ev) => {
+    // botões e gráfico das odds dentro do card do painel ao vivo: não abrem o jogo (o card inteiro é um link)
+    if (ev.target.closest(".painel-vivo-card [data-odsel], .painel-vivo-card [data-prodds], .painel-vivo-card [data-odtam], .painel-vivo-card [data-odtipo], .painel-vivo-card .odv-plot, .painel-vivo-card .pressao-area.com-odds")) return;
     const alvo = ev.target.closest("[data-tempo],#abrir-filtros,[data-fquem],#l-add,[data-lremover],[data-lsalvo],[data-lapagar],#l-salvar,#l-limpar,[data-rkordem],[data-rkn],[data-rkfiltro],[data-favtime],[data-favliga],[data-subclass],[data-fav],[data-favgrupo],[data-favgerir],[data-ir],[data-dia],[data-passo],[data-recolher],[data-ultimos],[data-recorte],[data-abajogo],[data-voltar],#ocultar,#so-fav,#recolher,[data-tabela],[data-fcomp],[data-remover],[data-preset],[data-salvo],[data-apagar],#f-add,#f-rodar,#f-salvar");
     if (!alvo) return;
     const ds = alvo.dataset;
@@ -6689,16 +6766,15 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-29-1",
+    v: "2026-12-29-2",
     titulo: "O que mudou no ScanBall",
     itens: [
       ["👕", "Números do jogador na escalação", "toque no jogador no campinho e abre um cartão com os números dele na temporada: jogos, minutos, titularidade, gols, assistências, chutes, cartões e jogos por competição (goleiro: defesas e gols sofridos)."],
       ["🔢", "Você escolhe o número do campinho", "em \"Embaixo do jogador\", escolha o que aparece debaixo de cada um: gols e assistências, gols, assistências, jogos, minutos, titular nas últimas partidas, chutes no gol ou cartões. O site guarda a escolha."],
-      ["📈", "Gráfico das odds no estilo da bolsa", "no ao vivo, a odd em degraus com a escala ao lado, a odd de agora tracejada e a última antes do jogo pontilhada. Escolha Casa, Empate ou Fora, veja só o jogo ou desde a abertura, e use Separado, Unir ao gráfico (por cima da pressão) ou Esconder. Também na aba Odds, antes do jogo."],
-      ["🎯", "Mira no gráfico", "passe o mouse (ou o dedo) no gráfico das odds: uma linha segue o cursor e mostra a odd e o minuto daquele momento."],
-      ["⏰", "Over limite e lay no gráfico", "além do resultado, o gráfico mostra a odd do over da linha de agora (gols + 0,5) e o lay do 1x0/0x1 do favorito, minuto a minuto."],
-      ["🟥", "Leitura da odd com cartão vermelho", "quando há expulsão, a leitura avisa que a odd mudou pelo vermelho, e não por um time amassar."],
-      ["👆", "Faixas que não voltam mais", "as faixas que rolam para o lado (métodos, abas, dias, filtros) não voltam mais para o começo quando o ao vivo atualiza no meio do arrasto."],
+      ["🤝", "Odd correspondida", "no gráfico das odds, escolha Oferecida, Correspondida (a última odd em que uma aposta foi casada) ou As duas. Vale para os jogos que começaram depois desta novidade."],
+      ["📺", "Odds no painel ao vivo", "cada jogo do painel Ao vivo agora tem o gráfico das odds: separado, unido à pressão ou escondido."],
+      ["⏱️", "Odds mais rápidas", "com o jogo rolando, as odds do resultado são lidas a cada 10 segundos (antes, 1 vez por minuto)."],
+      ["↕️", "Tamanho do gráfico das odds", "escolha P, M ou G. Na janela só do gráfico, a pressão e as odds dividem melhor o espaço, sem cortar."],
     ],
   };
   function mostrarNovidades(forcar) {
@@ -6819,7 +6895,7 @@
     const t = ler("tema", null); if (t) document.documentElement.dataset.tema = t;
     render();
   }
-  window.App = { _avisos: (p) => avisosDoJogo(p), _toast: (n) => toast(n), dados: DADOS, jogoAberto, abaAberta: () => (jogoAberto() ? estado.abaVista : null), recarregarPreferencias, render: () => render(), aoVivoAtualizado };
+  window.App = { querOdds: () => odModo() !== "nao" && !!document.querySelector(".pressao"), _avisos: (p) => avisosDoJogo(p), _toast: (n) => toast(n), dados: DADOS, jogoAberto, abaAberta: () => (jogoAberto() ? estado.abaVista : null), recarregarPreferencias, render: () => render(), aoVivoAtualizado };
   function jogoAberto() {
     if (estado.sel) return { code: estado.sel.code, id: estado.sel.id };
     const m = location.hash.match(/^#jogo\/([^/]+)\/([^/]+)/);

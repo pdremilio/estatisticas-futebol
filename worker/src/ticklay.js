@@ -138,7 +138,7 @@ export function casarJogo(lista, ko, nh, na) {
 }
 
 export class Bolsa {
-  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.vivoX = new Map(); this.det = new Map(); this.am = new Map(); this.nv = 0; this.exEm = 0; }
+  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.vivoX = new Map(); this.det = new Map(); this.am = new Map(); this.nv = 0; this.exEm = 0; this.ordem = []; this.nossos = new Set(); }
   async carregar() {
     if (this.ind) return;
     const v = (await this.st.get("tk:ind")) || {};
@@ -155,24 +155,36 @@ export class Bolsa {
     if (l.length > 60) l.shift();
     this.am.set(id, l);
   }
-  // over de cada linha e placar exato dos jogos rolando (resposta maior: no máximo a cada 30 s)
-  async lerExtras(nv) {
+  // over de cada linha e placar exato dos jogos rolando (resposta maior: no máximo a cada 30 s). A lista vem em blocos de
+  // 40, por horário de início: só os blocos onde há jogo nosso (com muitos jogos rolando, os que começaram por último
+  // ficavam de fora). Devolve quantos pedidos fez
+  async lerExtras() {
     this.exEm = Date.now();
-    const j = await tkJSON(`${TK_API}/events?offset=0&perPage=${Math.min(40, nv)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=${MERC_VIVO}&marketsLimit=10&priceDepth=1`);
-    if (j && Array.isArray(j.events)) for (const ev of j.events) { if (!ev.inRunningFlag) continue; const x = extrasVivo(ev); if (x) this.vivoX.set(ev.id, { em: Date.now(), x: x.x, c: x.c }); }
+    const pos = this.ordem.map((id, k) => (this.nossos.has(id) ? k : -1)).filter((k) => k >= 0);
+    const blocos = [...new Set((pos.length ? pos : this.ordem.map((_, k) => k)).map((k) => Math.floor(k / 40)))].slice(0, 4);
+    await Promise.all(blocos.map(async (b) => {
+      const off = Math.max(0, b * 40 - 2); // 2 de folga: a lista anda quando um jogo acaba
+      const j = await tkJSON(`${TK_API}/events?offset=${off}&perPage=${Math.min(44, this.nv + 2 - off)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=${MERC_VIVO}&marketsLimit=10&priceDepth=1`);
+      if (j && Array.isArray(j.events)) for (const ev of j.events) { if (!ev.inRunningFlag) continue; const x = extrasVivo(ev); if (x) this.vivoX.set(ev.id, { em: Date.now(), x: x.x, c: x.c }); }
+    }));
+    return blocos.length;
   }
   // leitura rápida: só os jogos rolando, só o resultado. Devolve false se a bolsa não respondeu (quem chama espera mais)
   async rapido() {
     if (!this.nv) return true;
-    const j = await tkJSON(`${TK_API}/events?offset=0&perPage=${Math.min(60, this.nv + 3)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=MATCH_ODDS&marketsLimit=5&priceDepth=1`, 5000);
-    if (!j || !Array.isArray(j.events)) return false;
-    const agora = Date.now();
-    for (const ev of j.events) {
-      const res = ev.inRunningFlag && !ignorar(ev) ? resultado(ev) : null;
-      if (res) { this.vivo.set(ev.id, { em: agora, res }); this.anotar(ev.id, res, agora); }
+    let ok = false;
+    for (let off = 0; off < Math.min(200, this.nv + 3); off += 100) {
+      const j = await tkJSON(`${TK_API}/events?offset=${off}&perPage=${Math.min(100, this.nv + 3 - off)}&sortBy=start&sortDirection=asc&sportIds=1&marketTypes=MATCH_ODDS&marketsLimit=5&priceDepth=1`, 5000);
+      if (!j || !Array.isArray(j.events)) break;
+      ok = true;
+      const agora = Date.now();
+      for (const ev of j.events) {
+        const res = ev.inRunningFlag && !ignorar(ev) ? resultado(ev) : null;
+        if (res) { this.vivo.set(ev.id, { em: agora, res }); this.anotar(ev.id, res, agora); }
+      }
     }
-    if (this.nv <= 20 && agora - this.exEm >= 28e3) await this.lerExtras(this.nv);
-    return true;
+    if (ok && this.nv <= 20 && Date.now() - this.exEm >= 28e3) await this.lerExtras();
+    return ok;
   }
   // uma página da lista -> grava odds e histórico dos jogos dela; devolve os eventos lidos
   async lerPagina(off, soPerto) {
@@ -230,9 +242,18 @@ export class Bolsa {
         pedidos++;
         if (evs) { this.okEm = agora; this.erro = ""; if (perto) this.pertoEm = agora; } else this.erro = "a 1ª página do Ticklay não respondeu";
         // jogos rolando vêm primeiro na lista: a mesma ordem, só com o over e o placar exato deles
-        const nv = temVivo && evs ? evs.filter((e) => e.inRunningFlag).length : 0;
-        if (evs) this.nv = nv;
-        if (nv) { await this.lerExtras(nv); pedidos++; }
+        if (evs) {
+          this.ordem = temVivo ? evs.map((e) => (e.inRunningFlag ? e.id : null)) : [];
+          // página inteira de jogos rolando (dia cheio): os que começaram agora estão na próxima
+          if (temVivo && evs.length === 100 && this.ordem.every(Boolean)) {
+            const mais = await this.lerPagina(100, true);
+            pedidos++;
+            if (mais) this.ordem = this.ordem.concat(mais.map((e) => (e.inRunningFlag ? e.id : null)));
+          }
+          this.nv = this.ordem.reduce((m, id, k) => (id ? k + 1 : m), 0); // até a posição do último jogo rolando
+          this.ordem.length = this.nv;
+          if (this.nv) pedidos += await this.lerExtras();
+        }
         mudou = true;
       }
     }

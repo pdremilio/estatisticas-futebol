@@ -454,7 +454,7 @@ export class Coletor365 {
     // odds da bolsa (Ticklay): lista a cada 2 h, 1ª página na última hora antes dos jogos e a cada minuto com jogo rolando
     if (!this.em) { const v = await this.state.storage.get("vivos"); if (v) { this.vivos = v.ids || []; this.pend = v.pend || []; this.em = v.em || 0; } }
     let tkPed = 0;
-    try { tkPed = await this.bolsa.passo((this.vivos || []).length > 0); } catch (e) { tkPed = 1; }
+    try { this.bolsa.nossos = new Set(this.par.values()); tkPed = await this.bolsa.passo((this.vivos || []).length > 0); } catch (e) { tkPed = 1; }
     // só os jogos rolando (lista completa, sem o teto de 100 jogos da "games/current", que nos dias cheios
     // deixava jogos ao vivo das nossas ligas de fora)
     const lista = await json365(`games/allscores/?${Q365}&sports=1&onlyLiveGames=true`);

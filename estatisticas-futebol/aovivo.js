@@ -1020,6 +1020,22 @@
       if (sl) ox[chaveSlot(sl)] = f.ox.map(Number);
     }
     if (Object.keys(ox).length && JSON.stringify(ox) !== JSON.stringify(vv.oddsXMin || null)) { vv.oddsXMin = ox; mudou = true; }
+    // leituras rápidas das odds (a cada 10 a 30 s) e a hora de cada foto, para encaixar uma na outra
+    const ft = [];
+    for (const ch in j.m) { if (!(j.m[ch].t > 0)) continue; const [pe, disp] = ch.split("|"), sl = slotDe(disp, Number(pe)); if (sl) ft.push([j.m[ch].t, chaveSlot(sl)]); }
+    if (ft.length) vv.oddsFt = ft.sort((x, y) => x[0] - y[0]);
+    if (juntarRapidas(vv, j.q)) mudou = true;
+    // a última odd correspondida (aposta casada) de cada um, minuto a minuto: "oc" = resultado, "oxc" = over de cada linha e lay
+    for (const [de, para, tam] of [["oc", "oddsCMin", 3], ["oxc", "oddsXCMin", 9]]) {
+      const m = Object.assign({}, vv[para] || {});
+      for (const ch in j.m) {
+        const f = j.m[ch];
+        if (!Array.isArray(f[de]) || f[de].length !== tam) continue;
+        const [pe, disp] = ch.split("|"), sl = slotDe(disp, Number(pe));
+        if (sl) m[chaveSlot(sl)] = f[de].map(Number);
+      }
+      if (Object.keys(m).length && JSON.stringify(m) !== JSON.stringify(vv[para] || null)) { vv[para] = m; mudou = true; }
+    }
     if (mudou) vv.h365 = { n: Object.keys(j.m).length, em: Date.now() };
     if (lancesDo365(p, j)) mudou = true;
     return mudou;
@@ -1104,6 +1120,29 @@
     vv.pas = vv.pas || { h: {}, a: {}, ult: null };
     return aplicarHist365(p, j);
   }
+  function juntarRapidas(vv, q) {
+    if (!Array.isArray(q) || !q.length) return false;
+    const tem = vv.oddsQ || [], vistas = new Set(tem.map((x) => x[0])), novas = q.filter((x) => Array.isArray(x) && x.length === 7 && !vistas.has(x[0]));
+    if (!novas.length) return false;
+    vv.oddsQ = tem.concat(novas).sort((x, y) => x[0] - y[0]).slice(-900);
+    return true;
+  }
+  // odds de agora de todos os jogos rolando, num pedido só, a cada 10 s; só com um gráfico de odds na tela
+  setInterval(async () => {
+    if (!WORKER5D || document.hidden || !(window.App && window.App.querOdds && window.App.querOdds())) return;
+    const ab = jogoAberto(), lista = (ab ? [ab] : painelAberto() ? jogosRolando() : []).filter((p) => p.vv && p.vv.id365 && p.vv.st === "in");
+    if (!lista.length) return;
+    const j = await buscarJSON(`${WORKER5D}/odds?vivo=1`).catch(() => null);
+    if (!j || !j.j) return;
+    let mudou = false;
+    for (const p of lista) {
+      const x = j.j[p.vv.id365];
+      if (!x) continue;
+      if (juntarRapidas(p.vv, x.q)) mudou = true;
+      if (x.t && (!p.vv.oxAgora || x.t > p.vv.oxAgora.t)) { p.vv.oxAgora = { t: x.t, x: x.x, c: x.c }; mudou = true; }
+    }
+    if (mudou) pedirRedesenho();
+  }, 10e3);
   // painel "Ao vivo": as fotos de todos os jogos rolando num pedido só (1 vez por minuto)
   let h365VivosEm = 0;
   async function historico365Vivos(lista) {

@@ -6766,16 +6766,15 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-29-1",
+    v: "2026-12-29-2",
     titulo: "O que mudou no ScanBall",
     itens: [
       ["👕", "Números do jogador na escalação", "toque no jogador no campinho e abre um cartão com os números dele na temporada: jogos, minutos, titularidade, gols, assistências, chutes, cartões e jogos por competição (goleiro: defesas e gols sofridos)."],
       ["🔢", "Você escolhe o número do campinho", "em \"Embaixo do jogador\", escolha o que aparece debaixo de cada um: gols e assistências, gols, assistências, jogos, minutos, titular nas últimas partidas, chutes no gol ou cartões. O site guarda a escolha."],
-      ["📈", "Gráfico das odds no estilo da bolsa", "no ao vivo, a odd em degraus com a escala ao lado, a odd de agora tracejada e a última antes do jogo pontilhada. Escolha Casa, Empate ou Fora, veja só o jogo ou desde a abertura, e use Separado, Unir ao gráfico (por cima da pressão) ou Esconder. Também na aba Odds, antes do jogo."],
-      ["🎯", "Mira no gráfico", "passe o mouse (ou o dedo) no gráfico das odds: uma linha segue o cursor e mostra a odd e o minuto daquele momento."],
-      ["⏰", "Over limite e lay no gráfico", "além do resultado, o gráfico mostra a odd do over da linha de agora (gols + 0,5) e o lay do 1x0/0x1 do favorito, minuto a minuto."],
-      ["🟥", "Leitura da odd com cartão vermelho", "quando há expulsão, a leitura avisa que a odd mudou pelo vermelho, e não por um time amassar."],
-      ["👆", "Faixas que não voltam mais", "as faixas que rolam para o lado (métodos, abas, dias, filtros) não voltam mais para o começo quando o ao vivo atualiza no meio do arrasto."],
+      ["🤝", "Odd correspondida", "no gráfico das odds, escolha Oferecida, Correspondida (a última odd em que uma aposta foi casada) ou As duas. Vale para os jogos que começaram depois desta novidade."],
+      ["📺", "Odds no painel ao vivo", "cada jogo do painel Ao vivo agora tem o gráfico das odds: separado, unido à pressão ou escondido."],
+      ["⏱️", "Odds mais rápidas", "com o jogo rolando, as odds do resultado são lidas a cada 10 segundos (antes, 1 vez por minuto)."],
+      ["↕️", "Tamanho do gráfico das odds", "escolha P, M ou G. Na janela só do gráfico, a pressão e as odds dividem melhor o espaço, sem cortar."],
     ],
   };
   function mostrarNovidades(forcar) {
