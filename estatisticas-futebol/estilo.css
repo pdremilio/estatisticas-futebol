@@ -141,7 +141,6 @@ table.dados tbody tr.clicavel:hover { background: var(--superficie-2); }
 
 /* ---------------------------------------------------------------- jogos */
 
-
 .dias { display: flex; gap: 4px; overflow-x: auto; padding: 0 12px 10px; scrollbar-width: none; }
 .dias::-webkit-scrollbar { display: none; }
 .dia { flex: none; border: 1px solid var(--linha); background: var(--superficie); border-radius: var(--raio-p); padding: 4px 9px; text-align: center; cursor: pointer; min-width: 52px; }
@@ -150,17 +149,6 @@ table.dados tbody tr.clicavel:hover { background: var(--superficie-2); }
 .dia[aria-pressed="true"] { border-color: var(--tinta); box-shadow: inset 0 -3px 0 var(--cartao); }
 .dia[aria-pressed="true"] small { color: var(--tinta-2); }
 
-
-
-
-
-
-
-
-
-
-
-
 /* barra 1X2 */
 .barra3 { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: var(--superficie-2); gap: 2px; }
 .barra3 span:nth-child(1) { background: var(--casa); }
@@ -168,11 +156,6 @@ table.dados tbody tr.clicavel:hover { background: var(--superficie-2); }
 .barra3 span:nth-child(3) { background: var(--fora); }
 
 /* detalhe do jogo */
-
-
-
-
-
 
 .placar-num { font-family: var(--fonte-titulo); font-size: 52px; font-weight: 700; line-height: 1; letter-spacing: .02em; }
 .placar-num .sep { color: var(--tinta-3); font-weight: 500; margin: 0 6px; }
@@ -263,9 +246,6 @@ table.dados tbody tr.clicavel:hover { background: var(--superficie-2); }
 /* ---------------------------------------------------------------- responsivo */
 @media (max-width: 980px) {
   .jogos-grade, .filtros-grade, .lado-a-lado { grid-template-columns: 1fr; }
-  
-  
-  
   .voltar { display: inline-flex; margin-bottom: 10px; }
 }
 @media (max-width: 640px) {
@@ -278,11 +258,9 @@ table.dados tbody tr.clicavel:hover { background: var(--superficie-2); }
   .rodape { padding: 0 14px 24px; }
   .painel-cab { padding: 12px 12px 8px; }
   .painel-corpo { padding: 4px 12px 14px; }
-  
   .esc-g { width: 48px; height: 48px; }
   .placar-num { font-size: 40px; }
   .placar-hora { font-size: 28px; }
-  
   .numeros { margin-left: 0; gap: 16px; }
   .time-cab h1 { font-size: 27px; }
   .ocultar-celular { display: none; }
@@ -327,8 +305,7 @@ table.dados tbody tr.clicavel:hover { background: var(--superficie-2); }
 .data-atual { position: relative; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border: 1px solid var(--linha); border-radius: var(--raio-p); cursor: pointer; font-family: var(--fonte-titulo); font-size: 19px; font-weight: 600; }
 .data-atual input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 .data-atual input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
-.sel-mini { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--tinta-2); }
-.sel-mini select { height: 36px; border: 1px solid var(--linha); background: var(--superficie); border-radius: var(--raio-p); padding: 0 8px; font-size: 14px; color: var(--tinta); }
+
 .busca { flex: 1; min-width: 180px; height: 36px; border: 1px solid var(--linha); background: var(--superficie-2); border-radius: var(--raio-p); padding: 0 12px; }
 
 .grupo-v2 {
@@ -409,7 +386,7 @@ table.dados tbody tr.clicavel:hover { background: var(--superficie-2); }
 .lista-lateral .r.V { color: var(--vitoria); }
 .lista-lateral .r.E { color: #B88A00; }
 .lista-lateral .r.D { color: var(--derrota); }
-.centro-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+
 .centro-nomes { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; padding: 0 6px 4px; }
 .centro-nomes .c { color: var(--casa); }
 .centro-nomes .f { color: var(--fora); }
@@ -435,11 +412,6 @@ table.stats-central { width: 100%; border-collapse: collapse; font-size: 14px; b
 table.dados tr.destaque-c td { background: var(--casa-suave); }
 table.dados tr.destaque-f td { background: var(--fora-suave); }
 
-
-
-
-
-
 .aba-conteudo > .painel-corpo { padding-bottom: 18px; }
 
 @media (max-width: 1180px) {
@@ -459,7 +431,6 @@ table.dados tr.destaque-f td { background: var(--fora-suave); }
   .gols span span { font-size: 12px; }
   .barra-ferramentas { padding: 12px 10px 10px; }
   .data-atual { font-size: 17px; padding: 0 10px; }
-  .sel-mini span { display: none; }
   .busca { min-width: 0; flex-basis: 100%; }
   .cab-grade { grid-template-columns: 1fr auto 1fr; gap: 6px; }
   .cab-time h2 { font-size: 17px; }
@@ -572,9 +543,6 @@ table.rk .time-celula .comp-sigla { width: 18px; height: 18px; font-size: 8px; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 14px; grid-column: 1 / -1; }
 .check input { width: 18px; height: 18px; accent-color: var(--casa); }
 
-
-
-
 .pf-acoes { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-top: 1px solid var(--linha); padding-top: 10px; }
 .pf-acoes .chip { font-size: 13px; padding: 4px 10px; }
 .salvo-chip { padding: 0 !important; overflow: hidden; }
@@ -625,8 +593,7 @@ table.odds-tabela { margin-top: 14px; }
 .compacta .botao-q.icone { position: relative; }
 .compacta .data-atual { height: 32px; padding: 0 10px; font-size: 16.5px; white-space: nowrap; }
 .compacta .data-atual b { font-weight: 700; }
-.compacta .sel-mini { gap: 5px; font-size: 12.5px; }
-.compacta .sel-mini select { height: 32px; font-size: 13.5px; padding: 0 6px; max-width: 190px; }
+
 .busca-caixa { flex: 1; min-width: 160px; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--linha); background: var(--superficie-2); border-radius: var(--raio-p); color: var(--tinta-3); }
 .busca-caixa:focus-within { border-color: var(--tinta-3); }
 .busca-caixa .busca { border: 0; background: none; height: 30px; padding: 0; min-width: 0; flex: 1; outline: none; font-size: 13.5px; color: var(--tinta); }
@@ -637,9 +604,6 @@ table.odds-tabela { margin-top: 14px; }
 @media (max-width: 640px) {
   .compacta .nav-data { flex: 1 1 100%; }
   .compacta .data-atual { flex: 1; justify-content: center; }
-  .compacta .sel-mini { flex: 1; }
-  .compacta .sel-mini select { width: 100%; max-width: none; }
-  .compacta .sel-mini > span:not(.sr) { display: none; }
   .busca-caixa { min-width: 0; }
   .tb-contagem { flex-basis: 100%; }
 }
@@ -658,7 +622,6 @@ table.odds-tabela { margin-top: 14px; }
   .jogos-pagina.com-jogo .tabela-jogos.com-odds .jogo-v2 { grid-template-columns: 28px 52px minmax(0, 1fr) 88px 46px 46px 44px; gap: 6px; }
   .jogos-pagina.com-jogo .quando span { display: none; }
   .jogos-pagina.com-jogo .nota-odd { font-size: 12px; }
-  .jogos-pagina.com-jogo .sel-mini > span:not(.sr) { display: none; }
 }
 .jogo-v2[aria-current="true"] { background: var(--superficie-2); box-shadow: inset 3px 0 0 var(--cartao); }
 .detalhe-lado { position: relative; overflow: hidden; container-type: inline-size; min-width: 0; }
@@ -674,7 +637,6 @@ table.odds-tabela { margin-top: 14px; }
 }
 @media (min-width: 1024px) {
   main:has(.jogos-pagina.com-jogo) { max-width: 1800px; }
-  .jogos-pagina.com-jogo .compacta .sel-mini select { max-width: 132px; }
   .jogos-pagina.com-jogo .compacta .data-atual { padding: 0 8px; font-size: 15.5px; }
   .jogos-pagina.com-jogo .cab-colunas .chance,
   .jogos-pagina.com-jogo .cab-colunas .odds { font-size: 0; }
@@ -690,17 +652,6 @@ table.odds-tabela { margin-top: 14px; }
 }
 
 /* ================================================================ Beta 3: 1º/2º tempo, distribuição de gols, ranking no jogo */
-.tempo-botoes { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
-.tempo-botoes button { min-width: 104px; height: 34px; border-radius: var(--raio-p); border: 1px solid var(--linha); background: var(--superficie); color: var(--tinta-2); font-weight: 600; cursor: pointer; }
-.tempo-botoes button:hover { border-color: var(--tinta-3); color: var(--tinta); }
-.tempo-botoes button[aria-pressed="true"] { background: var(--tinta); color: var(--superficie); border-color: var(--tinta); }
-
-
-
-
-
-
-
 
 .rk-duelo { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; margin-bottom: 14px; }
 .rk-duelo > div { background: var(--superficie-2); border-radius: var(--raio-p); padding: 10px 12px; display: flex; flex-direction: column; align-items: center; text-align: center; }
@@ -888,9 +839,7 @@ table.odds-tabela { margin-top: 14px; }
 .esc-cab.c b { color: var(--casa); } .esc-cab.f b { color: var(--fora); }
 .esc-cab .sub { margin-left: auto; font-weight: 600; }
 .esc-tab { margin-bottom: 10px; }
-.esc-ordem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 12px; }
-.esc-ordem .sub { font-size: 12.5px; margin-right: 2px; }
-.esc-ordem .chip { font-size: 13px; padding: 4px 10px; }
+
 .esc-ord { border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 .esc-ord[aria-pressed="true"] { color: var(--tinta); font-weight: 700; }
 .esc-ord:hover { text-decoration: underline; }
@@ -995,23 +944,12 @@ table.odds-tabela { margin-top: 14px; }
 .radar-lista.narracao { max-height: 420px; overflow-y: auto; padding-right: 4px; }
 /* aba Extras: escanteios e cartões jogo a jogo */
 
-
-
- 
-
-
 /* painéis laterais com gráfico: períodos, tipos de gol e extras */
-
-
-
-
-
 
 .legenda-dupla { display: flex; flex-wrap: wrap; gap: 4px 14px; justify-content: center; }
 .legenda-dupla span { display: inline-flex; align-items: center; gap: 5px; }
 .marcador.sofr { background: var(--tinta-3); opacity: .65; }
-.ex-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 2px 0 10px; }
-.ex-chips .chip { font-size: 13px; padding: 4px 10px; }
+
 .ex-grafico { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 3px; height: 190px; padding: 0 2px; }
 .ex-col { display: grid; grid-template-rows: 1fr 1fr; padding: 0; border: 0; background: none; cursor: pointer; min-width: 0; border-radius: 4px; }
 .ex-col:hover, .ex-col:focus-visible { background: var(--superficie-2); outline: none; }
@@ -1122,7 +1060,7 @@ table.dados td.ruim { color: var(--vermelho, #D9534F); }
 .alerta-pressao small { color: var(--tinta-2); font-size: 12px; }
 .pv-filtros { margin: 0 0 12px; }
 .pv-filtros .chip small { color: var(--tinta-3); font-weight: 600; margin-left: 2px; }
-.pv-filtros .chip-zero:not([aria-pressed="true"]) { opacity: .6; }
+
 /* barras que rolam de lado: sombra nas pontas quando há mais coisa escondida; em PC, a barra fina aparece */
 .abas-jogo {
   background:
@@ -1342,10 +1280,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .campo-linha .cj { flex: 0 1 66px; }
 
 /* chave "Usar o pré-jogo" (painel Ao vivo) e bloco na tela de avisos */
-.chip-pre { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
-.chip-pre i { width: 24px; height: 13px; border-radius: 999px; background: var(--linha); position: relative; transition: background .2s; flex: none; }
-.chip-pre i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 9px; height: 9px; border-radius: 50%; background: #fff; transition: transform .2s; }
-.chip-pre[aria-checked="true"] i { background: var(--casa); } .chip-pre[aria-checked="true"] i::after { transform: translateX(11px); }
+
 .av-pre { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--linha); border-radius: 10px; background: var(--superficie-2); }
 .av-pre .sub { margin: 4px 0 0; }
 
@@ -1363,7 +1298,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .novidades li b { display: block; }
 
 /* ---------- painel Ao vivo em LISTA (uma linha por jogo) */
-.pv-cab .pv-modo { margin-left: auto; display: inline-flex; gap: 4px; }
+
 .pvl-caixa { padding: 0 !important; overflow: hidden; }
 .pvl-rola { overflow-x: auto; }
 .pv-tabela { width: 100%; min-width: 980px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -1392,7 +1327,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .pvl-acoes { width: 70px; text-align: right !important; } .pvl-acoes > * { vertical-align: middle; }
 .pvl-nota { margin: 0; padding: 8px 12px; }
 @media (max-width: 640px) {
-  .pv-cab { flex-wrap: wrap; } .pv-cab .pv-modo { margin-left: 0; width: 100%; }
+  .pv-cab { flex-wrap: wrap; }
   .pv-tabela { font-size: 12px; } .pvl-liga > span { display: none; } .pvl-casa > span, .pvl-fora > span { max-width: 120px; }
 }
 .pvl-pm .pp-barra { border-radius: 3px; background: var(--fora); overflow: hidden; } .pvl-pm .pp-barra i { display: block; height: 100%; background: var(--casa); }
@@ -1427,22 +1362,12 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .toasts .toast { width: 340px; max-width: 100%; }
 
 /* ordem dos jogos no painel Ao vivo */
-.pv-ordem { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tinta-2); }
-.pv-ordem select { padding: 5px 8px; border-radius: 999px; border: 1px solid var(--linha); background: var(--superficie); color: var(--tinta); font: 600 12.5px var(--fonte); }
-.pv-cab .pv-ordem + .pv-modo { margin-left: 0; }
-@media (max-width: 640px) { .pv-ordem { margin-left: 0; } .pv-cab .pv-modo { width: auto; } }
 
 /* aviso do gráfico em teste (FotMob) */
 
-
-
-
 /* troca da fonte do gráfico só neste jogo (5Dollar × 365Scores, para comparar) */
 
-
-
 @media (max-width: 640px) {  .pressao-cab { gap: 8px; } }
-
 
 /* ---------- tamanho fixo do gráfico: minuto com mais lances do que cabe vira "+N" (toque mostra todos) */
 .pressao .pressao-area .mk.mk-mais { width: auto; min-width: var(--mk, 8px); padding: 0 2px; border-radius: 3px; font: 800 max(8px, calc(var(--mk, 8px) * .95))/var(--mk, 8px) var(--fonte);
@@ -1549,27 +1474,22 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .compacta .tb-itens { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 6px; }
 .compacta .tb-itens > .tb-linha { display: contents; }
 .compacta .tb-itens .nav-data { flex: 0 1 auto; }
-.compacta .tb-itens .sel-mini, .compacta #ocultar, .compacta #so-fav, .compacta #recolher, .compacta #abrir-filtros { flex: 1 0 auto; }
-.compacta .tb-itens .sel-mini select { flex: 1; min-width: 0; max-width: none !important; } /* (o modo "jogo aberto" limitava a 132px) */
+.compacta #so-fav, .compacta #abrir-filtros { flex: 1 0 auto; }
 .compacta .tb-itens .busca-caixa { flex: 999 1 220px; min-width: 0; }
 .compacta .tb-contagem { flex: none; }
 /* barra estreita: some o "Ordenar por" e a busca aceita ficar menor */
 @container (max-width: 760px) {
-  .compacta .tb-itens .sel-mini > span { display: none; }
   .compacta .tb-itens .busca-caixa { flex-basis: 180px; }
 }
 /* celular: data | ordenar + recolher | encerrados + favoritos | filtros + busca */
 @container (max-width: 520px) {
   .compacta .tb-itens .nav-data { flex: 1 1 100%; }
   .compacta .tb-itens .data-atual { flex: 1; justify-content: center; }
-  .compacta .tb-itens .sel-mini { order: 1; flex: 1 1 50%; }
-  .compacta #recolher { order: 2; flex: 0 0 auto; }
-  .compacta #ocultar { order: 3; flex: 1 1 40%; }
   .compacta #so-fav { order: 4; flex: 1 1 40%; }
   .compacta #abrir-filtros { order: 5; flex: 0 0 auto; }
   .compacta .tb-itens .busca-caixa { order: 6; flex: 1 1 120px; }
   .compacta .tb-contagem { order: 7; flex: none; }
-  .compacta #ocultar, .compacta #so-fav, .compacta #recolher { min-width: max-content; }
+  .compacta #so-fav { min-width: max-content; }
   .botao-q.com-nome { padding: 0 9px; }
 }
 
@@ -1633,8 +1553,6 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .pressao-dupla .pd-vazio { grid-column: 2 / -1; text-align: center; font-size: 11px; }
 .pressao-dupla > small { grid-column: 1 / -1; text-align: center; }
 /* ordenar a lista por soma ou diferença */
-.pv-ordtipo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12.5px; }
-.pv-ordtipo .chip { font-size: 12.5px; padding: 3px 10px; }
 
 /* colocação do time na lista de jogos */
 .equipes > span > .pos-tab { flex: none; font-size: 10.5px; font-weight: 700; color: var(--tinta-3); background: var(--superficie-2); border-radius: 5px; padding: 1px 4px; line-height: 1.3; font-variant-numeric: tabular-nums; cursor: help; }
@@ -1727,7 +1645,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 }
 
 /* ---------- campinho deitado (opção "Deitado" nas escalações) */
-.campo-vis { display: flex; width: max-content; margin: 0 auto 8px; }
+
 .campo-cabs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 920px; margin: 0 auto; }
 .campo-cabs .campo-cab .sub { margin-left: 4px; }
 .campo-cabs .campo-cab.f { justify-content: flex-start; flex-direction: row-reverse; }
@@ -1827,11 +1745,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .an-dias { flex-wrap: wrap; }
 /* gráfico das odds separado (estilo bolsa): degraus, escala de odds à direita, odd atual tracejada */
 .odv { margin: 10px 0 4px; padding-top: 8px; border-top: 1px solid var(--linha); }
-.odv-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
-.odv-sel, .odv-jan, .od-modo { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.odv-chip b { font-variant-numeric: tabular-nums; margin-left: 2px; }
-.odv-chip.k0 b { color: var(--casa); } .odv-chip.k2 b { color: var(--fora); }
-.odv-chip i { font-style: normal; font-size: 10px; margin-left: 3px; } .odv-chip .od-cai { color: #2fbf71; } .odv-chip .od-sobe { color: #e5534b; }
+
 .odv-area { position: relative; padding-right: 46px; }
 .odv-plot { position: relative; height: 170px; }
 .odv-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
@@ -1850,7 +1764,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .odv-x span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .odv-x span:first-child { transform: none; } .odv-x span:last-child:not(:first-child) { transform: translateX(-100%); }
 .odv-nota { margin: 2px 0 0; font-size: 11px; }
-.od-modo { margin-left: auto; }
+
 .odv-rot.abriu.esq { right: auto; left: 4px; }
 /* modo "Unir": odd em degraus por cima da pressão, escala à direita */
 .pressao .p-odd-deg { fill: none; stroke: #f2c14e; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: miter; }
@@ -1875,18 +1789,16 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
   background: var(--superficie); color: var(--tinta, #e8edf1); border: 1px solid var(--linha); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
 .odv-plot[data-odh], .pressao-area[data-odh] { cursor: crosshair; touch-action: pan-y; }
 /* séries de over limite e lay do placar */
-.odv-chip.kov, .odv-chip.klay { border-style: dashed; }
-.odv-chip.kov b { color: #f2c14e; } .odv-chip.klay b { color: #e58ac0; }
+
 .odv-vazio { margin: 18px 0; text-align: center; }
 /* janela só do gráfico: botões das odds e o gráfico das odds embaixo */
-.gsb-odds { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; flex-wrap: wrap; }
-.gsb-odds .od-modo { margin-left: 0; }
+
 /* a pressão e as odds dividem a altura que sobra (P/M/G diz quanto vai para as odds), cada uma com um mínimo; as barras
    têm um teto e o que sobrar numa janela alta vai para as odds. Janela pequena demais: rola, em vez de cortar */
 .gsb .pressao-graf.com-sep { overflow-y: auto; scrollbar-width: thin; }
 .gsb .com-sep > * { flex: none; }
 .gsb .com-sep .odv { display: contents; }
-.gsb .com-sep .odv-cab { margin: 2px 0 4px; padding-top: 5px; border-top: 1px solid var(--linha); justify-content: flex-start; gap: 4px 10px; }
+
 .gsb .com-sep .pressao-area { flex: 1 1 0; min-height: calc(40px + 2 * var(--zona, 22px)); max-height: calc(var(--teto, max(110px, 25vh)) + 2 * var(--zona, 22px)); }
 .gsb .com-sep .odv-area { flex: var(--od, 1) 1 0; min-height: 66px; display: flex; }
 .gsb .com-sep .odv-plot { height: auto !important; flex: 1; }
@@ -1894,19 +1806,16 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 @media (max-height: 480px) {
   .gsb .com-sep .pressao-info { display: none; }
   .gsb .com-sep .odv-x { height: 14px; line-height: 14px; font-size: 10.5px; }
-  .gsb .com-sep .gsb-odds { margin: 1px 0; }
-  .gsb .pressao-graf.com-sep .odv-chip, .gsb .pressao-graf.com-sep .gsb-odds .chip, .gsb .pressao-graf.com-sep .odv-dir .chip { font-size: 10.5px; padding: 0 7px; min-height: 0; line-height: 18px; }
-  .gsb .com-sep .odv-cab { margin: 1px 0 2px; padding-top: 3px; } .gsb .com-sep .odv-leg { margin: 0 0 1px; }
+
+   .gsb .com-sep .odv-leg { margin: 0 0 1px; }
 }
 .gsb .pressao-graf .odv-nota { display: none; }
-.gsb .pressao-graf .odv-chip, .gsb-odds .chip, .gsb .pressao-graf .odv-jan .chip { font-size: 11px; padding: 2px 8px; }
+
 .pressao-graf .pu-cab { margin: 0 0 4px; }
 
 /* ---------- campinho: escolha do número embaixo do jogador e o menu com os números do jogador */
 .campo-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px; margin: 0 auto 8px; }
-.campo-topo .campo-vis { margin: 0; }
-.campo-num-esc { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--tinta-2); }
-.campo-num-esc select { font: inherit; font-size: 13px; color: var(--tinta); background: var(--superficie); border: 1px solid var(--linha); border-radius: 8px; padding: 5px 8px; cursor: pointer; }
+
 .cj[data-cj] { cursor: pointer; border-radius: 10px; padding: 2px 0; outline: none; transition: background .12s; }
 .cj[data-cj]:hover, .cj[data-cj]:focus-visible { background: rgba(255,255,255,.12); }
 .cj.aberto { background: rgba(255,255,255,.2); }
@@ -1941,27 +1850,88 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .mj-ligas b { color: var(--tinta); }
 
 /* ---------- tamanho do gráfico das odds (P/M/G) e as odds no card do painel ao vivo */
-.odv-dir { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.odv-tam { display: inline-flex; align-items: center; gap: 3px; }
-.odv-tam .sub { font-size: 11px; margin-right: 2px; }
-.odv-tam .chip { min-width: 26px; padding: 2px 7px; font-size: 11px; justify-content: center; }
+
 .odv.tam-p .odv-plot { height: 95px; } .odv.tam-m .odv-plot { height: 140px; } .odv.tam-g .odv-plot { height: 210px; }
 /* card do painel ao vivo */
-.pv-odds-modo { margin: 6px 0 0; }
-.pv-odds-modo .chip { font-size: 11px; padding: 2px 8px; }
+
 .odv-mini { margin: 6px 0 0; padding-top: 6px; }
-.odv-mini .odv-chip, .odv-mini .odv-tam .chip { font-size: 11px; padding: 2px 7px; }
+
 .odv-mini.tam-p .odv-plot { height: 70px; } .odv-mini.tam-m .odv-plot { height: 105px; } .odv-mini.tam-g .odv-plot { height: 160px; }
 .painel-vivo-card .odv-plot, .painel-vivo-card .pressao-area.com-odds { cursor: crosshair; }
 
 /* ---------- odd oferecida (amarela) e correspondida (clara) */
-.odv-tipo { display: inline-flex; flex-wrap: wrap; gap: 3px; }
-.odv-tipo .chip { padding: 2px 8px; font-size: 11px; }
+
 .odv-linha.corresp { stroke: var(--tinta); stroke-width: 1.6; }
 .pressao path.p-odd-deg.corresp { stroke: var(--tinta); stroke-width: 1.6; }
 .odv-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 4px; font-size: 11.5px; }
 .odv-leg b { color: var(--tinta); font-variant-numeric: tabular-nums; }
 .odv-leg i { display: inline-block; width: 14px; height: 0; border-top: 2px solid #f2c14e; vertical-align: middle; margin-right: 5px; }
 .odv-leg i.l-co { border-color: var(--tinta); }
-.painel-vivo-card .pu-cab .odv-chip { font-size: 11px; padding: 2px 7px; }
+
 .painel-vivo-card .pu-cab > .sub { font-size: 11px; }
+
+/* ---------- barra das odds: uma linha só, nome em cima e odd embaixo; as opções ficam no botão do fim (menu) */
+.od-barra { display: flex; align-items: stretch; gap: 2px; margin: 0 0 6px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--tinta) 6%, transparent); }
+.odb { all: unset; box-sizing: border-box; flex: 1 1 0; min-width: 0; padding: 4px 6px 3px; border-radius: 7px; cursor: pointer; text-align: center; line-height: 1.2; }
+.odb small { display: block; font-size: 10.5px; color: var(--tinta-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.odb b { font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.odb i { font-style: normal; font-size: 8.5px; margin-left: 3px; vertical-align: 1px; } .odb .od-cai { color: #2fbf71; } .odb .od-sobe { color: #e5534b; }
+.odb:hover, .od-cfg:hover { background: color-mix(in srgb, var(--tinta) 8%, transparent); }
+.odb[aria-pressed="true"] { background: color-mix(in srgb, var(--tinta) 15%, var(--superficie)); box-shadow: inset 0 -2px 0 #f2c14e; }
+.odb[aria-pressed="true"] small { color: var(--tinta); }
+.odb:focus-visible, .od-cfg:focus-visible { outline: 2px solid var(--cartao); outline-offset: -2px; }
+.od-cfg { all: unset; box-sizing: border-box; flex: none; min-width: 34px; padding: 0 8px; border-radius: 7px; cursor: pointer; color: var(--tinta-2); display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; }
+.od-cfg:hover { color: var(--tinta); }
+.od-so { display: flex; justify-content: flex-end; margin-top: 2px; } .od-so .od-cfg { min-height: 24px; }
+.pressao-odds .od-cfg { margin-left: auto; min-height: 28px; }
+.gsb .com-sep .od-barra { margin: 5px 0 4px; } .gsb .pu-cab .od-barra { margin: 3px 0 2px; } .odv-mini .od-barra { margin-bottom: 4px; }
+.painel-vivo-card .odb { padding: 3px 3px 2px; } .painel-vivo-card .odb b { font-size: 12.5px; } .painel-vivo-card .od-cfg { min-width: 28px; padding: 0 5px; }
+@media (max-height: 480px) { .gsb .com-sep .od-barra { margin: 2px 0; } .gsb .odb { padding: 2px 5px 1px; } .gsb .odb b { font-size: 12.5px; } .gsb .odb small { font-size: 10px; } }
+/* menu das opções */
+.menu-odds { position: fixed; width: min(330px, calc(100vw - 16px)); max-height: calc(100vh - 12px); padding: 10px 12px 12px; }
+.om-cab { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.om-l { margin-top: 8px; } .om-l > span { display: block; font-size: 11px; color: var(--tinta-2); margin-bottom: 3px; }
+.om-seg { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--superficie-2); }
+.om-seg button { all: unset; box-sizing: border-box; flex: 1 1 auto; padding: 6px 8px; border-radius: 7px; text-align: center; font-size: 12.5px; cursor: pointer; color: var(--tinta-2); }
+.om-seg button:hover { color: var(--tinta); } .om-seg button:focus-visible { outline: 2px solid var(--cartao); outline-offset: -2px; }
+.om-seg button[aria-pressed="true"] { background: var(--tinta); color: var(--superficie); font-weight: 700; }
+@media (max-height: 330px) { .menu-odds { padding: 6px 10px 8px; } .menu-odds .om-l { margin-top: 4px; display: flex; align-items: center; gap: 8px; } .menu-odds .om-l > span { width: 58px; margin: 0; flex: none; } .menu-odds .om-seg { flex: 1; } .menu-odds .om-seg button { padding: 3px 6px; font-size: 11.5px; } }
+
+/* ---------- telas enxutas: um botão de opções, uma linha de controles */
+.bt-menu { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid var(--linha); border-radius: var(--raio-p); background: var(--superficie); color: var(--tinta); font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.bt-menu:hover { border-color: var(--tinta-3); } .bt-menu:focus-visible, .lig-sel:focus-visible, .lig-fav:focus-visible { outline: 2px solid var(--cartao); outline-offset: 1px; }
+.bt-menu svg { flex: none; color: var(--tinta-2); }
+.bt-menu.so-icone { padding: 0; width: 34px; justify-content: center; } .bt-menu.so-icone span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pv-cab .bt-menu { margin-left: auto; }
+.compacta .bt-menu { height: 32px; min-height: 32px; } .compacta .bt-menu.so-icone { width: 34px; flex: none; }
+.lig-barra { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lig-sel { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; min-height: 42px; max-width: 100%; padding: 0 14px; border: 1px solid var(--linha); border-radius: 10px; background: var(--superficie); cursor: pointer; font-size: 15px; }
+.lig-sel:hover, .lig-fav:hover { border-color: var(--tinta-3); }
+.lig-sel b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lig-sel i { font-style: normal; color: var(--tinta-3); }
+.lig-fav { all: unset; box-sizing: border-box; min-width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid var(--linha); border-radius: 10px; background: var(--superficie); cursor: pointer; }
+.om-busca { box-sizing: border-box; width: 100%; height: 38px; margin: 4px 0 8px; padding: 0 10px; border: 1px solid var(--linha); border-radius: 8px; background: var(--superficie-2); color: var(--tinta); font: 16px var(--fonte); }
+.om-ligas { display: grid; gap: 1px; max-height: min(46vh, 340px); overflow-y: auto; overscroll-behavior: contain; }
+.om-ligas button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 8px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.om-ligas button[hidden] { display: none; }
+.om-ligas button:hover, .om-ligas button:focus-visible { background: var(--superficie-2); }
+.om-ligas button[aria-pressed="true"] { background: var(--tinta); color: var(--superficie); font-weight: 700; } .om-ligas button[aria-pressed="true"] small { color: inherit; }
+.om-ligas span { min-width: 0; } .om-ligas small { display: block; font-size: 11.5px; font-weight: 400; color: var(--tinta-2); line-height: 1.2; }
+.om-fav { margin-left: auto; font-style: normal; color: var(--cartao); }
+.om-seg.lista { flex-direction: column; } .om-seg.lista button { text-align: left; padding: 7px 10px; font-size: 13.5px; } .om-seg.lista button small { display: block; font-size: 11.5px; color: var(--tinta-2); font-weight: 400; }
+.om-link { display: block; margin-top: 12px; font-size: 13.5px; font-weight: 600; color: var(--tinta); }
+.tag-filtro { padding: 4px 10px; border-radius: 999px; background: var(--superficie-2); font-size: 12.5px; color: var(--tinta-2); }
+.sub-nav { display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--linha); } .sub-nav::-webkit-scrollbar { display: none; }
+.sub-nav button { all: unset; box-sizing: border-box; flex: none; padding: 5px 11px; border-radius: 999px; font-size: 13.5px; font-weight: 500; color: var(--tinta-2); cursor: pointer; }
+.sub-nav button:hover { color: var(--tinta); background: var(--superficie-2); } .sub-nav button:focus-visible { outline: 2px solid var(--cartao); outline-offset: -2px; }
+.sub-nav button[aria-current="true"] { background: var(--tinta); color: var(--superficie); font-weight: 600; }
+.est-barra { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; padding: 12px 12px 0; }
+
+.an-como { margin: 0 0 10px; } .an-como summary { cursor: pointer; font-size: 13px; color: var(--tinta-2); width: fit-content; }
+.analise .an-como .an-intro { margin: 6px 0 0; }
+.an-ver { font-size: 13px; padding: 4px 0; }
+@media (max-width: 640px) { .est-barra .alternar button { padding: 5px 10px; font-size: 13px; } .om-seg button { padding: 9px 8px; } .sub-nav { padding: 8px 8px; } }
+.aba-conteudo > .est-barra { padding-bottom: 12px; } .aba-conteudo > .est-barra + .tres-colunas { padding-top: 0; }
+@media (max-width: 640px) {
+  .analise .an-dias { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; } .analise .an-dias button { flex: none; }
+}
+@container (max-width: 520px) { .compacta #abrir-filtros { order: 4; } .compacta .tb-itens .bt-menu.so-icone { order: 5; } }

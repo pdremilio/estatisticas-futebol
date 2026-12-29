@@ -235,10 +235,11 @@
   const encerrada = (p) => M.encerrada(p);
   const aoVivo = (p) => ["IN_PLAY", "PAUSED", "LIVE"].includes(p.s);
 
-  function chipsComp(rotaBase, atual, extra = "") {
-    const lista = rotaBase === "classificacao" ? compsOrd().filter((c) => !mataMata(c) || c === atual) : compsOrd();
-    return `<div class="chips" role="group" aria-label="Competição">${extra}${lista.map((c) =>
-      `<button class="chip" type="button" data-ir="${rotaBase}/${c}" aria-pressed="${c === atual}">${seloComp(c)}${h(nomeComp(c))}</button>`).join("")}</div>`;
+  const ligasDe = (rota, atual) => (rota === "classificacao" ? compsOrd().filter((c) => !mataMata(c) || c === atual) : compsOrd());
+  function chipsComp(rotaBase, atual, comTodas) {
+    const favs = ligasDe(rotaBase, atual).filter((c) => favLigas.has(c) && c !== atual).slice(0, 6);
+    return `<div class="lig-barra"><button type="button" class="lig-sel" data-odcfg="ligas" data-rota="${rotaBase}" data-atual="${atual || ""}"${comTodas ? ' data-todas="1"' : ""} aria-haspopup="dialog" title="Trocar de campeonato">${atual ? seloComp(atual) : ""}<b>${atual ? h(nomeComp(atual)) : "Todas as ligas"}</b><i aria-hidden="true">▾</i></button>
+      ${favs.map((c) => `<button class="lig-fav" type="button" data-ir="${rotaBase}/${c}" title="${h(nomeComp(c))}" aria-label="${h(nomeComp(c))}">${seloComp(c)}</button>`).join("")}</div>`;
   }
 
   // projeção de um jogo: antes do jogo para encerrados, estado atual para futuros
@@ -1038,10 +1039,8 @@
   const odModo = () => estado.prOpc.oddsModo || "sep";
   // qual odd o gráfico mostra: "of" = a oferecida na bolsa, "co" = a última correspondida (aposta casada), "duas"
   const odTipo = () => (["of", "co", "duas"].includes(estado.prOpc.oddsTipo) ? estado.prOpc.oddsTipo : "of");
-  const botoesOdTipo = () => `<span class="odv-tipo" role="group" aria-label="Oferecida ou correspondida">${[["of", "Oferecida", "O melhor preço que está na bolsa naquele minuto"], ["co", "Correspondida", "A última odd em que uma aposta foi casada"], ["duas", "As duas", "As duas linhas no mesmo gráfico"]].map(([v, r, t]) => `<button type="button" class="chip" data-odtipo="${v}" aria-pressed="${odTipo() === v}" title="${t}">${r}</button>`).join("")}</span>`;
   const legendaDuas = (ult) => `<p class="sub odv-leg"><span><i class="l-of"></i>oferecida${ult && ult[0] > 1 ? ` <b>${fNum(ult[0], 2)}</b>` : ""}</span><span><i class="l-co"></i>correspondida <b>${ult && ult[1] > 1 ? fNum(ult[1], 2) : "–"}</b></span></p>`;
   const odTam = () => (["p", "m", "g"].includes(estado.prOpc.oddsTam) ? estado.prOpc.oddsTam : "m");
-  const botoesOdTam = () => `<span class="odv-tam" role="group" aria-label="Tamanho do gráfico das odds"><span class="sub">Tamanho</span>${[["p", "P", "Pequeno"], ["m", "M", "Médio"], ["g", "G", "Grande"]].map(([v, r, t]) => `<button type="button" class="chip" data-odtam="${v}" aria-pressed="${odTam() === v}" title="${t}">${r}</button>`).join("")}</span>`;
   estado.odSel = estado.odSel || {};
   function svgOddsDegrau(pts, k, extras) {
     // pts: [{x: 0..1, o: [casa, empate, fora]}] em ordem; extras: {marcas, eixoX, abriu, xFim}
@@ -1081,7 +1080,7 @@
     return `<div class="odv-area"><div class="odv-plot" data-odh="${h(JSON.stringify(mira))}">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${grade}${marcas}${ab}
           <line x1="0" x2="${W}" y1="${yA}" y2="${yA}" class="odv-atual"/><path d="${d}" class="odv-linha k${k}${extras.corresp ? " corresp" : ""}"/>${d2 ? `<path d="${d2}" class="odv-linha corresp"/>` : ""}</svg>
-        <span class="odv-rot atual" style="top:${yPct(atual)}%">ODD ${fNum(atual, 2)}</span>${rotAb}${rotMarcas}</div>${rotY}</div>
+        <span class="odv-rot atual" style="top:${yPct(atual)}%">${extras.corresp ? "CORRESP." : "ODD"} ${fNum(atual, 2)}</span>${rotAb}${rotMarcas}</div>${rotY}</div>
       <div class="odv-x" aria-hidden="true">${eixoX}</div>`;
   }
   // ---------- séries de odds ao vivo: resultado (0 casa, 1 empate, 2 fora), "ov" = over limite (a linha de gols + 0,5)
@@ -1164,11 +1163,13 @@
     if (tipo === "co") vivo.forEach((q) => { q.o = q.oc; q.x = q.xc; });
     const base = tipo === "co" ? fechC || ((vivo.find((q) => q.o) || {}).o) || null : baseO;
     const sel = estado.odSel[p.i];
-    const k = ((sel === "ov" || sel === "lay") && vivo.length) || sel === 0 || sel === 1 || sel === 2 ? sel : fav;
+    // o lay do 1x0/0x1 só existe enquanto esse placar ainda pode sair
+    const gm = [p.fh || 0, p.fa || 0], layVivo = fav === 0 ? gm[0] <= 1 && gm[1] === 0 : gm[1] <= 1 && gm[0] === 0;
+    const k = ((sel === "ov" || (sel === "lay" && layVivo)) && vivo.length) || sel === 0 || sel === 1 || sel === 2 ? sel : fav;
     const pegaV = (o, x, g) => (k === "ov" ? (x ? x[Math.min(6, g || 0)] : 0) : k === "lay" ? (x ? x[fav === 0 ? 7 : 8] : 0) : o ? o[k] : 0);
     const valor = (q) => pegaV(q.o, q.x, q.g), valorC = tipo === "duas" ? (q) => pegaV(q.oc, q.xc, q.g) : () => 0;
     const gAgora = gols.filter((gi) => gi <= atual).length;
-    return { vivo, fech, fechC: tipo === "duas" ? fechC : null, base, fav, k, valor, valorC, tipo, gAgora };
+    return { vivo, fech, fechC: tipo === "duas" ? fechC : null, base, fav, k, valor, valorC, tipo, gAgora, layVivo };
   }
   // botões: Casa · Empate · Fora · Over limite · Lay do placar (com a odd de agora e a seta dos últimos 5 min)
   function botoesSerie(p, s) {
@@ -1179,18 +1180,21 @@
     const vX = (q, kk) => (!q || !q.x ? 0 : kk === "ov" ? q.x[Math.min(6, q.g || 0)] : q.x[fav === 0 ? 7 : 8]);
     const seta = (a, b) => (!(a > 1) || !(b > 1) ? "" : b < a * 0.97 ? '<i class="od-cai">▼</i>' : b > a * 1.03 ? '<i class="od-sobe">▲</i>' : "");
     const nomes = [nomeTime(p.h), "Empate", nomeTime(p.a)];
-    const bt = (kk, rot, v, st, cls) => `<button type="button" class="chip odv-chip ${cls}" data-odsel="${kk}" aria-pressed="${kk === k}">${h(rot)} <b>${v > 1 ? fNum(v, v >= 100 ? 0 : 2) : "–"}</b>${st}</button>`;
-    let html = [0, 1, 2].map((j) => bt(j, nomes[j], ultO[j], seta(antO[j], ultO[j]), "k" + j)).join("");
+    const bt = (kk, rot, v, st) => `<button type="button" class="odb" data-odsel="${kk}" aria-pressed="${kk === k}"><small>${h(rot)}</small><b>${v > 1 ? fNum(v, v >= 100 ? 0 : 2) : "–"}${st}</b></button>`;
+    let html = [0, 1, 2].map((j) => bt(j, nomes[j], ultO[j], seta(antO[j], ultO[j]))).join("");
     if (vivo.length) {
       const linha = Math.min(6, gAgora) + 0.5, pl = fav === 0 ? "1x0" : "0x1";
       // o over compara só dentro da mesma linha (depois de um gol a linha muda)
       const antOv = antX && (antX.g || 0) === (ultX.g || 0) ? vX(antX, "ov") : 0;
-      html += bt("ov", `Over ${fNum(linha, 1)}`, vX(ultX, "ov"), seta(antOv, vX(ultX, "ov")), "kov");
-      html += bt("lay", `Lay ${pl}`, vX(ultX, "lay"), seta(antX ? vX(antX, "lay") : 0, vX(ultX, "lay")), "klay");
+      html += bt("ov", `Over ${fNum(linha, 1)}`, vX(ultX, "ov"), seta(antOv, vX(ultX, "ov")));
+      if (s.layVivo) html += bt("lay", `Lay ${pl}`, vX(ultX, "lay"), seta(antX ? vX(antX, "lay") : 0, vX(ultX, "lay")));
     }
     return html;
   }
-  const nomeSerie = (p, s) => (s.k === "ov" ? `over limite (gols + 0,5), a favor` : s.k === "lay" ? `lay do ${s.fav === 0 ? "1x0" : "0x1"} (contra)` : `odd do ${[nomeTime(p.h), "empate", nomeTime(p.a)][s.k]}`);
+  // uma linha só: as odds e o botão das opções (ctx diz o que o menu mostra: sep, mini, pre, unir, nao)
+  const ICONE_CFG = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+  const botaoOdCfg = (ctx, rot) => `<button type="button" class="od-cfg" data-odcfg="${ctx}" aria-haspopup="dialog" title="Opções do gráfico das odds" aria-label="Opções do gráfico das odds">${rot ? `<span>${rot}</span>` : ""}${ICONE_CFG}</button>`;
+  const barraOdds = (p, s, ctx) => `<div class="od-barra" role="group" aria-label="Qual odd o gráfico mostra">${botoesSerie(p, s)}${botaoOdCfg(ctx)}</div>`;
   // monta os pontos do jogo (minuto a minuto) e, se pedido, junta o histórico de antes do jogo
   function graficoOddsSep(p, det, pr, n, atual, evs, mini) {
     const ko = Date.parse(p.d), s = seriesVivo(p, det, pr, n, atual, evs), { vivo, fech, fechC, k, valor, valorC, tipo } = s;
@@ -1228,7 +1232,6 @@
       xFim = 1;
       eixoX = [{ x: 0, txt: rotT(t0) }, { x: 1, txt: comJogo ? "agora" : rotT(t1) }];
     }
-    const janBt = comJogo && !mini ? `<span class="odv-jan" role="group" aria-label="Período">${[["jogo", "Jogo"], ["tudo", "Desde a abertura"]].map(([v, r]) => `<button type="button" class="chip" data-odjan="${v}" aria-pressed="${jan === v}">${r}</button>`).join("")}</span>` : "";
     // com o jogo rolando e sem nenhuma odd ao vivo do resultado, a linha seria só a odd de antes do jogo esticada (reta): melhor avisar
     const semVivo = comJogo && jan === "jogo" && resK && !vivo.some((q) => q.o);
     const graf = semVivo ? "" : svgOddsDegrau(pts, k, { marcas, eixoX, abriu: comJogo && fech && resK ? fech[k] : null, xFim, abriuEsq: jan === "tudo", corresp: tipo === "co" });
@@ -1237,7 +1240,7 @@
     const vazio = `<p class="sub odv-vazio">Ainda sem odds ${k === "ov" ? "de over" : k === "lay" ? "de placar exato" : "ao vivo do resultado"} neste jogo. O servidor guarda a cada minuto; com esta página aberta, o site também vai anotando.</p>`;
     const nota = k === "ov" ? "Over limite: a odd a favor do over da linha de agora (gols + 0,5); a cada gol a linha sobe e a odd dá um salto. "
       : k === "lay" ? `Lay do ${s.fav === 0 ? "1x0" : "0x1"}: o preço contra na bolsa (quanto menor, menor o risco). ` : "";
-    return `<div class="odv tam-${odTam()}${mini ? " odv-mini" : ""}" data-jogo="${h(String(p.i))}"><div class="odv-cab"><span class="odv-sel" role="group" aria-label="Qual odd">${botoesSerie(p, s)}</span><span class="odv-dir">${janBt}${botoesOdTipo()}${botoesOdTam()}</span></div>
+    return `<div class="odv tam-${odTam()}${mini ? " odv-mini" : ""}" data-jogo="${h(String(p.i))}">${barraOdds(p, s, !comJogo ? "pre" : mini ? "mini" : "sep")}
       ${leg}${graf || (tipo === "co" ? '<p class="sub odv-vazio">Ainda sem odd correspondida para mostrar aqui. O servidor guarda uma por minuto; os jogos de antes desta novidade não têm.</p>' : vazio)}
       ${mini ? "" : `<p class="sub odv-nota">${nota}${tipo === "of" ? "" : "Correspondida: a última odd em que uma aposta foi casada; se ninguém negocia, ela fica parada (depois de um gol pode estar velha). "}Bolsa (Ticklay)${jan === "jogo" ? (p.vv && p.vv.oddsQ ? ", lida a cada 10 a 30 segundos" : ", minuto a minuto") : ""}. A linha tracejada é a odd de agora${comJogo && fech && resK ? "; a pontilhada, a última antes do jogo" : ""}.</p>`}</div>`;
   }
@@ -1248,7 +1251,8 @@
     if (!vivo.length) return null;
     const X = (i) => i * L + L / 2;
     const rotMin = (i) => { const sl = pr.slots[i]; return `${sl.b}${sl.ad ? "+" + sl.ad : ""}'`; };
-    const cab = `<div class="odv-cab pu-cab"><span class="odv-sel" role="group" aria-label="Qual odd">${botoesSerie(p, s)}</span>${botoesOdTipo()}<span class="sub">linha ${tipo === "co" ? "clara" : "amarela"}: ${h(nomeSerie(p, s))}${tipo === "co" ? " (correspondida)" : tipo === "duas" ? "; clara: a correspondida" : ""}</span></div>`;
+    const ultD = (f) => { for (let i = vivo.length - 1; i >= 0; i--) if (f(vivo[i]) > 1) return f(vivo[i]); return 0; };
+    const cab = `<div class="pu-cab">${barraOdds(p, s, "unir")}${tipo === "duas" ? legendaDuas([ultD(valor), ultD(valorC)]) : ""}</div>`;
     const pts = (fech && typeof k === "number" ? [{ x: 0, v: fech[k], c: fechC ? fechC[k] : 0, lbl: "antes do jogo" }] : []).concat(vivo.map((q) => ({ x: X(posV(q)), v: valor(q), c: valorC(q), lbl: rotMin(q.i) }))).filter((q) => q.v > 1);
     if (!pts.length) return { svg: "", rot: "", cab, mira: "" };
     const todasV = pts.flatMap((q) => [q.v, q.c]).filter((v) => v > 1);
@@ -1268,7 +1272,7 @@
     if (ticks.length > 5) { const passo = Math.ceil(ticks.length / 4); ticks = ticks.filter((_, i) => i % passo === 0); }
     const topo = (v) => `calc(var(--zona, 22px) + ${(Y(v) / H).toFixed(4)} * (100% - 2 * var(--zona, 22px)))`;
     const rot = ticks.map((t) => `<span class="pu-y" style="top:${topo(t)}">${fNum(t, t >= 10 ? 1 : 2)}</span>`).join("")
-      + `<span class="pu-atual" style="top:${topo(agora)}">ODD ${fNum(agora, 2)}</span>`;
+      + `<span class="pu-atual" style="top:${topo(agora)}">${tipo === "co" ? "CORRESP." : "ODD"} ${fNum(agora, 2)}</span>`;
     const svg = `<line x1="0" x2="${W}" y1="${yA}" y2="${yA}" class="p-odd-atual"/><path d="${d}" class="p-odd-fundo"/><path d="${d}" class="p-odd-deg${tipo === "co" ? " corresp" : ""}"/>${d2 ? `<path d="${d2}" class="p-odd-deg corresp"/>` : ""}`;
     const mira = { lo, hi, pf: pad / H, pb: pad / H, xf: xF / W, p: pts.map((q) => [Number((q.x / W).toFixed(4)), q.v, q.lbl, q.c > 1 ? q.c : 0]) };
     return { svg, rot, cab, mira: ` data-odh="${h(JSON.stringify(mira))}"` };
@@ -1317,6 +1321,94 @@
     else if (t.dataset.prodds) { estado.prOpc.oddsModo = t.dataset.prodds; guardar("pr_opc", estado.prOpc); }
     aoVivoAtualizado();
   });
+  // ---------- menu de opções, o mesmo no site todo: um botão abre o que quase não se mexe. Fica fora da tela desenhada
+  // (o ao vivo redesenha a cada poucos segundos e o menu continua aberto). ctx diz qual conteúdo mostrar
+  const odMenu = { el: null, ctx: "", ds: {} };
+  const botaoMenu = (ctx, rot, extra = "", cls = "") => `<button type="button" class="bt-menu ${cls}" data-odcfg="${ctx}"${extra} aria-haspopup="dialog">${ctx === "janelas" ? '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>' : ICONE_CFG}<span>${rot}</span></button>`;
+  const segMenu = (rot, at, ops, sel, cls = "") => `<div class="om-l"><span>${rot}</span><div class="om-seg ${cls}" role="group" aria-label="${rot}">${ops.map(([v, r]) => `<button type="button" data-${at}="${v}" aria-pressed="${String(sel) === String(v)}">${r}</button>`).join("")}</div></div>`;
+  const mopMenu = (rot, chave, ops, sel, cls) => segMenu(rot, "mop", ops.map(([v, r]) => [chave + ":" + v, r]), chave + ":" + sel, cls);
+  function fecharOdMenu() { if (odMenu.el) odMenu.el.remove(); odMenu.el = null; }
+  // o que cada opção faz (as que já tinham botão na tela usam o mesmo tratador de antes)
+  const MOPS = {
+    ordem: (v) => { estado.ordem = v; guardar("ordem", v); renderListaJogos(); },
+    enc: (v) => { estado.ocultarEncerrados = v === "1"; guardar("ocultar", estado.ocultarEncerrados); telaJogos(); },
+    ligas: (v) => { recolhidas.clear(); if (v === "1") comps.forEach((c) => recolhidas.add(c)); renderListaJogos(); },
+    pvordem: (v) => { estado.pvOrdem = v; guardar("pv_ordem", v); telaPainelVivo(); },
+    pre: (v) => { estado.cfgAv.pre = v === "1"; salvarCfgAv(); aoVivoAtualizado(); },
+    rkordem: (v) => { estado.rkOrdem = v; guardar("rk_ordem", v); render(); },
+    rkn: (v) => { estado.rkN = Number(v); guardar("rk_n", estado.rkN); render(); },
+    rkfiltro: (v) => { estado.rkFiltro = v; render(); },
+    camponum: (v) => { estado.campoNum = v; guardar("campo_num", v); aoVivoAtualizado(); },
+  };
+  const MENUS = {
+    jogos: () => ["Lista de jogos", mopMenu("Ordenar por", "ordem", [["hora", "Horário"], ["comp", "Campeonato"], ["chance", "Maior chance"]], estado.ordem)
+      + mopMenu("Jogos encerrados", "enc", [["0", "Mostrar"], ["1", "Esconder"]], estado.ocultarEncerrados ? "1" : "0")
+      + mopMenu("Campeonatos", "ligas", [["0", "Abertos"], ["1", "Recolhidos"]], recolhidas.size ? "1" : "0")],
+    vivo: () => ["Painel ao vivo", segMenu("Mostrar como", "pvmodo", [["cards", "Cards"], ["lista", "Lista"]], estado.pvModo === "lista" ? "lista" : "cards")
+      + mopMenu("Ordem dos jogos", "pvordem", [["tempo", "Tempo"], ["avisos", "Avisos"], ["liga", "Liga"]], ["avisos", "liga"].includes(estado.pvOrdem) ? estado.pvOrdem : "tempo")
+      + (estado.pvModo === "lista" ? segMenu("Ao ordenar uma coluna, usar", "pvordtipo", [["soma", "A soma"], ["dif", "A diferença"]], estado.pvOrdTipo === "dif" ? "dif" : "soma") : "")
+      + mopMenu("Os avisos usam o pré-jogo", "pre", [["1", "Sim"], ["0", "Só o ao vivo"]], usaPre() ? "1" : "0")
+      + '<a class="om-link" href="#avisos">Avisos e notificações ›</a>'],
+    rank: () => ["Power Ranking", mopMenu("Ordenar por", "rkordem", ORDENS_RK.map((o) => [o[0], o[1]]), estado.rkOrdem, "lista")
+      + mopMenu("Evolução medida nos últimos", "rkn", [[3, "3 jogos"], [5, "5 jogos"], [10, "10 jogos"]], estado.rkN)
+      + mopMenu("Mostrar", "rkfiltro", [["todos", "Todos"], ["alta", "Em alta"], ["queda", "Em queda"], ["fav", "Favoritos"]], estado.rkFiltro)],
+    campo: () => ["Campinho", segMenu("Posição do campo", "campovis", [["v", "Em pé"], ["h", "Deitado"]], estado.campoVis === "h" ? "h" : "v")
+      + mopMenu("Embaixo do jogador", "camponum", NUM_CAMPO, estado.campoNum, "lista")],
+    janelas: (d) => ["Abrir em janela separada", `<div class="om-seg lista"><button type="button" data-radar="${h(d.rota)}"><b>Radar</b><small>gráfico, números e lances</small></button><button type="button" data-grafjanela="${h(d.rota)}"><b>Só o gráfico</b><small>pressão e odds, janela pequena</small></button><button type="button" data-janela="${h(d.rota)}"><b>Jogo completo</b><small>tudo da aba Ao vivo</small></button></div>`],
+    ligas: (d) => ["Escolher campeonato", `<input type="search" class="om-busca" placeholder="Buscar campeonato ou país" aria-label="Buscar campeonato ou país" autocomplete="off">
+      <div class="om-ligas">${d.todas ? `<button type="button" data-ligair="${d.rota}/todas" aria-pressed="${!d.atual}">Todas as ligas</button>` : ""}${ligasDe(d.rota, d.atual).map((c) => { const i = COMP_INFO[c] || DADOS.competicoes[c] || {}; return `<button type="button" data-ligair="${d.rota}/${c}" data-txt="${h(semAcentoMin(nomeComp(c) + " " + (i.pais || "")))}" aria-pressed="${c === d.atual}">${seloComp(c)}<span>${h(nomeComp(c))}${i.pais ? `<small>${h(i.pais)}</small>` : ""}</span>${favLigas.has(c) ? '<i class="om-fav">★</i>' : ""}</button>`; }).join("")}</div>`],
+  };
+  const semAcentoMin = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  function odMenuHtml() {
+    const cab = (t) => `<div class="om-cab"><b>${t}</b><button type="button" class="mj-fechar" data-omfechar aria-label="Fechar">✕</button></div>`;
+    if (MENUS[odMenu.ctx]) { const [t, corpo] = MENUS[odMenu.ctx](odMenu.ds); return cab(t) + corpo; }
+    const m = odModo(), pre = odMenu.ctx === "pre", mini = odMenu.ctx === "mini" || odMenu.ctx === "card";
+    return `${cab("Gráfico das odds")}
+      ${pre ? "" : segMenu("Onde", "prodds", [["sep", "Separado"], ["unir", "Na pressão"], ["nao", "Esconder"]], m)}
+      ${m === "nao" && !pre ? "" : segMenu("Qual odd", "odtipo", [["of", "Oferecida"], ["co", "Correspondida"], ["duas", "As duas"]], odTipo())}
+      ${m !== "sep" || pre || mini ? "" : segMenu("Período", "odjan", [["jogo", "Só o jogo"], ["tudo", "Desde a abertura"]], estado.prOpc.oddsJan || "jogo")}
+      ${m !== "sep" && !pre ? "" : segMenu("Tamanho", "odtam", [["p", "Pequeno"], ["m", "Médio"], ["g", "Grande"]], odTam())}`;
+  }
+  function abrirOdMenu(anc) {
+    fecharOdMenu();
+    odMenu.ctx = anc.closest(".painel-vivo-card") ? "card" : anc.dataset.odcfg; odMenu.ds = Object.assign({}, anc.dataset);
+    const el = odMenu.el = document.createElement("div");
+    el.className = "menu-jog menu-odds";
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Opções");
+    el.innerHTML = odMenuHtml();
+    document.body.appendChild(el);
+    const r = anc.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight, w = el.offsetWidth, hh = el.offsetHeight;
+    if (vw < 420) { el.classList.add("folha"); return; }
+    let top = r.bottom + 6;
+    if (top + hh > vh - 6) top = Math.max(6, r.top - hh - 6 > 6 ? r.top - hh - 6 : vh - hh - 6);
+    el.style.left = Math.max(8, Math.min(r.right - w, vw - w - 8)) + "px"; el.style.top = top + "px";
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!t.closest) return;
+    const b = t.closest("[data-odcfg]");
+    if (b) { e.preventDefault(); if (odMenu.el) fecharOdMenu(); else abrirOdMenu(b); return; }
+    if (!odMenu.el) return;
+    const mop = t.closest("[data-mop]"), liga = t.closest("[data-ligair]");
+    if (liga) { fecharOdMenu(); ir(liga.dataset.ligair); return; }
+    if (mop) { const [k, v] = mop.dataset.mop.split(":"); const y = window.scrollY; MOPS[k](v); window.scrollTo(0, y); }
+    // opção escolhida (aqui ou por um tratador da tela): o menu se redesenha com ela marcada
+    if (t.closest(".menu-odds .om-seg") && odMenu.ctx !== "janelas") { setTimeout(() => { if (odMenu.el) odMenu.el.innerHTML = odMenuHtml(); }); return; }
+    if (t.closest("[data-omfechar], .om-link") || (!t.closest(".menu-odds") && document.contains(t))) { fecharOdMenu(); return; }
+  });
+  document.addEventListener("input", (e) => {
+    if (!e.target.classList || !e.target.classList.contains("om-busca")) return;
+    const q = semAcentoMin(e.target.value).trim();
+    odMenu.el.querySelectorAll(".om-ligas button").forEach((b) => { b.hidden = !!q && !(b.dataset.txt || "todas as ligas").includes(q); });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!odMenu.el) return;
+    if (e.key === "Escape") fecharOdMenu();
+    else if (e.key === "Enter" && e.target.classList.contains("om-busca")) { const b = odMenu.el.querySelector(".om-ligas button:not([hidden])"); if (b) b.click(); }
+  });
+  window.addEventListener("hashchange", fecharOdMenu);
+  let larguraMenu = 0;
+  window.addEventListener("resize", () => { if (window.innerWidth !== larguraMenu) fecharOdMenu(); larguraMenu = window.innerWidth; }); // (o teclado do celular só muda a altura)
   function chipOdds(p, od, ini, linhaOn) {
     if (!od) return "";
     const seta = (k) => { if (!od.ant) return ""; const a = od.ant.o[k], b = od.ult.o[k]; return b < a * 0.97 ? '<i class="od-cai" title="caiu nos últimos 5 min">▼</i>' : b > a * 1.03 ? '<i class="od-sobe" title="subiu nos últimos 5 min">▲</i>' : ""; };
@@ -1324,7 +1416,7 @@
     return `<div class="pressao-odds" title="Odds a favor na bolsa (Ticklay), minuto a minuto. A linha do gráfico é a chance de cada time por essa odd.">
       <span class="sub">Odds</span><span class="od c">${h(nomeTime(p.h))} <b>${v(0)}</b>${seta(0)}</span><span class="od e">Empate <b>${v(1)}</b>${seta(1)}</span><span class="od f">${h(nomeTime(p.a))} <b>${v(2)}</b>${seta(2)}</span>
       ${Array.isArray(ini) && ini[0] > 1 ? `<span class="od-ab" title="Última odd antes do jogo começar">abriu ${fNum(ini[0], 2)} · ${ini[1] > 1 ? fNum(ini[1], 2) : "–"} · ${fNum(ini[2], 2)}</span>` : ""}
-      <span class="od-modo" role="group" aria-label="Gráfico das odds">${[["sep", "Separado"], ["unir", "Unir ao gráfico"], ["nao", "Esconder"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}</span></div>`;
+      ${botaoOdCfg("nao")}</div>`;
   }
   // ---------- leitura da odd no 1º tempo (back favorito): a odd do favorito comparada com a "correção natural"
   // (quanto ela deveria subir só pelo tempo passando no 0x0) e com a pressão dos últimos 10 min do gráfico
@@ -1519,14 +1611,14 @@
     if (noRadar) {
       // janela só do gráfico: as odds também (separado embaixo, unido por cima da pressão, ou escondido)
       const comOdds = noGraf && p.vv && (p.vv.oddsMin || code);
-      const modos = comOdds ? `<div class="gsb-odds"><span class="sub">Odds</span><span class="od-modo" role="group" aria-label="Gráfico das odds">${[["sep", "Separado"], ["unir", "Unir"], ["nao", "Esconder"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}</span></div>` : "";
+      const modos = comOdds && odModo() === "nao" ? `<div class="od-so">${botaoOdCfg("nao", "Odds")}</div>` : "";
       const sep = comOdds && odModo() === "sep" ? graficoOddsSep(p, code ? oddsBolsaDo(code, p) : null, pr, n, atual, evs) : "";
       return `<div class="pressao pressao-mini pressao-radar${noGraf ? " pressao-graf" : ""}${sep ? ` com-sep g-${odTam()}` : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${noGraf ? marcasAv : ""}${odU ? odU.rot : ""}</div><div class="pressao-eixo" aria-hidden="true">${eixo}</div>
         <p class="pressao-info" aria-live="polite">${infoPressao[p.i] ? h(infoPressao[p.i]) : "Toque numa marca para ver o lance."}</p>${modos}${sep}</div>`;
     }
     if (compacto) {
       const comOdds = code && p.vv && p.vv.oddsMin;
-      const modos = comOdds ? `<div class="gsb-odds pv-odds-modo"><span class="sub">Odds</span><span class="od-modo" role="group" aria-label="Gráfico das odds">${[["sep", "Separado"], ["unir", "Unir"], ["nao", "Esconder"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}</span></div>` : "";
+      const modos = comOdds && odModo() === "nao" ? `<div class="od-so">${botaoOdCfg("nao", "Odds")}</div>` : "";
       const sep = comOdds && odModo() === "sep" ? graficoOddsSep(p, detCard, pr, n, atual, evs, true) : "";
       return `<div class="pressao-avisos">${blocoAlerta(p, true)}</div><div class="pressao pressao-mini${odU ? " pv-com-odds" : ""}" data-jogo="${h(String(p.i))}">${odU ? odU.cab : ""}<div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${marcasAv}${odU ? odU.rot : ""}</div>${blocoPressao5(p, true)}${modos}${sep}</div>`;
     }
@@ -1543,7 +1635,6 @@
           <button type="button" class="chip" data-prmodo="minuto" aria-pressed="${opc.modo !== "tendencia"}">Só o minuto</button>
           <button type="button" class="chip" data-prmodo="tendencia" aria-pressed="${opc.modo === "tendencia"}">Tendência</button>
           <button type="button" class="chip" data-propc="saldo" aria-pressed="${!!opc.saldo}">Só o saldo</button>
-          ${[["sep", "Odds separadas"], ["unir", "Odds no gráfico"], ["nao", "Sem odds"]].map(([v, r]) => `<button type="button" class="chip" data-prodds="${v}" aria-pressed="${odModo() === v}">${r}</button>`).join("")}
           <button type="button" class="chip" data-propc="padrao">Restaurar padrão</button></div>
         <div class="pc-linha"><span class="sub">Alerta</span><button type="button" class="chip" data-propc="som" aria-pressed="${!!opc.som}">🔔 Som quando um aviso acender</button><a class="chip chip-link" href="#avisos">⚙ Escolher avisos, criar os seus e notificações</a></div>
         <p class="sub">"Só o minuto": cada barra mostra só o que aconteceu naquele minuto. "Tendência": cada barra carrega um pouco dos minutos anteriores. "Só o saldo": em cada minuto aparece só o time que dominou (barra = a diferença entre os dois); minuto equilibrado vira um tracinho cinza.</p>
@@ -1554,7 +1645,7 @@
         <button type="button" class="pressao-engr" data-prconfig aria-expanded="${!!estado.prConfig}" title="Escolher o que aparece no gráfico">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.5 7.5 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>Exibir</button></div>
       ${config}
-      ${(() => { const det = code ? oddsBolsaDo(code, p) : null, ini = det && det.fech; if (det) anotarOx(p, det, pr, atual); const odx = od || (oddsMinDe(p) ? oddsDoGrafico(p, pr, n, L, H, atual) : null); return leituraOdd(p, odx, ini) + chipOdds(p, odx, ini); })()}
+      ${(() => { const det = code ? oddsBolsaDo(code, p) : null, ini = det && det.fech; if (det) anotarOx(p, det, pr, atual); const odx = od || (oddsMinDe(p) ? oddsDoGrafico(p, pr, n, L, H, atual) : null); return leituraOdd(p, odx, ini) + (odModo() === "nao" ? chipOdds(p, odx, ini) : ""); })()}
       ${odU ? odU.cab : ""}
       <div class="pressao-area${odU ? " com-odds" : ""}" ${estiloArea}${odU ? odU.mira : ""}>${svg}${marcasHtml}${marcasAv}${odU ? odU.rot : ""}</div>
       <div class="pressao-eixo" aria-hidden="true">${eixo}</div>
@@ -2040,8 +2131,7 @@
       return `<div class="campo-metade ${l}">${ordem.map((linha) => `<div class="campo-linha">${(virar ? linha.slice().reverse() : linha).map((j) => jogador(l, j, top)).join("")}</div>`).join("")}</div>`;
     };
     const cab = (l, tid) => `<div class="campo-cab ${l === "h" ? "c" : "f"}">${escudo(tid)}<b>${h(nomeTime(tid))}</b><span class="sub">${h((e[l] && e[l].form) || "")}${e[l] && e[l].ideal ? " · ideal" : e[l] && e[l].prov365 ? (e[l].conf ? " · confirmada" : " · provável") : e[l] && e[l].prov ? " · provável" : ""}</span></div>`;
-    const vis = `<div class="campo-topo"><div class="campo-vis alternar" role="group" aria-label="Campinho">${[["v", "Em pé"], ["h", "Deitado"]].map(([k, r]) => `<button type="button" data-campovis="${k}" aria-pressed="${(horiz ? "h" : "v") === k}">${r}</button>`).join("")}</div>
-      <label class="campo-num-esc"><span>Embaixo do jogador</span><select data-camponum>${NUM_CAMPO.map(([k, r]) => `<option value="${k}"${estado.campoNum === k ? " selected" : ""}>${r}</option>`).join("")}</select></label></div>`;
+    const vis = `<div class="campo-topo">${botaoMenu("campo", (NUM_CAMPO.find(([k]) => k === estado.campoNum) || NUM_CAMPO[0])[1])}</div>`;
     const campo = horiz
       ? `<div class="campo-cabs">${cab("h", p.h)}${cab("a", p.a)}</div><div class="campo-rolar"><div class="campo horiz">${metade("h")}<div class="campo-meio"></div>${metade("a")}</div></div>`
       : `${cab("a", p.a)}<div class="campo">${metade("a")}<div class="campo-meio"></div>${metade("h")}</div>${cab("h", p.h)}`;
@@ -2053,13 +2143,6 @@
     ["min", "Minutos jogados"], ["t5", "Titular nas últimas partidas"], ["cg", "Chutes no gol"], ["cart", "Cartões"]];
   estado.campoNum = ler("campo_num", "auto");
   if (!NUM_CAMPO.some(([k]) => k === estado.campoNum)) estado.campoNum = "auto";
-  document.addEventListener("change", (e) => {
-    const t = e.target;
-    if (!t.matches || !t.matches("select[data-camponum]")) return;
-    estado.campoNum = t.value;
-    guardar("campo_num", estado.campoNum);
-    aoVivoAtualizado();
-  });
   function numCampo(p, l, j, s, sel, ambos) {
     const k = estado.campoNum, b = (v) => `<b>${v}</b>`;
     let cls = "", txt;
@@ -2167,7 +2250,6 @@
     ["jg", "J", "Jogos na temporada"], ["min", "Min", "Minutos jogados na temporada"], ["g", "G", "Gols"], ["a", "A", "Assistências"],
     ["cg", "CG", "Chutes no gol"], ["cart", "Cart.", "Cartões amarelos / vermelhos"],
   ];
-  const ORD_ESC = [["pos", "Posição"], ["jg", "Jogos"], ["min", "Minutos"], ["t5", "Titular nas últ. 5"], ["g", "Gols"], ["a", "Assistências"], ["cg", "Chutes no gol"], ["cart", "Cartões"]];
   // titular nas últimas partidas (até 10, todas as competições; arquivo do robô, baixado só ao abrir a aba): "10110" -> 3
   const tit5De = (p, l, j) => { const t = p.vv && p.vv.tit5 && p.vv.tit5[l]; const x = t && j.id && t.p[String(j.id)]; return t ? (x ? x[2].split("").filter((c) => c === "1").length : 0) : null; };
   const nJogos5 = (p, l) => { const t = p.vv && p.vv.tit5 && p.vv.tit5[l]; return t ? t.j.length : 0; };
@@ -2226,7 +2308,7 @@
       const sitM = sit ? ` <span class="esc-sit ${sit.k}" title="${h(sitTxt(sit))}">${SIT_IC[sit.k]}</span>` : "";
       return `<tr class="${cls}${sit && sit.k !== "pend" && sit.k !== "duvida" ? " fora-jogo" : ""}"><td>${h(j.num)}</td><td class="esq">${h(j.n)}${sitM}${marca}${res}${pv}<span class="esc-ic">${noJogo}</span></td><td class="esc-pos">${posDe(j)}</td>${cols.map(([k]) => cel(k)).join("")}</tr>`;
     };
-    const cabT = (rot) => `<thead><tr><th>#</th><th class="esq">${rot}</th><th></th>${cols.map(([k, r, t]) =>
+    const cabT = (rot) => `<thead><tr><th>#</th><th class="esq">${rot}</th><th><button type="button" class="esc-ord" data-escord="pos" aria-pressed="${ord === "pos"}" title="Ordenar pela posição">Pos.${ord === "pos" ? "▾" : ""}</button></th>${cols.map(([k, r, t]) =>
       `<th class="c-${k}"><button type="button" class="esc-ord" data-escord="${k}" aria-pressed="${ord === k}" title="${t}: ordenar">${r}${ord === k ? "▾" : ""}</button></th>`).join("")}</tr></thead>`;
     const porValor = (lista) => lista.slice().sort((x, y) => valorEsc(temporadaDe(p, l, y), ord, tit5De(p, l, y)) - valorEsc(temporadaDe(p, l, x), ord, tit5De(p, l, x)) || PROF(x.pos) - PROF(y.pos));
     let corpo;
@@ -2255,8 +2337,7 @@
     } else corpo = `<p class="sub">Sem escalação.</p>`;
     return `<div class="esc-lado"><div class="esc-cab ${l === "h" ? "c" : "f"}">${escudo(tid)}<b>${h(nomeTime(tid))}</b><span class="sub">${h((e && e.form) || "")}</span></div>${corpo}</div>`;
   }
-  const barraOrdemEsc = () => `<div class="esc-ordem" role="group" aria-label="Ordenar jogadores"><span class="sub">Ordenar por</span>${ORD_ESC.map(([k, r]) =>
-    `<button type="button" class="chip" data-escord="${k}" aria-pressed="${estado.escOrd === k}">${r}</button>`).join("")}</div>`;
+
   document.addEventListener("click", (e) => {
     const t = e.target.closest && e.target.closest("[data-escord]");
     if (!t) return;
@@ -2282,10 +2363,10 @@
       const temElenco = ele && ((ele.h && Object.keys(ele.h.jog).length) || (ele.a && Object.keys(ele.a.jog).length));
       const t5 = p.vv && p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a);
       return `<div class="painel-corpo">${avisoFonte()}<div class="vazio vazio-curto"><strong>Escalações ainda não divulgadas</strong>Elas costumam sair cerca de 1 hora antes do jogo.${temElenco ? " Enquanto isso, veja os prováveis titulares e o elenco de cada time." : " Carregando os elencos…"}</div>
-        ${desf}${temElenco ? `${campinhoComOpcoes(code, p, null, p.vv && p.vv.des) || (() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: os da escalação escolhida acima (provável do 365Scores ou ideal do ScanBall); sem nenhuma das duas, o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}). Não é a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada, somando todas as competições do time.</p>` : ""}</div>`;
+        ${desf}${temElenco ? `${campinhoComOpcoes(code, p, null, p.vv && p.vv.des) || (() => { const ep = escalacaoProvavel(p); return ep ? campinho(p, ep).replace('<div class="campo-bloco">', '<div class="campo-bloco campo-provavel"><p class="campo-aviso">Provável escalação · estimativa pelos minutos na temporada, não é a oficial</p>') : ""; })()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div><p class="sub nota"><b>Prováveis titulares</b>: os da escalação escolhida acima (provável do 365Scores ou ideal do ScanBall); sem nenhuma das duas, o goleiro e os 10 jogadores de linha com mais minutos na temporada (${h(temporada || "")}). Não é a escalação oficial.${t5 ? " <b>Tit.</b>: em quantas das últimas partidas do time o jogador começou jogando." : ""} J, Min, G, A, CG e Cart.: números na temporada, somando todas as competições do time.</p>` : ""}</div>`;
     }
     return `<div class="painel-corpo">${avisoFonte()}${avEsc}${desf}${campinhoComOpcoes(code, p, e, p.vv && p.vv.des) || campinho(p, e)}
-      ${barraOrdemEsc()}<div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div>
+      <div class="esc-grade">${tabelaJogadores(p, "h", p.h)}${tabelaJogadores(p, "a", p.a)}</div>
       <p class="sub nota">J, Min, G, A, CG e Cart.: números na temporada${temporada ? " (" + h(temporada) + ")" : ""}, somando todas as competições do time${nComp > 1 ? ` (${nComp} competições)` : ""}${ele ? "" : " (carregando…)"}.${p.vv.tit5 && (p.vv.tit5.h || p.vv.tit5.a) ? " Tit.: em quantas das últimas partidas do time o jogador começou jogando." : ""} Ícones ao lado do nome: o que fez neste jogo (⚽ gol · A assistência · ▲ entrou · ▼ saiu).</p></div>`;
   }
   // ---------- último lance (linha do card do painel) e textos do lance a lance
@@ -2363,17 +2444,17 @@
       guardar("pv_fix", estado.pvFix); telaPainelVivo(); return;
     }
     const g = e.target.closest && e.target.closest("[data-grafjanela]");
-    if (g) { e.preventDefault(); e.stopPropagation(); abrirGrafico(g.dataset.grafjanela); return; }
+    if (g) { e.preventDefault(); e.stopPropagation(); fecharOdMenu(); abrirGrafico(g.dataset.grafjanela); return; }
     const r = e.target.closest && e.target.closest("[data-radar]");
-    if (r) { e.preventDefault(); e.stopPropagation(); abrirRadar(r.dataset.radar); return; }
+    if (r) { e.preventDefault(); e.stopPropagation(); fecharOdMenu(); abrirRadar(r.dataset.radar); return; }
     const b = e.target.closest && e.target.closest("[data-janela]");
     if (!b) return;
     e.preventDefault(); e.stopPropagation();
-    abrirJanela(b.dataset.janela);
+    fecharOdMenu(); abrirJanela(b.dataset.janela);
   }, true);
 
   function abaAoVivo(p, code) {
-    return `<div class="painel-corpo">${avisoFonte()}${code && !MODO_JANELA ? `<div class="vivo-acoes">${botaoRadar(code, p)}${botaoGraf(code, p)}${botaoJanela(code, p)}</div>` : ""}${graficoPressao(p, undefined, code)}${blocoAoVivo(p) || '<p class="sub">Estatísticas e lances aparecem quando o jogo começar.</p>'}</div>`;
+    return `<div class="painel-corpo">${avisoFonte()}${code && !MODO_JANELA ? `<div class="vivo-acoes">${botaoMenu("janelas", "Abrir em janela", ` data-rota="${h(code)}/${h(p.i)}"`)}</div>` : ""}${graficoPressao(p, undefined, code)}${blocoAoVivo(p) || '<p class="sub">Estatísticas e lances aparecem quando o jogo começar.</p>'}</div>`;
   }
 
   // ---------- janela pequena de um jogo (?janela=1#jogo/...): placar, gráfico, radar e estatísticas
@@ -2494,10 +2575,9 @@
     const filtro = FILTROS_PV.some((f) => f[0] === estado.pvFiltro) ? estado.pvFiltro : "todos";
     const passaPv = (x, f) => { const l = avDe.get(x) || []; return f === "todos" || (f === "aviso" ? l.length > 0 : l.some((a) => a.tipo === f)); };
     const vivos = todosVivos.filter((x) => passaPv(x, filtro));
-    const chipsPv = todosVivos.length ? `<div class="chips pv-filtros" role="group" aria-label="Filtrar pelos avisos">${FILTROS_PV.map(([k, rot]) => {
-      const q = todosVivos.filter((x) => passaPv(x, k)).length;
-      return `<button type="button" class="chip${q ? "" : " chip-zero"}" data-pvfiltro="${k}" aria-pressed="${filtro === k}">${rot} <small>${q}</small></button>`;
-    }).join("")}<button type="button" class="chip chip-pre" data-pvpre role="switch" aria-checked="${usaPre()}" title="${usaPre() ? "Os avisos usam o pré-jogo para completar (favorito, over 2,5, ambas marcam, horário dos gols). Toque para usar só o ao vivo." : "Os avisos usam só o ao vivo. Toque para completar com o pré-jogo."}"><i></i>Usar o pré-jogo</button></div>` : "";
+    // só os filtros que têm jogo agora (e o escolhido)
+    const comJogos = FILTROS_PV.map(([k, rot]) => [k, rot, todosVivos.filter((x) => passaPv(x, k)).length]).filter(([k, , q]) => k === "todos" || q || k === filtro);
+    const chipsPv = comJogos.length > 1 ? `<div class="chips pv-filtros" role="group" aria-label="Filtrar pelos avisos">${comJogos.map(([k, rot, q]) => `<button type="button" class="chip" data-pvfiltro="${k}" aria-pressed="${filtro === k}">${rot} <small>${q}</small></button>`).join("")}</div>` : "";
     // com o pré-jogo ligado, o aviso que o pré-jogo confirma sobe um pouco na lista
     const pesoAv = (x) => { const l = avDe.get(x) || []; return l.length ? Math.max(...l.map((a) => AV[a.tipo].prior + (usaPre() && a.apoioPre ? 0.5 : 0))) : 0; };
     const pesoFav = (x) => (favoritos.has(chaveFav(x.code, x.p)) ? 4 : 0) + (favTimes.has(String(x.p.h)) || favTimes.has(String(x.p.a)) ? 2 : 0) + (favLigas.has(x.code) ? 1 : 0);
@@ -2608,23 +2688,21 @@
           <th scope="col" class="pvl-casa">Casa</th><th scope="col" class="pvl-placar">Placar</th><th scope="col" class="pvl-fora">Fora</th><th scope="col" class="pvl-odds">Odds pré</th>
           ${cols.slice(1).map(cab).join("")}<th scope="col"><span class="sr">Abrir</span></th></tr></thead>
         <tbody>${linhas.map(linha).join("")}</tbody></table></div>
-        <p class="sub nota pvl-nota">Números casa-fora. Fundo colorido: um time com bem mais que o outro (3 ou mais a mais e quase o dobro). AP 10' = ataques perigosos nos últimos 10 minutos. Toque no título de uma coluna para ordenar: pela <b>soma</b> dos dois times ou pela <b>diferença</b> entre eles (escolha acima da tabela). Posse e pressão sempre ordenam pelo time que mais domina.</p></div>`;
+        <p class="sub nota pvl-nota">Números casa-fora. Fundo colorido: um time com bem mais que o outro (3 ou mais a mais e quase o dobro). AP 10' = ataques perigosos nos últimos 10 minutos. Toque no título de uma coluna para ordenar: pela <b>soma</b> dos dois times ou pela <b>diferença</b> entre eles (escolha nas opções, lá em cima). Posse e pressão sempre ordenam pelo time que mais domina.</p></div>`;
     };
     const modoPv = estado.pvModo === "lista" ? "lista" : "cards";
-    const trocaOrdem = `<label class="pv-ordem"><span>Ordem</span><select data-pvordem aria-label="Ordem dos jogos">${[["tempo", "Tempo de jogo"], ["avisos", "Avisos primeiro"], ["liga", "Por liga"]].map(([k, r]) => `<option value="${k}"${ordemPv === k ? " selected" : ""}>${r}</option>`).join("")}</select></label>`;
-    const trocaModo = trocaOrdem + `<div class="pv-modo" role="group" aria-label="Como mostrar os jogos">${[["cards", "▦ Cards"], ["lista", "☰ Lista"]].map(([k, rot]) => `<button type="button" class="chip" data-pvmodo="${k}" aria-pressed="${modoPv === k}">${rot}</button>`).join("")}</div>`;
+    const trocaModo = botaoMenu("vivo", { tempo: "Por tempo de jogo", avisos: "Avisos primeiro", liga: "Por liga" }[ordemPv]);
     const linhaProx = (x) => `<li><button type="button" data-ir="jogo/${x.code}/${x.p.i}"><span class="data">${hora(x.p.d)}</span>${seloComp(x.code)}${h(nomeTime(x.p.h))} × ${h(nomeTime(x.p.a))}</button></li>`;
     const linhaFim = (x) => `<li><button type="button" data-ir="jogo/${x.code}/${x.p.i}"><span class="data">Fim</span>${seloComp(x.code)}${h(nomeTime(x.p.h))} <b>${x.p.fh}×${x.p.fa}</b> ${h(nomeTime(x.p.a))}</button></li>`;
     pintarApp("aovivo", `<section class="painel-vivo">
       ${avisoFonte()}<div class="pv-cab"><h2>Ao vivo agora</h2><span class="sub">${todosVivos.length ? `${todosVivos.length} ${todosVivos.length === 1 ? "jogo" : "jogos"} · atualiza sozinho` : ""}</span>${todosVivos.length ? trocaModo : ""}</div>
-      ${chipsPv ? chipsPv.replace(/<\/div>$/, `<a class="chip chip-link" href="#avisos">⚙ Avisos e notificações</a></div>`) : ""}
+      ${chipsPv}
       ${vivos.length ? (modoPv === "lista" ? (() => {
         // fixados seguem o mesmo filtro e a mesma ordem da lista (ordem escolhida ou coluna tocada)
         let fixos = vivos.filter((x) => estado.pvFix.includes(chaveFix(x)));
         const col = COL_PV.find((c) => c[0] === estado.pvOrd);
         if (col) fixos = fixos.map((x) => [x, valorOrd(col, dadosLinha(x))]).sort((a, b) => (b[1] ?? -1) - (a[1] ?? -1)).map((z) => z[0]);
-        const tipoOrd = `<div class="pv-ordtipo" role="group" aria-label="Ao ordenar uma coluna, usar"><span class="sub">Ordenar colunas por</span>${[["soma", "Σ Soma"], ["dif", "Δ Diferença"]].map(([k, r]) => `<button type="button" class="chip" data-pvordtipo="${k}" aria-pressed="${(estado.pvOrdTipo === "dif" ? "dif" : "soma") === k}" title="${k === "dif" ? "Jogos com a maior diferença entre os times primeiro (ex.: 9-1 em chutes vem antes de 6-6)" : "Jogos com o maior total dos dois times primeiro (ex.: 6-6 em chutes vem antes de 9-1)"}">${r}</button>`).join("")}${col ? "" : `<span class="sub">· toque no título de uma coluna</span>`}</div>`;
-        return tipoOrd + (fixos.length ? `<div class="pv-fixos"><h3 class="pv-fixos-tit">${PINO_SVG} Fixados <span class="sub">${fixos.length} · toque no alfinete para soltar</span></h3><div class="pv-grade">${fixos.map(card).join("")}</div></div>` : "") + tabelaPv(vivos);
+        return (fixos.length ? `<div class="pv-fixos"><h3 class="pv-fixos-tit">${PINO_SVG} Fixados <span class="sub">${fixos.length} · toque no alfinete para soltar</span></h3><div class="pv-grade">${fixos.map(card).join("")}</div></div>` : "") + tabelaPv(vivos);
       })() : `<div class="pv-grade">${vivos.map(card).join("")}</div>`) : todosVivos.length ? `<div class="painel"><div class="vazio vazio-curto"><strong>Nenhum jogo com esse aviso agora</strong>Os jogos aparecem aqui sozinhos quando o aviso acender.</div></div>` : `<div class="painel"><div class="vazio"><strong>Nenhum jogo rolando agora</strong>Os jogos aparecem aqui assim que a bola rolar, com placar, minuto, gráfico de pressão e estatísticas.</div></div>`}
       ${proximos.length || encerradosHoje.length ? `<div class="pv-listas">
         ${proximos.length ? `<div class="painel"><div class="painel-cab"><h3>Próximos jogos</h3></div><ul class="lista-simples pv-lista">${proximos.map(linhaProx).join("")}</ul></div>` : ""}
@@ -3001,11 +3079,6 @@
     testeTimer = setTimeout(() => { const el = document.getElementById("f-teste-res"); if (el) el.innerHTML = resumoBacktest(); }, 250);
   }
 
-  function iconeRecolher() {
-    return recolhidas.size
-      ? `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 9l5-5 5 5M7 15l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Expandir</span>`
-      : `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 4l5 5 5-5M7 20l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Recolher</span>`;
-  }
 
   const nFiltrosTela = () => nFiltros(estado.filtro) + (estado.filtroPre && estado.filtroPre.size ? 1 : 0);
   function botaoFiltros() {
@@ -3033,19 +3106,12 @@
                 <button class="botao-q seta" type="button" data-passo="1" aria-label="Próximo dia" title="Próximo dia" ${estado.dia >= diaMax() ? "disabled" : ""}>›</button>
                 ${estado.dia !== base ? `<button class="botao-q texto" type="button" data-passo="0">Hoje</button>` : ""}
               </div>
-              <label class="sel-mini"><span>Ordenar por</span>
-                <select id="ordenar">${[["hora", "Hora de início"], ["comp", "Campeonato"], ["chance", "Maior chance"]].map(([k, r]) => `<option value="${k}" ${estado.ordem === k ? "selected" : ""}>${r}</option>`).join("")}</select></label>
-              <button class="botao-q com-nome" type="button" id="ocultar" aria-pressed="${!!estado.ocultarEncerrados}" title="${estado.ocultarEncerrados ? "Mostrar jogos encerrados" : "Esconder jogos encerrados"}" aria-label="${estado.ocultarEncerrados ? "Mostrar jogos encerrados" : "Esconder jogos encerrados"}">
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>${estado.ocultarEncerrados ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2"/>' : ""}</svg><span>${estado.ocultarEncerrados ? "Mostrar encerrados" : "Ocultar encerrados"}</span></button>
               <button class="botao-q" type="button" id="so-fav" aria-pressed="${!!estado.soFavoritos}" title="Mostrar só jogos, times e ligas favoritos">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="${estado.soFavoritos ? "var(--cartao)" : "none"}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-                Favoritos</button>
-              <button class="botao-q com-nome" type="button" id="recolher" title="${recolhidas.size ? "Expandir jogos" : "Recolher jogos"}" aria-label="${recolhidas.size ? "Expandir jogos" : "Recolher jogos"}">${iconeRecolher()}</button>
-            </div>
-            <div class="tb-linha">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="${estado.soFavoritos ? "var(--cartao)" : "none"}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span>Favoritos</span></button>
               <button class="botao-q com-nome" type="button" id="abrir-filtros" aria-expanded="${!!estado.painelFiltro}" aria-pressed="${nFiltrosTela() > 0}" title="Filtros">${botaoFiltros()}</button>
               <label class="busca-caixa"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <input class="busca" id="busca" type="search" placeholder="Buscar confronto ou campeonato" value="${h(estado.busca || "")}" aria-label="Buscar confronto ou campeonato"></label>
+              ${botaoMenu("jogos", "Opções", "", "so-icone")}
               <span class="tb-contagem" id="tb-contagem" aria-live="polite"></span>
             </div>
             </div>
@@ -3059,7 +3125,6 @@
     renderListaJogos();
     const inp = document.getElementById("escolher-dia");
     inp.addEventListener("change", () => { if (inp.value) { estado.dia = limitarDia(inp.value); telaJogos(); } });
-    document.getElementById("ordenar").addEventListener("change", (e) => { estado.ordem = e.target.value; guardar("ordem", estado.ordem); renderListaJogos(); });
     document.getElementById("busca").addEventListener("input", (e) => { estado.busca = e.target.value; renderListaJogos(); });
     ligarPainelFiltros();
   }
@@ -3159,9 +3224,7 @@
     barraGrupos();
     const lista = jogosVisiveis();
     const totalDia = todasPartidas().filter((x) => x.dia === estado.dia).length;
-    const rec = document.getElementById("recolher");
-    if (rec) { const t = recolhidas.size ? "Expandir jogos" : "Recolher jogos"; rec.title = t; rec.setAttribute("aria-label", t); morfar(rec, iconeRecolher()); }
-    const filtrando = lista.length !== totalDia;
+        const filtrando = lista.length !== totalDia;
     const tbc = document.getElementById("tb-contagem");
     if (tbc) morfar(tbc, totalDia ? `${filtrando ? `${lista.length} de ${totalDia} jogos` : `${totalDia} jogo${totalDia > 1 ? "s" : ""}`}${nFiltrosTela() ? ` · <button class="link" type="button" id="l-limpar2">limpar filtros</button>` : ""}` : "");
     const contagem = bolsaFora() ? `<div class="aviso-fonte aviso-leve" role="status">Odds da bolsa (Ticklay) indisponíveis no momento: mostrando as odds da bet365.</div>` : "";
@@ -4633,8 +4696,10 @@
     try { ms = analiseDoDia(diaDe(p.d)).selos.get(code + ":" + p.i); } catch (e) { ms = null; }
     return ms ? { dica: "Análise ScanBall: " + ms.map(([id, pos]) => `${anNome(id)} (${pos}º)`).join(" · ") } : null;
   }
-  function tagsAn(tags) {
-    return `<ul class="an-tags">${tags.map(([ic, t, cls]) => `<li${cls ? ` class="${cls}"` : ""}><i aria-hidden="true">${ic}</i><span>${h(t)}</span></li>`).join("")}</ul>`;
+  estado.anAbertos = new Set();
+  function tagsAn(tags, k) {
+    const todos = tags.length <= 4 || estado.anAbertos.has(k), ver = todos ? tags : tags.slice(0, 3);
+    return `<ul class="an-tags">${ver.map(([ic, t, cls]) => `<li${cls ? ` class="${cls}"` : ""}><i aria-hidden="true">${ic}</i><span>${h(t)}</span></li>`).join("")}</ul>${tags.length > 4 ? `<button type="button" class="link an-ver" data-anver="${h(k)}">${todos ? "Mostrar menos" : `Ver mais ${tags.length - 3} pontos`}</button>` : ""}`;
   }
   // odd mostrada no item: no lay, o preço do lay do placar na bolsa (coluna Contra); nos outros, a odd do favorito
   function oddItemAn(x, met) {
@@ -4667,7 +4732,7 @@
         <span class="an-jogo">${escudo(p.h)}<b>${h(nomeTime(p.h))}</b>${meio}<b>${h(nomeTime(p.a))}</b>${escudo(p.a)}</span>
         ${oi ? `<span class="an-odd" title="${h(oi.tit)}">${h(oi.txt)}</span>` : ""}
         <span class="an-nota" title="Nota do jogo neste método (0 a 100)"><i style="width:${Math.round(x.nota)}%"></i><b>${Math.round(x.nota)}</b></span></div>
-      ${linhaRes}${tagsAn(tl ? [tl, ...x.tags] : x.tags)}</li>`;
+      ${linhaRes}${tagsAn(tl ? [tl, ...x.tags] : x.tags, x.code + ":" + p.i)}</li>`;
   }
   function telaAnalise() {
     const base = hoje(), ontem = somarDias(base, -1);
@@ -4691,7 +4756,7 @@
       <div class="painel-cab"><h2>Análise ScanBall</h2>
         <div class="alternar an-dias" role="group" aria-label="Dia">${dias.map(([d, r]) => `<button type="button" data-andia="${d}" aria-pressed="${estado.anDia === d}">${r}</button>`).join("")}</div></div>
       <div class="painel-corpo">
-        <p class="sub an-intro">${passado ? "Indicações de ontem, guardadas antes de cada jogo começar, com o resultado de cada uma." : `Os jogos do dia que mais combinam com cada método, separados pelos números do site (${A.n} ${A.n === 1 ? "jogo analisado" : "jogos analisados"}). Os indicados ganham o selo <span class="an-selo-g">SB</span> na lista de jogos.`} As indicações ficam guardadas: quando o jogo termina, aparece ✅ se o método deu certo ou ❌ se não deu.</p>
+        <details class="an-como"><summary>${passado ? "Indicações de ontem" : `${A.n} ${A.n === 1 ? "jogo analisado" : "jogos analisados"}`} · como funciona</summary><p class="sub an-intro">${passado ? "Indicações de ontem, guardadas antes de cada jogo começar, com o resultado de cada uma." : `Os jogos do dia que mais combinam com cada método, separados pelos números do site (${A.n} ${A.n === 1 ? "jogo analisado" : "jogos analisados"}). Os indicados ganham o selo <span class="an-selo-g">SB</span> na lista de jogos.`} As indicações ficam guardadas: quando o jogo termina, aparece ✅ se o método deu certo ou ❌ se não deu.</p></details>
         ${painelDesempenho()}
         <div class="chips an-metodos" role="group" aria-label="Método">${AN_METODOS.map(([id, ic, nome]) => `<button type="button" class="chip-av" data-anmet="${id}" aria-pressed="${id === met[0]}"><i>${ic}</i>${h(nome)}<b>${Math.min(listas[id].length, AN_N)}</b></button>`).join("")}</div>
         <div class="an-desc"><span>${h(met[3])}</span>${placarDia}${met[0] === "back1" ? `<span class="an-oddmin">odd mínima do favorito <span class="alternar" role="group" aria-label="Odd mínima">${oddBt(1.3)}${oddBt(1.4)}</span></span>` : ""}</div>
@@ -4703,9 +4768,10 @@
   }
   app.addEventListener("toggle", (ev) => { if (ev.target.classList && ev.target.classList.contains("an-desemp")) guardar("an_desemp", ev.target.open); }, true);
   app.addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-anmet],[data-andia],[data-anodd],[data-anmais]");
+    const b = ev.target.closest("[data-anmet],[data-andia],[data-anodd],[data-anmais],[data-anver]");
     if (!b) return;
     const ds = b.dataset;
+    if (ds.anver) { ev.stopImmediatePropagation(); const a = estado.anAbertos; a.has(ds.anver) ? a.delete(ds.anver) : a.add(ds.anver); const y = window.scrollY; telaAnalise(); window.scrollTo(0, y); return; }
     if (ds.anmet) { estado.anMetodo = ds.anmet; guardar("an_metodo", ds.anmet); estado.anMais = false; }
     else if (ds.andia) { estado.anDia = ds.andia; estado.anMais = false; }
     else if (ds.anodd) { estado.anOddMin = Number(ds.anodd); guardar("an_oddmin", estado.anOddMin); memoAn.clear(); }
@@ -4959,11 +5025,6 @@
     });
   }
 
-  function controleUltimos() {
-    return `<div class="alternar" role="group" aria-label="Quantidade de jogos">
-          <button type="button" data-ultimos="5" aria-pressed="${estado.ultimos === 5}">Últimos 5</button>
-          <button type="button" data-ultimos="0" aria-pressed="${!estado.ultimos}">Todos</button></div>`;
-  }
 
   // quantos jogos terminaram com 0, 1, 2, 3, 4 e 5+ gols
   function distribuicaoGols(jogos, tid, lado, cls) {
@@ -4977,7 +5038,7 @@
       dica: `${i === 5 ? "5 ou mais" : i} ${i === 1 ? "gol" : "gols"}: ${c} de ${n} jogos (${pct(c)}%)` })), cls, { min: 6 });
     const media = n ? fNum(fim.reduce((s, p) => s + p.fh + p.fa, 0) / n, 2) : "–";
     return `<div class="lateral">
-      <div class="lateral-cab"><h3>${h(titulo)}</h3>${controleUltimos()}</div>
+      <div class="lateral-cab"><h3>${h(titulo)}</h3></div>
       ${n ? `${grafico}<p class="legenda-bolas"><span>${n} jogos · média de ${media} gols por jogo</span></p>` : `<p class="sub">Sem jogos encerrados antes desta partida.</p>`}
     </div>`;
   }
@@ -5011,7 +5072,7 @@
       const cols = PERIODOS.map((rot, i) => ({ a: b.pm[i], b: b.ps[i], rot, dica: `${rot}: ${b.pm[i]} ${b.pm[i] === 1 ? "gol marcado" : "gols marcados"}, ${b.ps[i]} ${b.ps[i] === 1 ? "sofrido" : "sofridos"}` }));
       return graficoColunas(cols, cls, { min: 6 }) + legendaDupla(cls, `mais marca: <b>${PERIODOS[iM]}</b> · mais sofre: <b>${PERIODOS[iS]}</b>`);
     })() : `<p class="sub">Ainda sem o minuto dos gols destes jogos.</p>`;
-    return `<div class="lateral"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, "Gols por período"))}</h3>${controleUltimos()}</div>${corpo}</div>`;
+    return `<div class="lateral"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, "Gols por período"))}</h3></div>${corpo}</div>`;
   }
   function painelTipos(tid, jogos, lado, cls) {
     const b = M.bucketDeJogos(jogos, tid);
@@ -5022,7 +5083,7 @@
     const corpo = semTipo ? `<p class="sub">A narração destes jogos não diz como foram os gols (${b.tm.n} marcados e ${b.ts.n} sofridos sem o tipo).</p>`
       : b.jg ? graficoColunas(tipos.map(([k]) => ({ a: b.tm[k], b: b.ts[k], rot: CURTO[k], dica: `${NOME[k]}: ${b.tm[k]} marcados, ${b.ts[k]} sofridos` })), cls, { min: 8, extra: "tipos" })
       + legendaDupla(cls, `${b.tm.n} gols marcados e ${b.ts.n} sofridos nesses jogos`) : `<p class="sub">Ainda sem o detalhe dos gols destes jogos.</p>`;
-    return `<div class="lateral lateral-tipos"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, "Tipos de gol"))}</h3>${controleUltimos()}</div>${corpo}</div>`;
+    return `<div class="lateral lateral-tipos"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, "Tipos de gol"))}</h3></div>${corpo}</div>`;
   }
   // Extras: gráfico jogo a jogo (a favor para cima, contra para baixo) com a estatística escolhida
   const EX_LAT = [["esc", "Escanteios", 0], ["cart", "Cartões", 1], ["ch", "Chutes", 3], ["cg", "No gol", 4]];
@@ -5046,9 +5107,7 @@
     });
     const med = (i) => (com.length ? fNum(com.reduce((s2, x) => s2 + x.v[i], 0) / com.length, 1) : "–");
     const medT = com.length ? fNum(com.reduce((s2, x) => s2 + x.v[0] + x.v[1], 0) / com.length, 1) : "–";
-    const chips = `<div class="ex-chips" role="group" aria-label="Estatística do gráfico">${EX_LAT.map(([c, r]) => `<button type="button" class="chip" data-exlat="${c}" aria-pressed="${c === chave}">${r}</button>`).join("")}</div>`;
-    return `<div class="lateral"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, rot))}</h3>${controleUltimos()}</div>
-      ${chips}
+    return `<div class="lateral"><div class="lateral-cab"><h3>${h(tituloLado(lado, tid, rot))}</h3></div>
       ${fim.length ? `${graficoColunas(colunas, cls)}
         <div class="ex-medias"><span><small>A favor</small><b class="${cls}">${med(0)}</b></span><span><small>Contra</small><b>${med(1)}</b></span><span><small>No jogo</small><b>${medT}</b></span></div>
         ${legendaDupla(cls, `média por jogo · ${com.length} de ${fim.length} jogos com estatísticas · toque numa barra para abrir o jogo`).replace("marcados", "a favor").replace("sofridos", "contra")}`
@@ -5078,8 +5137,7 @@
         <span class="r ${r}">${r}</span></li>`;
     }).join("");
     return `<div class="lateral">
-      <div class="lateral-cab"><h3>${h(titulo)}</h3>
-        ${controleUltimos()}</div>
+      <div class="lateral-cab"><h3>${h(titulo)}</h3></div>
       ${itens ? `<ul class="lista-lateral">${itens}</ul>` : `<p class="sub">Sem jogos encerrados antes desta partida.</p>`}
     </div>`;
   }
@@ -5236,8 +5294,14 @@
     // o jogo acabou com a pessoa olhando o ao vivo: continua no gráfico (não pula para outra aba no apito final)
     else if (!estado.abaManual && estado.abaAuto === chaveJogo && listaAbas.some((a) => a[0] === "aovivo")) aba = "aovivo";
     estado.abaVista = aba;
-    const abas = `<nav class="abas-jogo" aria-label="Seções do jogo">${listaAbas.map(([id, rot]) =>
-      `<button type="button" data-abajogo="${id}" aria-current="${id === aba}">${rot}</button>`).join("")}</nav>`;
+    // 13 abas viraram 6: as de estatística e as de tabela ficam numa segunda linha, só quando o grupo está aberto
+    const rotulo = Object.fromEntries(listaAbas), grupos = [["pre"], ["odds"], ["Estatísticas", "inteiro", "tempos", "overs", "periodos", "gtipos", "extras", "proj"], ["Tabela", "tabela", "rank"], ["escalacoes"], ["aovivo"]]
+      .map((g) => (g.length === 1 ? [rotulo[g[0]], g] : [g[0], g.slice(1).filter((x) => rotulo[x])])).filter(([r, ids]) => r && ids.length && rotulo[ids[0]]);
+    const memG = ler("aba_grupo", {}), nomeSub = { inteiro: "Jogo inteiro", tempos: "Por tempo", gtipos: "Tipos de gol", tabela: rotulo.tabela === "Artilharia" ? "Artilharia" : "Classificação" };
+    const doGrupo = grupos.find(([, ids]) => ids.includes(aba));
+    const abas = `<nav class="abas-jogo" aria-label="Seções do jogo">${grupos.map(([rot, ids]) => { const id = ids.includes(aba) ? aba : ids.includes(memG[ids[0]]) ? memG[ids[0]] : ids[0];
+      return `<button type="button" data-abajogo="${id}" data-grupo="${ids[0]}" aria-current="${ids.includes(aba)}">${rot}</button>`; }).join("")}</nav>
+      ${doGrupo && doGrupo[1].length > 1 ? `<div class="sub-nav" role="group" aria-label="${doGrupo[0]}">${doGrupo[1].map((id) => `<button type="button" data-abajogo="${id}" data-grupo="${doGrupo[1][0]}" aria-current="${id === aba}">${nomeSub[id] || rotulo[id]}</button>`).join("")}</div>` : ""}`;
 
     let conteudo;
     if (TABELAS_JOGO[aba]) {
@@ -5247,7 +5311,6 @@
       const tempo = aba === "tempos" ? (estado.tempo === 2 ? 2 : 1) : 0;
       if (tempo) { jh = jogosDoTempo(jh, tempo); ja = jogosDoTempo(ja, tempo); }
       const bH = M.bucketDeJogos(jh, p.h), bA = M.bucketDeJogos(ja, p.a);
-      const titulos = { inteiro: "Jogo inteiro", tempos: `${tempo}º tempo`, overs: "Overs", gtipos: "Tipos de gols", periodos: "Períodos dos gols", extras: "Extras" };
       const semDetalhe = (aba === "gtipos" || aba === "periodos") ? !(bH.jg + bA.jg) : aba === "extras" ? !(bH.je + bA.je) : false;
       // a narração de algumas competições (ex.: 2. Bundesliga) não diz como foi o gol: vários gols e nenhum com tipo
       const comTipo = (b) => TIPOS_GOL.reduce((s2, [k]) => s2 + (b.tm[k] || 0) + (b.ts[k] || 0), 0);
@@ -5257,20 +5320,15 @@
         : aba === "periodos" ? painelPeriodos(tid, jogos, ladoX, cls)
         : aba === "gtipos" ? painelTipos(tid, jogos, ladoX, cls)
         : listaLateral(code, tid, jogos, ladoX, tempo));
-      const botoesTempo = tempo ? `<div class="tempo-botoes" role="group" aria-label="Tempo">
-          <button type="button" data-tempo="1" aria-pressed="${tempo === 1}">1º tempo</button>
-          <button type="button" data-tempo="2" aria-pressed="${tempo === 2}">2º tempo</button></div>` : "";
-      conteudo = `<div class="tres-colunas">
+      const seg = (at, ops, sel, rot) => `<div class="alternar" role="group" aria-label="${rot}">${ops.map(([v, r]) => `<button type="button" data-${at}="${v}" aria-pressed="${String(v) === String(sel)}">${r}</button>`).join("")}</div>`;
+      const barra = `<div class="est-barra">${tempo ? seg("tempo", [[1, "1º tempo"], [2, "2º tempo"]], tempo, "Tempo") : ""}${aba === "extras" ? seg("exlat", EX_LAT.map(([c, r]) => [c, r]), estado.exLat, "Estatística do gráfico") : ""}
+        ${seg("ultimos", [[5, "Últimos 5"], [0, "Todos"]], estado.ultimos === 5 ? 5 : 0, "Quantidade de jogos")}${seg("recorte", [["lado", "Casa e fora"], ["total", "Total"]], lado ? "total" : "lado", "Recorte")}</div>`;
+      conteudo = `${barra}<div class="tres-colunas">
         ${lateral(p.h, jh, ladoH, "c")}
         <div class="centro-stats">
-          <div class="centro-cab"><h3>${titulos[aba]}</h3>
-            <div class="alternar" role="group" aria-label="Recorte">
-              <button type="button" data-recorte="lado" aria-pressed="${!lado}">Casa-Fora</button>
-              <button type="button" data-recorte="total" aria-pressed="${lado}">Total</button></div></div>
           <div class="centro-nomes"><span class="c">${h(nomeTime(p.h))}</span><span class="f">${h(nomeTime(p.a))}</span></div>
           ${semTipo ? `<div class="vazio vazio-curto"><strong>Sem o tipo dos gols nesta competição</strong>A narração da ESPN destes jogos só diz que saiu o gol, sem contar como (cabeça, pênalti, de fora da área…). Por isso não dá para separar por tipo — não é que não houve gols assim.</div>` : semDetalhe ? `<div class="vazio vazio-curto">Ainda sem ${aba === "extras" ? "estatísticas" : "detalhe dos gols"} destes jogos. ${B5 ? "Elas vão sendo baixadas aos poucos nas atualizações." : "Disponível com a fonte principal de dados."}</div>` : tabelaCentral(tempo ? "tempo" : aba, bH, bA)}
           ${aba === "extras" ? blocoXg(code, p) + blocoAtaques5d(code, p) : ""}
-          ${botoesTempo}
           <p class="sub nota">${aba === "gtipos" ? "Porcentagem sobre os gols com a narração do lance; um gol pode ter mais de um tipo (ex.: de cabeça após escanteio). " : aba === "periodos" ? "Porcentagem sobre os gols de cada time; acréscimos contam no fim de cada tempo. " : ""}${tempo ? `Cada jogo conta só pelo placar do ${tempo}º tempo. ` : ""}${fim ? "Números de antes desta partida. " : ""}${estado.ultimos ? "Considerando os últimos 5 jogos" : "Considerando todos os jogos"} ${lado ? "no total" : "do mandante em casa e do visitante fora"}.</p>
         </div>
         ${lateral(p.a, ja, ladoA, "f")}
@@ -5662,18 +5720,13 @@
     const maxA = Math.max(...r.map((x) => Math.max(x.ataque || 0, x.defesa || 0)), 1.5);
     const destaque = (k) => (ordem[0] === k || (k === "evol" && ordem[0] === "queda") ? "ordenada" : "");
     const th = (k, rot, extra = "", title = "") => `<th class="${extra} ${destaque(k)}" ${title ? `title="${title}"` : ""}><button type="button" class="th-ordenar" data-rkordem="${k === "evol" && ordem[0] === "evol" ? "queda" : k}">${rot}</button></th>`;
-    const chipsTodas = `<button class="chip" type="button" data-ir="ranking/todas" aria-pressed="${todas}">Todas as ligas</button>`;
     const contagem = r.length === totalTimes ? `${r.length} times` : `${r.length} de ${totalTimes} times`;
-    app.innerHTML = `${chipsComp("ranking", todas ? "" : code, chipsTodas)}
+    app.innerHTML = `${chipsComp("ranking", todas ? "" : code, true)}
       <section class="painel" style="margin-top:12px">
         <div class="painel-cab"><h2>Power Ranking · ${todas ? "todas as ligas" : h(nomeComp(code))}</h2>
           <span class="sub">${todas ? "Com todas as ligas juntas, compare a evolução e a forma. O Elo só vale para comparar times da mesma liga." : "Elo calculado com os jogos desta competição: todos começam com 1500, vencer fora e por mais gols vale mais."}</span></div>
         <div class="rk-filtros">
-          <label class="sel-mini"><span>Ordenar por</span><select id="rk-ordem">${ORDENS_RK.map((o) => `<option value="${o[0]}" ${o[0] === ordem[0] ? "selected" : ""}>${o[0] === "elo" && todas ? "Elo (dentro de cada liga)" : o[1]}</option>`).join("")}</select></label>
-          <div class="alternar" role="group" aria-label="Evolução medida em">
-            ${[3, 5, 10].map((k) => `<button type="button" data-rkn="${k}" aria-pressed="${n === k}">Últimos ${k}</button>`).join("")}</div>
-          <div class="alternar" role="group" aria-label="Mostrar">
-            ${[["todos", "Todos"], ["alta", "Em alta"], ["queda", "Em queda"], ["fav", "Favoritos"]].map(([k, rot]) => `<button type="button" data-rkfiltro="${k}" aria-pressed="${estado.rkFiltro === k}">${rot}</button>`).join("")}</div>
+          ${botaoMenu("rank", h((ORDENS_RK.find((o) => o[0] === ordem[0]) || ORDENS_RK[0])[1]))}${estado.rkFiltro !== "todos" ? `<span class="tag-filtro">${{ alta: "só em alta", queda: "só em queda", fav: "só favoritos" }[estado.rkFiltro]}</span>` : ""}
           <span class="sub rk-cont">${contagem}</span>
         </div>
         <div class="painel-corpo tabela-rolagem">${r.length ? `<table class="dados rk">
@@ -5698,7 +5751,6 @@
             <td class="esq ocultar-celular">${forma(x.forma)}</td></tr>`).join("")}</tbody></table>`
           : `<div class="vazio"><strong>${totalTimes ? "Nenhum time com esse filtro" : "Sem jogos encerrados"}</strong>${totalTimes ? (estado.rkFiltro === "fav" ? "Favorite times ou ligas pela estrela para vê-los aqui." : "Troque o filtro acima.") : "O ranking aparece depois da primeira rodada."}</div>`}
         </div></section>`;
-    document.getElementById("rk-ordem").addEventListener("change", (e) => { estado.rkOrdem = e.target.value; guardar("rk_ordem", estado.rkOrdem); telaRanking(todas ? "todas" : code); });
   }
 
   // ------------------------------------------------------------ ARTILHARIA
@@ -5955,7 +6007,6 @@
     if (t.dataset.pushev) { push.ev[t.dataset.pushev] = t.checked ? 1 : 0; salvarPush(); pushSincronizar(); return; }
     const cfg = estado.cfgAv, ds = t.dataset;
     if (ds.avmostrar) { cfg.mostrar[ds.avmostrar] = t.checked; salvarCfgAv(); return; }
-    if (t.hasAttribute("data-pvordem")) { estado.pvOrdem = t.value; guardar("pv_ordem", estado.pvOrdem); telaPainelVivo(); return; }
     if (t.hasAttribute("data-avpre")) { cfg.pre = t.checked; salvarCfgAv(); render(); return; }
     if (ds.icoutro) {
       // só o 1º "caractere visível" (um emoji pode ter vários códigos)
@@ -6531,7 +6582,7 @@
   // ------------------------------------------------------------ eventos
   app.addEventListener("click", (ev) => {
     // botões e gráfico das odds dentro do card do painel ao vivo: não abrem o jogo (o card inteiro é um link)
-    if (ev.target.closest(".painel-vivo-card [data-odsel], .painel-vivo-card [data-prodds], .painel-vivo-card [data-odtam], .painel-vivo-card [data-odtipo], .painel-vivo-card .odv-plot, .painel-vivo-card .pressao-area.com-odds")) return;
+    if (ev.target.closest(".painel-vivo-card [data-odsel], .painel-vivo-card [data-odcfg], .painel-vivo-card .odv-plot, .painel-vivo-card .pressao-area.com-odds")) return;
     const alvo = ev.target.closest("[data-tempo],#abrir-filtros,[data-fquem],#l-add,[data-lremover],[data-lsalvo],[data-lapagar],#l-salvar,#l-limpar,[data-rkordem],[data-rkn],[data-rkfiltro],[data-favtime],[data-favliga],[data-subclass],[data-fav],[data-favgrupo],[data-favgerir],[data-ir],[data-dia],[data-passo],[data-recolher],[data-ultimos],[data-recorte],[data-abajogo],[data-voltar],#ocultar,#so-fav,#recolher,[data-tabela],[data-fcomp],[data-remover],[data-preset],[data-salvo],[data-apagar],#f-add,#f-rodar,#f-salvar");
     if (!alvo) return;
     const ds = alvo.dataset;
@@ -6595,15 +6646,10 @@
     if (ds.dia) { estado.dia = ds.dia; ir("jogos"); return; }
     if (ds.passo != null) { estado.dia = limitarDia(ds.passo === "0" ? hoje() : somarDias(estado.dia || hoje(), Number(ds.passo))); ir("jogos"); return; }
     if (ds.recolher) { recolhidas.has(ds.recolher) ? recolhidas.delete(ds.recolher) : recolhidas.add(ds.recolher); renderListaJogos(); return; }
-    if (alvo.id === "recolher") {
-      if (recolhidas.size) recolhidas.clear(); else comps.forEach((c) => recolhidas.add(c));
-      renderListaJogos(); return;
-    }
-    if (alvo.id === "ocultar") { estado.ocultarEncerrados = !estado.ocultarEncerrados; guardar("ocultar", estado.ocultarEncerrados); manterRolagem(telaJogos); return; }
-    if (alvo.id === "so-fav") { estado.soFavoritos = !estado.soFavoritos; manterRolagem(telaJogos); return; }
+        if (alvo.id === "so-fav") { estado.soFavoritos = !estado.soFavoritos; manterRolagem(telaJogos); return; }
     if (ds.ultimos != null) { estado.ultimos = Number(ds.ultimos); manterRolagem(render); return; }
     if (ds.recorte) { estado.recorte = ds.recorte; manterRolagem(render); return; }
-    if (ds.abajogo) { estado.abaJogo = ds.abajogo; estado.abaManual = true; guardar("aba_jogo", ds.abajogo); manterRolagem(render); return; }
+    if (ds.abajogo) { estado.abaJogo = ds.abajogo; estado.abaManual = true; guardar("aba_jogo", ds.abajogo); if (ds.grupo) guardar("aba_grupo", Object.assign(ler("aba_grupo", {}), { [ds.grupo]: ds.abajogo })); manterRolagem(render); return; }
     if (ds.voltar != null) { ir("jogos"); return; }
     if (ds.tabela) { estado.vistaTabela = ds.tabela; manterRolagem(render); return; }
     if (ds.fcomp) {
@@ -6664,7 +6710,7 @@
   }
   // ---------- barras que rolam de lado (abas do jogo, chips, dias): em monitor pequeno, a roda do mouse e o
   // arrasto com o mouse rolam a barra (a barra de rolagem fica escondida)
-  const ROLA_X = ".abas-jogo, .abas, .chips, .dias, .est-per, .pv-filtros";
+  const ROLA_X = ".abas-jogo, .sub-nav, .abas, .chips, .dias, .est-per, .pv-filtros";
   const rolavel = (el) => el && el.scrollWidth > el.clientWidth + 2;
   document.addEventListener("wheel", (e) => {
     const el = e.target.closest && e.target.closest(ROLA_X);
@@ -6766,15 +6812,15 @@
   // (e no link "Novidades" do rodapé). Sem número de versão: cada atualização tem a sua data como identificação.
   // Só o que o visitante percebe; nada de detalhes técnicos (fontes, servidor, correções internas).
   const NOVIDADES = {
-    v: "2026-12-29-2",
+    v: "2026-12-29-3",
     titulo: "O que mudou no ScanBall",
     itens: [
-      ["👕", "Números do jogador na escalação", "toque no jogador no campinho e abre um cartão com os números dele na temporada: jogos, minutos, titularidade, gols, assistências, chutes, cartões e jogos por competição (goleiro: defesas e gols sofridos)."],
-      ["🔢", "Você escolhe o número do campinho", "em \"Embaixo do jogador\", escolha o que aparece debaixo de cada um: gols e assistências, gols, assistências, jogos, minutos, titular nas últimas partidas, chutes no gol ou cartões. O site guarda a escolha."],
-      ["🤝", "Odd correspondida", "no gráfico das odds, escolha Oferecida, Correspondida (a última odd em que uma aposta foi casada) ou As duas. Vale para os jogos que começaram depois desta novidade."],
-      ["📺", "Odds no painel ao vivo", "cada jogo do painel Ao vivo agora tem o gráfico das odds: separado, unido à pressão ou escondido."],
-      ["⏱️", "Odds mais rápidas", "com o jogo rolando, as odds do resultado são lidas a cada 10 segundos (antes, 1 vez por minuto)."],
-      ["↕️", "Tamanho do gráfico das odds", "escolha P, M ou G. Na janela só do gráfico, a pressão e as odds dividem melhor o espaço, sem cortar."],
+      ["✨", "Telas mais limpas", "o que se usa pouco (ordem, modo de exibição, tamanho) foi para o botão de opções de cada tela. Nenhuma função saiu do site."],
+      ["🏆", "Campeonatos num botão só", "em Times e Power Ranking, toque no nome do campeonato e procure pelo nome ou pelo país. As ligas favoritas ficam como atalho ao lado."],
+      ["🗂️", "Abas do jogo em grupos", "Jogo inteiro, Por tempo, Overs, Períodos, Tipos de gol, Extras e Projeções ficam em Estatísticas; o Power Ranking fica em Tabela."],
+      ["📈", "Odds do jogo numa barra só", "toque num time, no empate, no Over ou no Lay para ver a linha dele. No botão do fim da barra você escolhe a odd oferecida ou a correspondida, o tamanho e onde o gráfico aparece."],
+      ["📺", "Odds no painel ao vivo e mais rápidas", "cada jogo do painel Ao vivo tem o gráfico das odds, e as do resultado são lidas a cada 10 segundos."],
+      ["👕", "Números do jogador na escalação", "toque no jogador no campinho para ver a temporada dele. No botão acima do campinho você escolhe o número que aparece embaixo de cada um."],
     ],
   };
   function mostrarNovidades(forcar) {
