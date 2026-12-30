@@ -5,7 +5,9 @@
 //   - ao vivo: a 1ª página a cada minuto (os jogos rolando vêm primeiro na lista, que é por horário). A odd de cada
 //     minuto vai junto da foto do 365Scores (campo "od"), então quem abre o jogo no meio vê a linha desde o começo.
 //   - leitura rápida (só o resultado, só os jogos rolando: resposta pequena): a cada 10 s com alguém olhando e a cada
-//     30 s sem ninguém. Mais rápido não adianta: a própria bolsa só renova essa resposta a cada 5 a 30 s.
+//     30 s sem ninguém. Mais rápido não adianta: a própria bolsa só renova essa lista a cada 5 a 30 s.
+//   - jogo em foco (alguém com o gráfico de odds dele aberto): só o resultado daquele jogo, a cada 2,5 s. Essa resposta
+//     (menos de 1 KB) vem com 1 s de idade. No máximo 4 jogos ao mesmo tempo.
 // Rotas (pelo Coletor365):
 //   /odds?lista=1          -> { ok, em, fora, ev: [[id, início ms, mandante, visitante, [a favor c,e,f], [contra c,e,f], [abertura c,e,f]]] }
 //   /odds?d=ISO&h=..&a=..  -> o jogo achado pelos nomes e pelo horário, com resultado, placar exato, over 2,5 e histórico
@@ -40,7 +42,7 @@ function resultado(ev) {
   const rs = Object.values(m.runners || {});
   const casa = rs.find((r) => r.sortPriority === 1), fora = rs.find((r) => r.sortPriority === 2), emp = rs.find((r) => r.sortPriority === 3 || /draw/i.test(r.name));
   if (!casa || !fora) return null;
-  return { h: par(casa), d: par(emp), a: par(fora), vol: Math.round(m.volume || 0) };
+  return { h: par(casa), d: par(emp), a: par(fora), vol: Math.round(m.volume || 0), mid: m.id, em: Date.parse(m.lastUpdated || "") || 0 };
 }
 // x: [over 0,5 ... over 6,5 (a favor), lay 1x0, lay 0x1 (contra)]; sem preço no livro, vale o último negociado
 // c: os mesmos nove, só com a última odd correspondida
@@ -138,7 +140,7 @@ export function casarJogo(lista, ko, nh, na) {
 }
 
 export class Bolsa {
-  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.vivoX = new Map(); this.det = new Map(); this.am = new Map(); this.nv = 0; this.exEm = 0; this.ordem = []; this.nossos = new Set(); }
+  constructor(storage) { this.st = storage; this.ind = null; this.vivo = new Map(); this.vivoX = new Map(); this.det = new Map(); this.am = new Map(); this.nv = 0; this.exEm = 0; this.ordem = []; this.nossos = new Set(); this.mo = new Map(); }
   async carregar() {
     if (this.ind) return;
     const v = (await this.st.get("tk:ind")) || {};
@@ -149,10 +151,16 @@ export class Bolsa {
   anotar(id, res, agora) {
     const v = [res.h[0] || res.h[1], res.d[0] || res.d[1] || 0, res.a[0] || res.a[1], res.h[2] || 0, res.d[2] || 0, res.a[2] || 0];
     if (!v[0] || !v[2]) return;
+    if (res.mid) this.mo.set(id, res.mid);
     const l = this.am.get(id) || [], u = l[l.length - 1];
+    // a hora é a da própria bolsa: a lista às vezes devolve uma cópia mais velha que a já lida (a linha ia e voltava)
+    if (res.em > agora - 90e3 && res.em <= agora) agora = res.em;
+    let seg = Math.round(agora / 1000);
+    if (u && seg < u[0]) return;
     if (u && v.every((x, i) => x === u[i + 1])) return;
-    l.push([Math.round(agora / 1000), ...v]);
-    if (l.length > 60) l.shift();
+    if (u && seg === u[0]) seg++; // o site separa as leituras pelo segundo
+    l.push([seg, ...v]);
+    if (l.length > 240) l.shift();
     this.am.set(id, l);
   }
   // over de cada linha e placar exato dos jogos rolando (resposta maior: no máximo a cada 30 s). A lista vem em blocos de
@@ -185,6 +193,16 @@ export class Bolsa {
     }
     if (ok && this.nv <= 20 && Date.now() - this.exEm >= 28e3) await this.lerExtras();
     return ok;
+  }
+  // jogos em foco: só o resultado de cada um, direto na página do jogo
+  async lerFoco(ids) {
+    await Promise.all(ids.map(async (id) => {
+      const mid = this.mo.get(id);
+      if (!mid) return;
+      const j = await tkJSON(`${TK_API}/events/${id}?priceDepth=1&marketIds=${encodeURIComponent(mid)}`, 2200);
+      const res = j && j.inRunningFlag && j.markets ? resultado(j) : null;
+      if (res) { const agora = Date.now(); this.vivo.set(id, { em: agora, res }); this.anotar(id, res, agora); }
+    }));
   }
   // uma página da lista -> grava odds e histórico dos jogos dela; devolve os eventos lidos
   async lerPagina(off, soPerto) {

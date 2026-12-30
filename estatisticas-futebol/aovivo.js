@@ -1124,16 +1124,20 @@
     if (!Array.isArray(q) || !q.length) return false;
     const tem = vv.oddsQ || [], vistas = new Set(tem.map((x) => x[0])), novas = q.filter((x) => Array.isArray(x) && x.length === 7 && !vistas.has(x[0]));
     if (!novas.length) return false;
-    vv.oddsQ = tem.concat(novas).sort((x, y) => x[0] - y[0]).slice(-900);
+    vv.oddsQ = tem.concat(novas).sort((x, y) => x[0] - y[0]).slice(-3000);
     return true;
   }
-  // odds de agora de todos os jogos rolando, num pedido só, a cada 10 s; só com um gráfico de odds na tela
-  setInterval(async () => {
+  // odds de agora, só com um gráfico de odds na tela. Painel: todos os jogos rolando num pedido só, a cada 10 s.
+  // Jogo aberto: só ele, no ritmo que o servidor mandar (4 s com pouca gente, mais devagar com muita)
+  let cadaOdds = 10e3;
+  async function lerOddsVivo() {
+    cadaOdds = 10e3;
     if (!WORKER5D || document.hidden || !(window.App && window.App.querOdds && window.App.querOdds())) return;
     const ab = jogoAberto(), lista = (ab ? [ab] : painelAberto() ? jogosRolando() : []).filter((p) => p.vv && p.vv.id365 && p.vv.st === "in");
     if (!lista.length) return;
-    const j = await buscarJSON(`${WORKER5D}/odds?vivo=1`).catch(() => null);
+    const uq = ab && lista[0].vv.oddsQ, j = await buscarJSON(`${WORKER5D}/odds?vivo=1${ab ? `&j=${lista[0].vv.id365}&d=${uq && uq.length ? uq[uq.length - 1][0] : 0}` : ""}`).catch(() => null);
     if (!j || !j.j) return;
+    if (ab && j.cada >= 3000) cadaOdds = Math.min(j.cada, 60e3);
     let mudou = false;
     for (const p of lista) {
       const x = j.j[p.vv.id365];
@@ -1142,7 +1146,8 @@
       if (x.t && (!p.vv.oxAgora || x.t > p.vv.oxAgora.t)) { p.vv.oxAgora = { t: x.t, x: x.x, c: x.c }; mudou = true; }
     }
     if (mudou) pedirRedesenho();
-  }, 10e3);
+  }
+  (function cicloOdds() { setTimeout(() => lerOddsVivo().catch(() => {}).then(cicloOdds), cadaOdds); })();
   // painel "Ao vivo": as fotos de todos os jogos rolando num pedido só (1 vez por minuto)
   let h365VivosEm = 0;
   async function historico365Vivos(lista) {
@@ -1230,7 +1235,15 @@
         }
       }
       if (!mm) return;
-      const g0 = Math.max(dg, 0), a0 = Math.max(da, 0), t0 = Math.max(dt, 0);
+      const g0 = Math.max(dg, 0), t0 = Math.max(dt, 0);
+      let a0 = Math.max(da, 0);
+      // o gol às vezes é contado antes do chute que o fez (até uns 3 min): esse chute, quando chega, é o do gol e não um lance novo
+      rap.devGol = rap.devGol || {};
+      const dv = (rap.devGol[fonte + l] = (rap.devGol[fonte + l] || []).filter((t) => agora - t < 3 * 60e3));
+      if (cur.alvo) {
+        for (let extra = a0 - g0; extra > 0 && dv.length; extra--) { dv.shift(); a0--; }
+        for (let n = a0; n < g0; n++) dv.push(agora);
+      }
       const novos = [];
       for (let n = 0; n < g0; n++) novos.push("gol");
       for (let n = 0; n < Math.max(a0 - g0, 0); n++) novos.push("alvo");
@@ -1276,7 +1289,7 @@
   // primeiro o do histórico que tem um "gêmeo" ao vivo no mesmo minuto (±1), depois os do histórico mais novos,
   // por último os ao vivo mais novos.
   const GRUPOS = [["alvo", ["alvo", "trave"]], ["fora", ["fora", "bloq"]], ["esc", ["esc"]], ["amarelo", ["amarelo"]], ["vermelho", ["vermelho", "2amarelo"]]];
-  function travar(rap, ativas, recs) {
+  function travar(rap, ativas, recs, gols = []) {
     const f = ativas.includes("5d") ? "5d" : ativas[0];
     const u = (f && rap.ult && rap.ult[f]) || rap.histUlt;
     if (!u) return recs;
@@ -1295,7 +1308,13 @@
         let sobra = do_.length - max;
         if (sobra <= 0) continue;
         const gemeo = (x) => x.hist && do_.some((y) => !y.hist && Math.abs(valMin(y) - valMin(x)) <= 1);
-        const ordem = [...do_].sort((a, b) => (gemeo(b) - gemeo(a)) || (!!b.hist - !!a.hist) || (b.t - a.t) || (valMin(b) - valMin(a)));
+        const doGol = new Set();
+        if (campo === "alvo") for (const g of gols) {
+          if (g.l !== l) continue;
+          const c = do_.filter((x) => !doGol.has(x) && Math.abs(valMin(x) - g.v) <= 2).sort((a, b) => Math.abs(valMin(a) - g.v) - Math.abs(valMin(b) - g.v))[0];
+          if (c) doGol.add(c);
+        }
+        const ordem = [...do_].sort((a, b) => (gemeo(b) - gemeo(a)) || (doGol.has(b) - doGol.has(a)) || (!!b.hist - !!a.hist) || (b.t - a.t) || (valMin(b) - valMin(a)));
         for (const x of ordem) { if (sobra-- <= 0) break; fora.add(x); }
       }
     });
@@ -1319,7 +1338,9 @@
     const narr = pr ? pr.ev0.filter((e) => CAMPO_CONTADOR[e.k] || e.k === "sub").map((e) => ({ e, me: minutoDe(pr.slots[e.i]) })) : [];
     // casa cada lance do contador com um lance da narração (mesmo time, tipo igual primeiro, depois "outro chute",
     // minuto perto); cada lance da narração serve para um só
-    const recs = travar(rap, ativas, rap.pend.filter((x) => x.k !== "gol")).sort((a, b) => valMin(a) - valMin(b) || a.t - b.t);
+    const gols = rap.pend.filter((x) => x.k === "gol").map((x) => ({ l: x.l, v: valMin(x) }))
+      .concat(pr ? pr.ev0.filter((e) => e.k === "gol" && minutoDe(pr.slots[e.i])).map((e) => ({ l: e.l, v: valMin(minutoDe(pr.slots[e.i])) })) : []);
+    const recs = travar(rap, ativas, rap.pend.filter((x) => x.k !== "gol"), gols).sort((a, b) => valMin(a) - valMin(b) || a.t - b.t);
     const par = new Map(), usado = new Set();
     for (const exato of [true, false]) {
       for (const x of recs) {
@@ -1901,6 +1922,7 @@
     rap.pend = rap.pend.filter((x) => !(x.hist && faixas.some((fx) => valMin(x) > fx.de && valMin(x) < fx.ate)));
     const fotos = Object.entries(mapa).map(([k, v]) => { const [per, m] = k.split(":").map(Number); return { per, m, v }; }).sort((a, b) => a.per - b.per || a.m - b.m);
     let ant = baseInicial(fotos[0]), criou = false;
+    const devGol = { h: [], a: [] }; // gols cujo chute ainda não foi contado (minuto do gol)
     for (const f of fotos) {
       const v = f.per * 1000 + f.m, naoVisto = faixas.some((x) => v > x.de && v < x.ate);
       if (ant && naoVisto) {
@@ -1914,8 +1936,14 @@
           }
           const d = (k) => (f.v[k] && ant[k] ? Math.max(0, f.v[k][i] - ant[k][i]) : 0);
           const dg = d("g"), novos = [];
+          devGol[l] = devGol[l].filter((x) => v - x <= 3);
+          let dch = d("ch");
+          if (f.v.ch && ant.ch) {
+            for (let extra = dch - dg; extra > 0 && devGol[l].length; extra--) { devGol[l].shift(); dch--; }
+            for (let n = dch; n < dg; n++) devGol[l].push(v);
+          }
           for (let n = 0; n < dg; n++) novos.push("gol");
-          for (let n = 0; n < Math.max(0, d("ch") - dg); n++) novos.push("alvo");
+          for (let n = 0; n < Math.max(0, dch - dg); n++) novos.push("alvo");
           const nFora = f.v.tc ? Math.max(0, d("tc") - Math.max(d("ch"), dg) - d("tr")) : d("cf");
           for (let n = 0; n < nFora; n++) novos.push("fora");
           for (let n = 0; n < d("tr"); n++) novos.push("trave");
@@ -1968,9 +1996,16 @@
     return j && j.m ? j : null;
   }
   // painel "Ao vivo": o minuto a minuto de todos os jogos rolando num pedido só (1 vez por minuto)
-  let vivosHistEm = 0;
+  // fora do painel os avisos também aparecem (ícones da lista e notificações): pede só enquanto algum jogo não tiver os
+  // lances de antes de a pessoa chegar (ou de um tempo com a aba parada); depois disso, para de pedir
+  let vivosHistEm = 0, histFora = 0;
+  const faltaHist = (p) => !!d5Par.get(chaveJogo(p)) && ((!p.vv.histLances && !(p.vv.rap && p.vv.rap.base5d && p.vv.rap.base5d.per === 1 && p.vv.rap.base5d.m <= 1)) || !!(p.vv.rap && (p.vv.rap.buracos || []).length));
   async function historicoDosVivos() {
-    if (!WORKER5D || !painelAberto() || Date.now() - vivosHistEm < 60000) return false;
+    if (!WORKER5D || Date.now() - vivosHistEm < 60000) return false;
+    if (!painelAberto()) {
+      if (!jogosRolando().some(faltaHist)) { histFora = 0; return false; }
+      if (++histFora > 8 && histFora % 5) { vivosHistEm = Date.now(); return false; } // não chega: tenta de 5 em 5 min
+    }
     vivosHistEm = Date.now();
     const j = await buscarJSON(`${WORKER5D}/historico?vivos=1`);
     if (!j || !Array.isArray(j.jogos)) return false;
@@ -1978,7 +2013,9 @@
     let mudou = false;
     for (const p of jogosRolando()) {
       const id = d5Par.get(chaveJogo(p));
-      if (id && porId.has(id) && aplicarHistorico(p, porId.get(id))) { garantirGrafico(p); mudou = true; }
+      if (!id || !porId.has(id)) continue;
+      if (!p.vv.pr) garantirGrafico(p); // os lances do histórico precisam do gráfico já montado
+      if (aplicarHistorico(p, porId.get(id))) { garantirGrafico(p); mudou = true; }
     }
     return mudou;
   }
