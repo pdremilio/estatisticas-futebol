@@ -349,6 +349,7 @@ export class AoVivo {
 // 40 por minuto, contando os que acabaram de sair da lista e são conferidos para guardar o placar final).
 //   /h365?id=<nº do jogo no 365Scores>   -> { ok, id, h, a, ko, m: { "1|23'": { at: [c, f], pa: [c, f], xg: [c, f], g, ch, tc, tr, esc, am, vm }, ... } }
 //   /h365?vivos=1                         -> { ok, jogos: [ ...os de cima, só os que estão rolando ] }
+//   /h365?vivos=1&leve=1                  -> o mesmo, só com ataques, passes e xG (avisos fora do painel)
 //   /h365?d=<data ISO>&h=<mandante>&a=<visitante> -> o jogo guardado daquele dia com esses times (jogos encerrados)
 const S365 = "https://webws.365scores.com/web/";
 const Q365 = "appTypeId=5&langId=31&timezoneName=America/Sao_Paulo&userCountryId=21";
@@ -459,6 +460,16 @@ export class Coletor365 {
     if (url.searchParams.has("d")) return json(await this.porTimes(url.searchParams.get("d"), url.searchParams.get("h"), url.searchParams.get("a")), 300);
     if (url.searchParams.has("vivos")) {
       const jogos = [];
+      if (url.searchParams.has("leve")) { // só o que os avisos usam (ataques, passes e xG de cada minuto): 1/4 do tamanho
+        for (const id of this.vivos) {
+          const h = await this.pegar(id);
+          if (!h) continue;
+          const m = {};
+          for (const k in h.m) { const { at, pa, xg } = h.m[k]; m[k] = { at, pa, xg }; }
+          jogos.push({ id: h.id, h: h.h, a: h.a, ko: h.ko, m });
+        }
+        return json({ ok: 1, em: new Date(this.em).toISOString(), jogos });
+      }
       for (const id of this.vivos) { const h = await this.pegar(id); if (h) jogos.push(h.q ? { ...h, q: undefined } : h); } // sem as amostras rápidas (pesariam)
       return json({ ok: 1, em: new Date(this.em).toISOString(), jogos });
     }

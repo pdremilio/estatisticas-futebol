@@ -6,7 +6,7 @@
  * - jogo que ainda não começou é trocado pela indicação mais nova (odds e escalações mudam ao longo do dia).
  * Assim dá para conferir depois, com ✅/❌, como cada método se saiu — e medir o acerto de semanas e meses.
  *
- *   POST /an  {dia, jogos: {k: {c, i, d, h, a}}, m: {metodo: [{k, pos, nota, odd, fl, pl, tags}]}}
+ *   POST /an  {dia, jogos: {k: {c, i, d, h, a}}, m: {metodo: [{k, pos, nota, odd, fl, pl, ct, lim, ent, fim, oj, tot, tags}]}}
  *   GET  /an?d=AAAA-MM-DD            um dia
  *   GET  /an?de=AAAA-MM-DD&ate=...   vários dias (até 62), para o desempenho dos métodos
  */
@@ -21,6 +21,11 @@ function limparItem(x, jogos) {
   if (Number(x.odd) > 1 && Number(x.odd) < 100) o.odd = Math.round(Number(x.odd) * 100) / 100;
   if (x.fl === "h" || x.fl === "a") o.fl = x.fl;
   if (x.pl === "1x0" || x.pl === "0x1") o.pl = x.pl;
+  // para conferir depois com a mesma regra: tipo da condicional, minuto do fecho, janela da entrada tardia e odd justa do lay
+  if (x.ct === "vence" || x.ct === "precisa") o.ct = x.ct;
+  for (const c of ["lim", "ent", "fim"]) if (Number(x[c]) >= 1 && Number(x[c]) <= 90) o[c] = Math.round(Number(x[c]));
+  if (Number(x.oj) > 1 && Number(x.oj) < 100) o.oj = Math.round(Number(x.oj) * 10) / 10;
+  if (Number(x.tot) > 0 && Number(x.tot) < 15) o.tot = Math.round(Number(x.tot) * 100) / 100;
   if (Array.isArray(x.tags)) o.tags = x.tags.slice(0, MAX_TAGS).filter(Array.isArray).map((t) => [txt(t[0], 6), txt(t[1], 200)].concat(t[2] ? [txt(t[2], 10)] : []));
   return o;
 }

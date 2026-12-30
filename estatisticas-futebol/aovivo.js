@@ -865,6 +865,18 @@
   }
   setInterval(() => limparSessao(false), 30 * 60e3);
   const ultimo365 = new Map();
+  // ficou mais de 45 s sem ler um jogo no 365Scores (saiu do painel ou do jogo, aba parada, página recarregada): o que
+  // entrou nesse tempo NÃO vai para o minuto da volta. O trecho vira um buraco e as fotos do servidor põem cada ataque,
+  // passe e xG no minuto certo. O minuto em que a contagem começa também fica por conta do servidor (aqui só pega um pedaço)
+  const PARADO_365 = 45000;
+  function lido365(alvo, k) {
+    const agora = Date.now(), parado = !!alvo.ult && !(agora - alvo.em < PARADO_365);
+    if (parado) (alvo.bur = alvo.bur || []).push({ de: ordemK(alvo.uk || alvo.iniK || k), ate: ordemK(k) });
+    else if (!alvo.iniK) (alvo.bur = alvo.bur || []).push({ de: ordemK(k), ate: ordemK(k) });
+    if (alvo.bur && alvo.bur.length > 30) alvo.bur.shift();
+    alvo.em = agora; alvo.uk = k;
+    return parado;
+  }
   async function atualizar365(p, forcar) {
     if (!p || !p.vv || !p.vv.espn || p.vv.st !== "in") return false;
     const ch = p.vv.espn.code + ":" + p.vv.espn.id;
@@ -900,10 +912,12 @@
     const atk = (vv.atk = vv.atk || lerSessao(gid) || { h: {}, a: {}, ult: null, desde: new Date().toISOString() });
     const tot = es.atk ? [es.atk[0] || 0, es.atk[1] || 0] : null;
     const s = slotDe(g.gameTimeDisplay || vv.clk, vv.per);
+    let buraco = false;
     if (tot && s) {
-      const k = chaveSlot(s);
+      const k = chaveSlot(s), parado = lido365(atk, k);
       if (!atk.iniK) atk.iniK = k; // daqui para trás quem completa é o servidor (365Scores em segundo plano)
-      if (atk.ult) { // conta sempre (não só na reserva): quem escolher o 365Scores já acha o jogo desde que abriu
+      if (parado) buraco = true;
+      else if (atk.ult) { // conta sempre (não só na reserva): quem escolher o 365Scores já acha o jogo desde que abriu
         for (const [i, l] of [[0, "h"], [1, "a"]]) {
           const d = tot[i] - atk.ult[i];
           if (d > 0 && d < 20) atk[l][k] = (atk[l][k] || 0) + d;
@@ -917,24 +931,32 @@
     vv.temPas = !!tp;
     if (tp && s) {
       const pas = (vv.pas = vv.pas || lerSessao(gid, "p") || { h: {}, a: {}, ult: null });
-      const k = chaveSlot(s);
+      const k = chaveSlot(s), parado = lido365(pas, k);
       if (!pas.iniK) pas.iniK = k;
-      if (pas.ult) {
+      if (parado) buraco = true;
+      else if (pas.ult) {
         for (const [i, l] of [[0, "h"], [1, "a"]]) {
           const d = tp[i] - pas.ult[i];
           if (d > 0 && d < 120) pas[l][k] = (pas[l][k] || 0) + d;
         }
       }
-      if (!pas.ult || String(pas.ult) !== String(tp)) { pas.ult = tp; gravarSessao(gid, pas, "p"); }
+      pas.ult = tp;
+      gravarSessao(gid, pas, "p");
     }
     // xG ao vivo: o que subiu desde a última leitura vai para o chute que o gerou (no minuto dele)
     const xgT = es.xg && es.xg[0] != null && es.xg[1] != null ? [es.xg[0], es.xg[1]] : null;
     let xgMudou = false;
     if (xgT && s) {
-      if (!vv.xgIniK) vv.xgIniK = chaveSlot(s); // daqui para trás quem completa é o servidor
-      if (vv.xgUlt) [0, 1].forEach((i) => { const d = Math.round((xgT[i] - vv.xgUlt[i]) * 100) / 100; if (d > 0 && somarXgVivo(vv, i ? "a" : "h", d, s, p)) xgMudou = true; });
-      vv.xgUlt = xgT;
+      const kx = chaveSlot(s);
+      if (!vv.xgIniK) vv.xgIniK = kx; // daqui para trás quem completa é o servidor
+      // ficou sem ler: o xG que entrou nesse tempo vai para os minutos em que o servidor viu ele subir (xgMin)
+      if (vv.xgUlt && Date.now() - (vv.xgEm || 0) > PARADO_365) {
+        const falta = [0, 1].map((i) => Math.max(0, Math.round((xgT[i] - vv.xgUlt[i]) * 100) / 100));
+        if (falta[0] || falta[1]) { vv.xgBur = (vv.xgBur || []).concat({ de: ordemK(vv.xgUk || kx), ate: ordemK(kx), falta }).slice(-30); xgMudou = true; }
+      } else if (vv.xgUlt) [0, 1].forEach((i) => { const d = Math.round((xgT[i] - vv.xgUlt[i]) * 100) / 100; if (d > 0 && somarXgVivo(vv, i ? "a" : "h", d, s, p)) xgMudou = true; });
+      vv.xgUlt = xgT; vv.xgEm = Date.now(); vv.xgUk = kx;
     }
+    if (buraco) { vv.faltaPas = Date.now(); h365Em.delete(gid); h365VivosEm = 0; } // pede as fotos do servidor já
     const num = (x) => (x == null || x === "" || isNaN(Number(x)) || Number(x) < 0 ? null : Number(x));
     const gh = num((g.homeCompetitor || {}).score), ga = num((g.awayCompetitor || {}).score);
     const rapMudou = contarFonte(p, "365", { gol: gh != null && ga != null ? [gh, ga] : null, alvo: es.alvo, chutes: es.chutes, trave: es.trave, esc: es.esc }, s, !reserva);
@@ -986,20 +1008,23 @@
     const m = fotos365(j.m);
     let mudou = false;
     for (const [q, nome] of [["at", "atk"], ["pa", "pas"]]) {
+      if (!vv[nome] && (Object.keys(m[q].h).length || Object.keys(m[q].a).length)) vv[nome] = { h: {}, a: {}, ult: null }; // jogo que ninguém abriu aqui
       const alvo = vv[nome];
       if (!alvo) continue;
       alvo.hist = alvo.hist || {};
+      const noBuraco = (o) => (alvo.bur || []).some((b) => o >= b.de && o <= b.ate);
       const ini = alvo.iniK ? ordemK(alvo.iniK) : 1e9;
       const local = (k) => !alvo.hist[k] && (alvo.h[k] != null || alvo.a[k] != null);
       const vizinho = (k) => { const o = ordemK(k); return Object.keys(alvo.h).concat(Object.keys(alvo.a)).some((x) => !alvo.hist[x] && Math.abs(ordemK(x) - o) <= 1 && x !== k); };
       for (const l of ["h", "a"]) for (const k in m[q][l]) {
         const o = ordemK(k);
-        if (local(k) || (o >= ini && vizinho(k))) continue;
+        if (!noBuraco(o) && (local(k) || (o >= ini && vizinho(k)))) continue;
         if (alvo[l][k] !== m[q][l][k]) { alvo[l][k] = m[q][l][k]; alvo.hist[k] = 1; mudou = true; }
       }
       if (mudou) { alvo.temHist = true; if (q === "at") vv.temAtk = true; else vv.temPas = true; }
     }
     // xG por minuto guardado pelo servidor (vale para os minutos antes de este navegador começar a contar)
+    vv.faltaPas = 0; // as fotos do servidor chegaram: os avisos já podem contar com os passes e o xG
     const xgH = JSON.stringify(m.xg);
     if (xgH !== JSON.stringify(vv.xgHist || null) && (Object.keys(m.xg.h).length || Object.keys(m.xg.a).length)) { vv.xgHist = m.xg; mudou = true; }
     // odds da bolsa (Ticklay) guardadas pelo servidor junto com cada foto: [casa, empate, fora] (a favor)
@@ -1104,6 +1129,18 @@
         somar(l, chute ? chaveMin(chute.per, chute.m) : k, vv.xgHist[l][k]);
       }
       for (const k in (vv.xgVivo && vv.xgVivo[l]) || {}) somar(l, k, vv.xgVivo[l][k]);
+      // trechos sem leitura: o que faltou (e só isso) entra nos minutos em que o servidor viu o xG subir
+      for (const b of vv.xgBur || []) {
+        let falta = b.falta[l === "h" ? 0 : 1];
+        const h = (vv.xgHist && vv.xgHist[l]) || {}, dentro = (o) => (o > b.de && o < b.ate ? 0 : 1);
+        const ks = Object.keys(h).filter((k) => { const o = ordemK(k); return o >= b.de && o <= b.ate + 1; }).sort((x, y) => dentro(ordemK(x)) - dentro(ordemK(y)) || ordemK(x) - ordemK(y));
+        for (const k of ks) {
+          if (falta < 0.005) break;
+          const v = Math.min(falta, h[k]), [per, bb, ad] = k.split(":").map(Number), chute = chuteDoXg(vv, l, { per, m: bb + (ad || 0) }, false);
+          somar(l, chute ? chaveMin(chute.per, chute.m) : k, v);
+          falta -= v;
+        }
+      }
     }
     return out;
   }
@@ -1157,6 +1194,7 @@
     if (!j || !Array.isArray(j.jogos)) return false;
     const porId = new Map(j.jogos.map((x) => [x.id, x]));
     let mudou = false;
+    for (const p of lista) if (p.vv && !porId.has(p.vv.id365)) p.vv.faltaPas = 0; // o servidor não tem as fotos deste jogo: não espera
     for (const p of lista) if (p.vv && porId.has(p.vv.id365) && aplicarHist365(p, porId.get(p.vv.id365))) { garantirGrafico(p); mudou = true; }
     return mudou;
   }
@@ -1455,7 +1493,7 @@
     if (d && d.em && agora - d.em < RESERVA_MS) return "5d";
     if (d && d.em && agora - acordouEm < 30000) return "5d"; // a página acabou de voltar: a 5Dollar ainda vai atualizar
     // servidor/API com erro e nenhum dado deste jogo: não adianta esperar, o 365Scores entra já
-    if (!(d && d.em) && d5Status.msg && d5Status.msg !== "ok") return "365";
+    if (!(d && d.em) && d5Status.msg && !/^ok/.test(d5Status.msg)) return "365";
     if (vv.d5Tentou && agora - vv.d5Tentou > RESERVA_MS) return "365";
     return d && d.em ? "365" : "espera";
   }
@@ -1486,6 +1524,7 @@
     // quem dita o ritmo é a lista do servidor (só tem dado novo quando o servidor buscou de novo)
     const id = await idDo5d(p);
     if (!id) { const antes = vv.d5 && vv.d5.semJogo; vv.d5 = vv.d5 && vv.d5.id ? vv.d5 : { semJogo: true }; return !antes; }
+    if (vv.faltaPas == null && WORKER5D) vv.faltaPas = Date.now(); // até as fotos do servidor chegarem (ou 75 s), sem aviso
     let fx;
     {
       const lista = await listaDoWorker();
@@ -1733,6 +1772,11 @@
     // placar: a 5Dollar é a principal (a ESPN não sobrescreve enquanto ela estiver em dia)
     if (g) {
       if ((p.s === "IN_PLAY" || p.s === "PAUSED") && (p.fh !== g[0] || p.fa !== g[1])) { p.fh = g[0]; p.fa = g[1]; mudou = true; }
+    }
+    // placar do 1º tempo: vem pronto da 5Dollar (quem abre o site com o jogo no 2º tempo não viu o intervalo)
+    const meio = fx.goals && fx.goals.half_home != null && fx.goals.half_away != null ? [Number(fx.goals.half_home), Number(fx.goals.half_away)] : null;
+    if (meio && est && (est.ht || est.per === 2) && !vv.fimEspn && g && meio[0] >= 0 && meio[1] >= 0 && meio[0] <= g[0] && meio[1] <= g[1] && (p.hh !== meio[0] || p.ha !== meio[1])) {
+      p.hh = meio[0]; p.ha = meio[1]; mudou = true;
     }
     // números completos para o painel de estatísticas (jogo todo / 1º tempo / 2º tempo)
     const fxSig = JSON.stringify([fx.goals, fx.corners, fx.cards, st]);
@@ -2019,6 +2063,38 @@
     }
     return mudou;
   }
+  // fora do painel (lista de jogos, outras páginas, aba escondida) ninguém lê o 365Scores: os passes e o xG de cada
+  // minuto vêm das fotos do servidor, todos os jogos num pedido só por minuto. Assim o ícone da lista e a notificação
+  // usam a mesma conta do painel. Só os jogos da API 1 (é ela que tem os lances)
+  let foraEm = 0;
+  const parFotos = new Map();
+  async function fotosDosVivos() {
+    if (!WORKER5D || (painelAberto() && !document.hidden) || Date.now() - foraEm < 60000) return false;
+    const lista = jogosRolando().filter((p) => modoDe(p) === "5d");
+    if (!lista.length) return false;
+    foraEm = Date.now();
+    const j = await buscarJSON(`${WORKER5D}/h365?vivos=1&leve=1`);
+    if (!j || !Array.isArray(j.jogos)) return false;
+    const T = dados.times || {}, nome = (id) => [(T[id] || {}).n, (T[id] || {}).c, (T[id] || {}).t].join(" ");
+    let mudou = false;
+    for (const p of lista) {
+      const ch = chaveJogo(p);
+      let id = p.vv.id365 || par365.get(ch) || parFotos.get(ch), g = id ? j.jogos.find((x) => x.id === id) : null;
+      if (!id) {
+        const th = tokens(nome(p.h)), ta = tokens(nome(p.a)), q = Date.parse(p.d);
+        let nota = 0;
+        for (const x of j.jogos) {
+          if (!(Math.abs(Date.parse(x.ko) - q) <= 3 * 3600e3)) continue;
+          const sh = parecido(th, tokens(x.h)), sa = parecido(ta, tokens(x.a));
+          if (sh && sa && sh + sa > nota) { nota = sh + sa; g = x; }
+        }
+        if (g) parFotos.set(ch, g.id);
+      }
+      if (!g) { p.vv.faltaPas = 0; continue; } // o 365Scores não tem este jogo: não espera
+      if (aplicarHist365(p, g)) { garantirGrafico(p); mudou = true; }
+    }
+    return mudou;
+  }
   // jogo encerrado (até 3 dias): monta a aba "Ao vivo" na hora em que alguém abre — narração da ESPN + histórico
   const encerrados = new Map();
   function carregarEncerrado(code, p) {
@@ -2083,7 +2159,7 @@
       const rolando = jogosRolando();
       if (WORKER5D && rolando.length) {
         await listaDoWorker();
-        const m = await Promise.all(rolando.map((x) => atualizar5d(x).catch(() => false)).concat([historicoDosVivos().catch(() => false)]));
+        const m = await Promise.all(rolando.map((x) => atualizar5d(x).catch(() => false)).concat([historicoDosVivos().catch(() => false), fotosDosVivos().catch(() => false)]));
         if (m.some(Boolean)) pedirRedesenho();
         // próximo pedido: logo depois da próxima busca do servidor (entre 1 e 10 s)
         espera = lista5WProx ? Math.min(10000, Math.max(1000, lista5WProx - Date.now() + 250)) : 4000;

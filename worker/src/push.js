@@ -158,13 +158,27 @@ export function mudancas(ant, nova) {
     if (nova.f === "2" && ant.f === "ht") out.push({ t: "segundo_tempo", l: "" });
     if (nova.f === "fim") out.push({ t: "fim", l: "" });
   }
+  // o gol também conta como chute no gol: não manda os dois. O contador de chutes pode subir na mesma leitura, até uns
+  // segundos depois (dv: gols esperando o chute deles) ou um pouco antes (cgT: hora do último chute avisado)
+  const agora = nova.visto || Date.now(), dv = (ant.dv || [0, 0]).slice(), dvT = (ant.dvT || [0, 0]).slice(), cgT = (ant.cgT || [0, 0]).slice(), chutes = [0, 0];
+  for (const i of [0, 1]) {
+    if (dv[i] && agora - dvT[i] > 90e3) dv[i] = 0;
+    let gols = ant.g && nova.g ? nova.g[i] - ant.g[i] : 0, d = ant.cg && nova.cg ? nova.cg[i] - ant.cg[i] : 0;
+    if (gols < 0) dv[i] = 0;
+    if (gols > 0 && gols <= 5) {
+      if (!(d > 0) && cgT[i] && agora - cgT[i] < 60e3) { gols--; cgT[i] = 0; }
+      if (gols > 0) { dv[i] += gols; dvT[i] = agora; }
+    }
+    const paga = Math.min(dv[i], Math.max(0, d));
+    dv[i] -= paga; d -= paga;
+    if (d > 0 && d <= 5) { chutes[i] = d; cgT[i] = agora; }
+  }
+  nova.dv = dv; nova.dvT = dvT; nova.cgT = cgT;
   for (const [k, t] of CONTADORES) {
     const a = ant[k], b = nova[k];
     if (!a || !b) continue;
     for (const [l, i] of [["h", 0], ["a", 1]]) {
-      let d = b[i] - a[i];
-      // o gol também conta como chute no gol: não manda os dois
-      if (k === "cg" && ant.g && nova.g) d -= Math.max(0, nova.g[i] - ant.g[i]);
+      const d = k === "cg" ? chutes[i] : b[i] - a[i];
       if (d > 0 && d <= 5) out.push({ t, l, n: d });
       else if (d < 0 && k === "g") out.push({ t: "gol_anulado", l, n: -d });
     }
@@ -262,7 +276,20 @@ export function passosFecho(met, fl, pl, e, nf, lim) {
 const AQUI_MS = 45000;          // site aberto na tela: sem push por 45 s depois do último sinal
 const ANTES_MS = 10 * 60e3;     // começa a vigiar 10 min antes do horário do jogo
 const DEPOIS_MS = 3.5 * 3600e3; // e para 3h30 depois (jogo atrasado, prorrogação, pênaltis)
-const SUMIU_MS = 150000;        // jogo fora da lista da fonte por 2,5 min: acabou
+const SUMIU_MS = 150000;        // jogo fora da lista da fonte por 2,5 min: acabou, se já era hora de acabar
+// jogo que saiu da lista: só é fim se, pelo relógio, já tinha dado tempo de terminar (a fonte às vezes perde um jogo no meio)
+export function acabou(ant, agora) {
+  if (!ant || ant.f === "fim") return false;
+  const fora = agora - (ant.visto || 0), m = (ant.m || 0) + fora / 60e3;
+  return fora > SUMIU_MS && m >= (ant.f === "2" ? 92 : 115);
+}
+// dado como encerrado porque sumiu, mas voltou a rolar: segue avisando de onde parou
+export function voltou(ant, foto) {
+  if (!ant || ant.f !== "fim" || !ant.sumiu) return ant;
+  const a = { ...ant, f: ant.sumiu };
+  delete a.sumiu;
+  return foto(a).f === "fim" ? ant : a;
+}
 const MAX_ENVIOS = 20;          // por vez (até 2 vezes por rodada + 5Dollar + 365Scores: abaixo dos 50 sub-pedidos do Worker grátis)
 const CONTATO = "https://pdremilio.github.io/estatisticas-futebol/";
 
@@ -356,9 +383,9 @@ export class Avisador {
         if (g) { ref = "5d:" + g.id; this.par.set(k, ref); }
       }
       if (!ref || !ref.startsWith("5d:")) continue;
-      const g = porId.get(ref.slice(3)), ant = this.fotos.get(ref);
+      const g = porId.get(ref.slice(3)), ant = g ? voltou(this.fotos.get(ref), (a) => foto5d(g, a)) : this.fotos.get(ref);
       if (g) this.comparar(ref, j, subs, ant, foto5d(g, ant), agora);
-      else if (ant && ant.f !== "fim" && agora - (ant.visto || 0) > SUMIU_MS) this.comparar(ref, j, subs, ant, { ...ant, f: "fim" }, agora);
+      else if (acabou(ant, agora)) this.comparar(ref, j, subs, ant, { ...ant, f: "fim", sumiu: ant.f }, agora);
     }
     await this.guardar();
     await this.enviarFila();
@@ -380,9 +407,9 @@ export class Avisador {
         if (g) { ref = "365:" + g.id; this.par.set(k, ref); }
       }
       if (!ref) continue;
-      const g = porId.get(ref.slice(4)), ant = this.fotos.get(ref);
+      const g = porId.get(ref.slice(4)), ant = g ? voltou(this.fotos.get(ref), (a) => foto365(g, a)) : this.fotos.get(ref);
       if (g) this.comparar(ref, j, subs, ant, foto365(g, ant), agora);
-      else if (ant && ant.f !== "fim" && agora - (ant.visto || 0) > SUMIU_MS) this.comparar(ref, j, subs, ant, { ...ant, f: "fim" }, agora);
+      else if (acabou(ant, agora)) this.comparar(ref, j, subs, ant, { ...ant, f: "fim", sumiu: ant.f }, agora);
     }
     await this.guardar();
     await this.enviarFila();

@@ -688,6 +688,8 @@
     if (g.h !== (p.fh || 0) || g.a !== (p.fa || 0)) return false;
     const pos = (x) => { const lim = x.per === 1 ? 45 : 90, i = pr.idx ? pr.idx[`${x.per}:${Math.min(x.m, lim)}:${Math.max(0, x.m - lim)}`] : null; return i == null ? (x.per === 1 ? Math.min(x.m, 45) - 1 : x.m) : i; };
     if ((rap.buracos || []).some((b) => !b.feito && b.ate && atual - pos(b.ate) < 10)) return false;
+    // os passes e o xG de antes (ou do tempo em que a pessoa ficou fora) ainda estão chegando do servidor
+    if (vv.faltaPas && Date.now() - vv.faltaPas < 75e3) return false;
     if (vv.histLances || rap.histOk || (pr.ev0 && pr.ev0.length)) return true;
     const base = fonteDe(vv) === "365" ? rap.base365 : rap.base5d;
     return !base || pos(base) <= 3 || atual - pos(base) >= 10;
@@ -4621,7 +4623,7 @@
       m[id] = A.r[id].map((x, i) => [x, i]).filter(([x]) => Date.parse(x.p.d) > agora && !aoVivo(x.p) && !encerrada(x.p)).slice(0, 12).map(([x, i]) => {
         const k = x.code + ":" + x.p.i;
         jogos[k] = { c: x.code, i: String(x.p.i), d: x.p.d, h: String(x.p.h), a: String(x.p.a) };
-        return { k, pos: i + 1, nota: Math.round(x.nota), odd: x.odd, fl: x.fl, pl: x.pl, tags: x.tags };
+        return { k, pos: i + 1, nota: Math.round(x.nota), odd: x.odd, fl: x.fl, pl: x.pl, ct: x.ct, lim: x.lim, ent: x.ent, fim: x.fim, oj: x.oj, tot: x.tot, tags: x.tags };
       });
     }
     if (!Object.keys(jogos).length) return;
@@ -4629,6 +4631,16 @@
     if (ult && (ult.corpo === corpo || agora - ult.t < 10 * 60e3)) return;
     anEnvio[dia] = { corpo, t: agora };
     fetch(PUSH_BASE() + "/an", { method: "POST", headers: { "Content-Type": "application/json" }, body: corpo }).catch(() => {});
+  }
+  // o que a conferência (✅/❌) precisa além do lado: o tipo da condicional do over, o minuto do fecho do lay e a janela
+  // da entrada tardia. Nos dias guardados antes disso existir, sai do texto da própria indicação
+  function regraSalva(met, x) {
+    const o = { ct: x.ct, lim: x.lim, ent: x.ent, fim: x.fim, oj: x.oj, tot: x.tot }, txt = (re) => { for (const t of x.tags || []) { const m = re.exec(t[1]); if (m) return m; } return null; };
+    if (met === "over" && !o.ct && txt(/^condicional: .*: precisa vencer/)) o.ct = "precisa";
+    if (met === "lay10" && !o.lim) { const m = txt(/espere o 2º gol até os (\d+)'/); if (m) o.lim = Number(m[1]); }
+    if (met === "lay10" && !o.oj) { const m = txt(/odd justa do [01]x[01]: (\d+(?:,\d+)?)/); if (m) o.oj = Number(m[1].replace(",", ".")); }
+    if (met === "back1" && !o.ent) { const m = txt(/por volta dos (\d+)'/); if (m) { o.ent = Number(m[1]); o.fim = 45; } }
+    return o;
   }
   const anSalvo = new Map(); // dia -> { t, st: "carregando" | "ok" | "erro", an }
   function salvoDoDia(dia) {
@@ -4661,7 +4673,7 @@
       const comecou = Date.parse(j.d) <= agora || (p && (aoVivo(p) || encerrada(p)));
       if (!comecou) continue;
       vistos.add(x.k);
-      out.push({ code: j.c, p: p || { i: j.i, d: j.d, h: j.h, a: j.a, s: "?" }, nota: x.nota, tags: x.tags || [], odd: x.odd, fl: x.fl, pl: x.pl, salvo: true });
+      out.push({ code: j.c, p: p || { i: j.i, d: j.d, h: j.h, a: j.a, s: "?" }, nota: x.nota, tags: x.tags || [], odd: x.odd, fl: x.fl, pl: x.pl, salvo: true, ...regraSalva(met, x) });
     }
     for (const x of A.r[met]) {
       const k = x.code + ":" + x.p.i;
@@ -4749,7 +4761,7 @@
       for (const [id] of AN_METODOS) for (const x of S.m[id] || []) {
         const j = S.jogos && S.jogos[x.k], p = j && acharPartida(j.c, j.i);
         if (!p || (x.pos || 99) > AN_N) continue; // conta só o que aparecia entre os 8 primeiros
-        const r = resultadoAn(id, { p, fl: x.fl, pl: x.pl });
+        const r = resultadoAn(id, { p, fl: x.fl, pl: x.pl, ...regraSalva(id, x) });
         if (!r || r.ok == null) continue;
         const i = r.ok ? 0 : 1;
         conta[id].d30[i]++;
