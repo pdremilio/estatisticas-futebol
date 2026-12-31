@@ -9,7 +9,7 @@
   const URL_SITE = location.origin + location.pathname;
   const CHAVES_SYNC = ["favoritos", "fav_times", "fav_ligas", "filtros_lista", "filtro_lista", "rk_ordem", "rk_n", "ordem", "ocultar", "tema", "comp", "avisos_cfg", "pv_filtro", "fav_grupos", "fav_gjogos"];
   const CONJUNTOS = ["favoritos", "fav_times", "fav_ligas"];
-  const K_SESSAO = "sb_sessao";
+  const K_SESSAO = "sb_sessao", K_BASE = "sb_sync_base";
 
   const lerLS = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const gravarLS = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -109,56 +109,74 @@
     for (const k of CHAVES_SYNC) { const v = lerLS("ef_" + k); if (v != null) d[k] = v; }
     return d;
   }
-  function mesclar(remoto, local) {
+  // cada preferência vira uma lista de itens (chave -> valor), para comparar item por item
+  const paraItens = (k, v) => {
+    const m = new Map();
+    if (v == null) return m;
+    if (CONJUNTOS.includes(k)) for (const x of v) m.set(String(x), String(x));
+    else if (k === "fav_grupos") { for (const g of Array.isArray(v) ? v : []) if (g && g.id != null) m.set(String(g.id), g); }
+    else if (k === "filtros_lista") { for (const f of Array.isArray(v) ? v : []) if (f && f.nome) m.set(f.nome, f); }
+    else if (k === "fav_gjogos") { for (const [jk, ids] of Object.entries(v || {})) for (const id of ids || []) m.set(jk + "\u0001" + id, [jk, id]); }
+    else m.set("", v);
+    return m;
+  };
+  const deItens = (k, m) => {
+    if (k === "fav_gjogos") { const o = {}; for (const [jk, id] of m.values()) (o[jk] = o[jk] || []).push(id); return o; }
+    return CONJUNTOS.includes(k) || k === "fav_grupos" || k === "filtros_lista" ? [...m.values()] : m.get("");
+  };
+  const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // junta a conta (remoto) com este aparelho (local) sabendo como estava na última vez que os dois ficaram iguais (base):
+  // o que foi tirado num lado some do outro, o que foi posto num lado aparece no outro. Sem base (1ª vez neste aparelho
+  // com esta conta) não dá para saber o que foi tirado: soma os dois
+  function mesclar(remoto, local, base) {
     const r = Object.assign({}, remoto || {});
     for (const k of CHAVES_SYNC) {
-      if (CONJUNTOS.includes(k)) {
-        const uniao = new Set([...(r[k] || []), ...(local[k] || [])].map(String));
-        if (uniao.size) r[k] = [...uniao];
-      } else if (k === "fav_grupos") {
-        const lista = (Array.isArray(r[k]) ? r[k] : []).slice();
-        for (const g of local[k] || []) if (g && !lista.some((x) => x.id === g.id)) lista.push(g);
-        if (lista.length) r[k] = lista;
-      } else if (k === "fav_gjogos") {
-        const m = Object.assign({}, r[k] || {});
-        for (const [jk, ids] of Object.entries(local[k] || {})) m[jk] = [...new Set([...(m[jk] || []), ...(ids || [])])];
-        if (Object.keys(m).length) r[k] = m;
-      } else if (k === "filtros_lista") {
-        const lista = (r[k] || []).slice();
-        for (const f of local[k] || []) if (!lista.some((x) => x.nome === f.nome)) lista.push(f);
-        if (lista.length) r[k] = lista;
-      } else if (r[k] == null && local[k] != null) r[k] = local[k];
+      const R = paraItens(k, r[k]), L = paraItens(k, local[k]), B = base ? paraItens(k, base[k]) : null, out = new Map();
+      for (const c of new Set([...R.keys(), ...L.keys()])) {
+        const tr = R.has(c), tl = L.has(c), tb = !!B && B.has(c);
+        if (tb && tr !== tl && c !== "") continue; // estava nos dois e um lado tirou
+        if (tr && tl) out.set(c, B && !igual(L.get(c), B.get(c)) ? L.get(c) : R.get(c)); // mudou aqui: vale o daqui
+        else out.set(c, tr ? R.get(c) : L.get(c));
+      }
+      if (out.size) r[k] = deItens(k, out);
+      else if (r[k] != null) r[k] = k === "fav_gjogos" ? {} : [];
     }
     return r;
   }
+  const lerBase = () => { const b = lerLS(K_BASE); return b && sessao && b.u === sessao.user.id ? b.d : null; };
+  const gravarBase = (d) => { if (sessao) gravarLS(K_BASE, { u: sessao.user.id, d }); };
   function aplicar(d) {
     for (const k of CHAVES_SYNC) if (d[k] != null) gravarLS("ef_" + k, d[k]);
     if (window.App && window.App.recarregarPreferencias) window.App.recarregarPreferencias();
   }
-  async function baixarEMesclar() {
-    const linhas = await chamar("/rest/v1/preferencias?select=dados&user_id=eq." + encodeURIComponent(sessao.user.id), {}, true);
-    const remoto = (linhas && linhas[0] && linhas[0].dados) || {};
-    const final = mesclar(remoto, coletar());
-    aplicar(final);
-    await enviar(final);
+  let sincronizando = null, denovo = false, sincEm = 0, timer = null;
+  // lê a conta, junta com este aparelho e grava os dois. Sempre lê antes de gravar: com o site aberto em dois
+  // aparelhos, um não apaga mais o que o outro salvou
+  function baixarEMesclar() {
+    if (sincronizando) { denovo = true; return sincronizando; }
+    sincronizando = (async () => {
+      do {
+        denovo = false;
+        const linhas = await chamar("/rest/v1/preferencias?select=dados&user_id=eq." + encodeURIComponent(sessao.user.id), {}, true);
+        const remoto = (linhas && linhas[0] && linhas[0].dados) || {}, local = coletar();
+        const final = mesclar(remoto, local, lerBase());
+        const soSync = {}; for (const k of CHAVES_SYNC) if (final[k] != null) soSync[k] = final[k];
+        // mexeram aqui enquanto a conta respondia: guarda como base o que foi lido e junta de novo
+        if (!igual(coletar(), local)) { denovo = true; continue; }
+        if (!igual(soSync, local)) aplicar(soSync);
+        if (!igual(final, remoto)) await chamar("/rest/v1/preferencias", {
+          method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: { user_id: sessao.user.id, dados: final, atualizado_em: new Date().toISOString() },
+        }, true);
+        gravarBase(soSync); sincEm = Date.now();
+        estadoSync("salvo");
+      } while (denovo);
+    })().finally(() => { sincronizando = null; });
+    return sincronizando;
   }
-  let enviando = false, pendente = false, timer = null;
-  async function enviar(dados) {
+  async function enviar() {
     if (!sessao) return;
-    if (enviando) { pendente = true; return; }
-    enviando = true;
-    try {
-      await chamar("/rest/v1/preferencias", {
-        method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: { user_id: sessao.user.id, dados: dados || coletar(), atualizado_em: new Date().toISOString() },
-      }, true);
-      estadoSync("salvo");
-    } catch (e) {
-      estadoSync("erro");
-    } finally {
-      enviando = false;
-      if (pendente) { pendente = false; enviar(); }
-    }
+    try { await baixarEMesclar(); } catch (e) { estadoSync("erro"); }
   }
   function marcarAlteracao(chave) {
     if (!ATIVO || !sessao || !CHAVES_SYNC.includes(chave)) return;
@@ -300,11 +318,16 @@
     document.getElementById("conta").addEventListener("click", () => abrir(sessao ? "conta" : "entrar"));
     avisarRetorno();
     if (sessao) baixarEMesclar().catch(() => {});
+    // voltou para o site: pega o que foi mudado em outro aparelho (no máximo 1 vez por minuto)
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && sessao && Date.now() - sincEm > 60e3) enviar(); });
   }
+  // para a aba IA: quem está logado e a prova do login, que o servidor confere
+  const email = () => String((sessao && sessao.user && sessao.user.email) || "").toLowerCase();
+  async function token() { await garantirToken(); return sessao ? sessao.access_token : ""; }
   function avisarRetorno() {
     if (abrirNovaSenha) { abrirNovaSenha = false; abrir("nova-senha", { tipo: "ok", texto: "Crie sua senha nova para continuar." }); }
     else if (avisoInicial) { toast(avisoInicial); avisoInicial = null; }
   }
 
-  window.Contas = { ativo: ATIVO, marcarAlteracao, logado: () => !!sessao, iniciar, _mesclar: mesclar };
+  window.Contas = { ativo: ATIVO, marcarAlteracao, logado: () => !!sessao, email, token, abrir: () => abrir(sessao ? "conta" : "entrar"), iniciar, _mesclar: mesclar };
 })();

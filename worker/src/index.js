@@ -18,6 +18,7 @@
  * - /push/*: notificações com o site fechado (push.js). Enquanto algum jogo favoritado por alguém está rolando, o
  *   servidor busca sozinho de 8 em 8 s e avisa cada lance na hora.
  */
+import { rotaIA, ContadorIA } from "./ia.js";
 import { Avisador } from "./push.js";
 import { Escalador } from "./escalacoes.js";
 import { Jogos365 } from "./jogo365.js";
@@ -40,7 +41,7 @@ const ORIGENS = ["https://pdremilio.github.io", "http://localhost:8765", "http:/
 
 function cors(req) {
   const o = req.headers.get("Origin") || "";
-  const h = { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400", "Vary": "Origin", "Access-Control-Expose-Headers": "X-Agora" };
+  const h = { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Max-Age": "86400", "Vary": "Origin", "Access-Control-Expose-Headers": "X-Agora" };
   if (ORIGENS.includes(o)) h["Access-Control-Allow-Origin"] = o;
   return h;
 }
@@ -446,6 +447,11 @@ export class Coletor365 {
       const d = await this.an.rota(req, url).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
       return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json; charset=utf-8" } });
     }
+    if (url.pathname === "/ia-uso") {
+      // créditos da IA de cada conta (ia.js); só o próprio servidor chama
+      if (!this.ia) this.ia = new ContadorIA(this.state.storage);
+      return new Response(JSON.stringify(await this.ia.rota(req, url)), { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    }
     if (url.pathname === "/odds") {
       // odds da bolsa (ticklay.js): lista para a página de jogos e o detalhe de um jogo
       const d = await (url.searchParams.has("vivo") ? this.oddsVivo(url) : this.bolsa.rota(url)).catch((e) => ({ ok: 0, erro: String(e && e.message || e) }));
@@ -688,6 +694,13 @@ export default {
       const obj = env.C365.get(env.C365.idFromName("unico"));
       const r = await obj.fetch(new Request("https://interno/an" + url.search, { method: req.method, body: req.method === "POST" ? await req.text() : undefined }));
       return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": req.method === "POST" ? "no-store" : "public, max-age=60", ...h } });
+    }
+    if (url.pathname === "/ia") {
+      if (req.method === "POST" && !ORIGENS.includes(req.headers.get("Origin") || "")) return new Response('{"ok":0}', { status: 403, headers: h });
+      const obj = env.C365.get(env.C365.idFromName("unico"));
+      const contar = async (m, cota = "", n = 0) => (await (await obj.fetch(new Request(`https://interno/ia-uso?m=${encodeURIComponent(m)}&cota=${cota}&n=${n}`, { method: n ? "POST" : "GET" }))).json()).uso;
+      const d = await rotaIA(req, env, contar).catch(() => ({ ok: 0, erro: "O servidor da IA falhou. Tente de novo. Nenhum crédito seu foi descontado." }));
+      return new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...h } });
     }
     if (url.pathname === "/h365") {
       const obj = env.C365.get(env.C365.idFromName("unico"));

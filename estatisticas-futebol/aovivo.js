@@ -576,19 +576,49 @@
     elencos.set(chave, e);
     return e;
   }
+  // elenco já pronto, montado pelo robô do site (elencos/<time>.json) para os times dos próximos 3 dias: abre na hora e
+  // não pede nada à ESPN. null = o robô ainda não tem este time (busca como antes)
+  const prontos = new Map();
+  function elencoPronto(id) {
+    const g = prontos.get(String(id));
+    if (g && Date.now() - g.em < 30 * 60e3) return g.p;
+    const p = fetch(`elencos/${encodeURIComponent(id)}.json?v=${Math.floor(Date.now() / 18e5)}`).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d || !d.ligas) return null;
+      for (const [lg, e] of Object.entries(d.ligas)) {
+        const chave = lg + ":" + id, tem = elencos.get(chave);
+        if (tem && tem.feito === d.em) tem.em = Date.now();
+        else if (!(tem && tem.jog && !tem.buscando && Object.keys(tem.jog).length && tem.em > d.em)) elencos.set(chave, { em: Date.now(), feito: d.em, jog: e.jog || {}, temporada: e.temporada || "", ano: e.ano, tipo: e.tipo });
+        // minutos que o robô já tem para este número de jogos: não consulta atleta por atleta
+        for (const [a, [m, jg]] of Object.entries((d.min || {})[lg] || {})) if (e.jog && e.jog[a] && e.jog[a].jg === jg) minLiga.set(lg + ":" + e.ano + ":" + a, m);
+      }
+      return d;
+    }).catch(() => null);
+    prontos.set(String(id), { em: Date.now(), p });
+    return p;
+  }
+  // o time jogou depois que o robô montou o arquivo? (então os números estão um jogo atrás)
+  function jogouDepois(id, em) {
+    for (const c of Object.values((dados && dados.competicoes) || {})) for (const x of c.partidas || []) {
+      if (x.s !== "FINISHED" || (String(x.h) !== String(id) && String(x.a) !== String(id))) continue;
+      const fim = Date.parse(x.d) + 2 * 3600e3;
+      if (fim > em && fim < Date.now()) return true;
+    }
+    return false;
+  }
   const somados = new Map(); // "idTime" -> { chave das partes, elenco somado } (o mesmo objeto enquanto nada muda: guarda os minutos)
   async function atualizarElencos(p) {
-    if (!p.vv || !p.vv.espn || !p.vv.tid || (!espnPreJogo(p) && abaDoJogo() !== "escalacoes")) return false;
-    const lg = p.vv.espn.lg;
+    if (!p.vv || !p.vv.espn || !p.vv.tid) return false;
+    const lg = p.vv.espn.lg, podeEspn = espnPreJogo(p) || abaDoJogo() === "escalacoes";
     let mudou = false;
     for (const l of ["h", "a"]) {
       const id = p.vv.tid[l];
       if (!id) continue;
-      const ligas = competicoesDoTime(id, lg);
-      const partes = (await Promise.all(ligas.map(async (x) => ({ lg: x, e: await elencoDaLiga(x, id) })))).filter((x) => x.e && x.e.jog && Object.keys(x.e.jog).length);
+      const ligas = competicoesDoTime(id, lg), pronto = await elencoPronto(id);
+      if (pronto && podeEspn && jogouDepois(id, pronto.em)) for (const x of ligas) { const e = elencos.get(x + ":" + id); if (e && e.feito === pronto.em) elencos.delete(x + ":" + id); }
+      const partes = (await Promise.all(ligas.map(async (x) => ({ lg: x, e: podeEspn && !(pronto && (pronto.sem || []).includes(x)) ? await elencoDaLiga(x, id) : elencos.get(x + ":" + id) })))).filter((x) => x.e && x.e.jog && Object.keys(x.e.jog).length);
       // a competição do jogo ainda não chegou: espera (outra busca está no caminho)
       if (!partes.some((x) => x.lg === lg)) continue;
-      const chave = partes.map((x) => x.lg + "@" + x.e.em).join("|");
+      const chave = partes.map((x) => x.lg + "@" + (x.e.feito || x.e.em)).join("|");
       let sm = somados.get(String(id));
       if (!sm || sm.chave !== chave) { sm = { chave, e: somarElencos(partes, lg) }; somados.set(String(id), sm); }
       p.vv.elenco = p.vv.elenco || {};

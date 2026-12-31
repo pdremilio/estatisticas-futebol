@@ -325,7 +325,7 @@ export class Bolsa {
       let ids = this.mids && this.mids.get(x.id);
       if (!ids || agora - ids.em > 10 * 60e3) {
         const j0 = await tkJSON(`${TK_API}/events/${x.id}?priceDepth=1`);
-        const lst = j0 && j0.markets ? Object.values(j0.markets).filter((m) => /^(MATCH_ODDS|CORRECT_SCORE|OVER_UNDER_\d\d)$/.test(m.marketType || "")).map((m) => m.id) : [];
+        const lst = j0 && j0.markets ? Object.values(j0.markets).filter((m) => /^(MATCH_ODDS|CORRECT_SCORE|BOTH_TEAMS_TO_SCORE|OVER_UNDER_\d\d)$/.test(m.marketType || "")).map((m) => m.id) : [];
         ids = { em: agora, l: lst };
         if (!this.mids) this.mids = new Map();
         this.mids.set(x.id, ids);
@@ -342,8 +342,10 @@ export class Bolsa {
           const rs = Object.values(m.runners || {}), o = rs.find((r) => /over|mais/i.test(r.name)), u = rs.find((r) => /under|menos/i.test(r.name));
           ou[lm[1] + "." + lm[2]] = { o: par(o), u: par(u) };
         }
+        const mb = ms.find((m) => m.marketType === "BOTH_TEAMS_TO_SCORE"), rb = Object.values((mb && mb.runners) || {});
+        const btts = mb ? { s: par(rb.find((r) => /^(yes|sim)$/i.test(r.name))), n: par(rb.find((r) => /^(no|não|nao)$/i.test(r.name))) } : null; // ambas marcam: sim e não
         const res = resultado(j);
-        d = { em: agora, mo: res ? { h: res.h, d: res.d, a: res.a } : null, cs, ou, vivo: !!j.inRunningFlag };
+        d = { em: agora, btts, mo: res ? { h: res.h, d: res.d, a: res.a } : null, cs, ou, vivo: !!j.inRunningFlag };
         this.det.set(x.id, d);
         if (this.det.size > 60) this.det.delete(this.det.keys().next().value);
       }
@@ -352,7 +354,7 @@ export class Bolsa {
       ok: 1, fora: this.fora() ? 1 : 0, em: new Date((d && d.em) || this.okEm || agora).toISOString(),
       ev: { id: x.id, n: e.n || `${x.h} v ${x.a}`, ini: new Date(x.ini).toISOString(), c: x.c, vol: x.vol || 0 },
       mo: (d && d.mo && d.mo.h && d.mo.h[0] > 1 && d.mo.a && d.mo.a[0] > 1 ? d.mo : null) || (x.v ? { h: [x.v[0], (x.l || [])[0]], d: [x.v[1], (x.l || [])[1]], a: [x.v[2], (x.l || [])[2]] } : null),
-      cs: (d && d.cs) || {}, ou: ((d && d.ou) || {})["2.5"] || {}, ouTodas: (d && d.ou) || {}, vivo: !!(d && d.vivo),
+      cs: (d && d.cs) || {}, ou: ((d && d.ou) || {})["2.5"] || {}, ouTodas: (d && d.ou) || {}, btts: (d && d.btts) || null, vivo: !!(d && d.vivo),
       ab: e.ab || x.ab || null, fech: e.fech || null, fechC: e.fechC || null, hist: e.hist || [],
     };
   }
