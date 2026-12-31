@@ -4,6 +4,8 @@ name: Publicar o servidor do ao vivo (Cloudflare)
 #   CLOUDFLARE_API_TOKEN  (token com o modelo "Edit Cloudflare Workers")
 #   CLOUDFLARE_ACCOUNT_ID (Account ID da Cloudflare)
 #   FIVE_DOLLAR_KEY       (chave da 5DollarFootballAPI; vai para o cofre do Worker)
+#   GEMINI_KEY            (chave do Gemini, no Google AI Studio, para a aba IA)
+#   IA_EMAILS             (e-mails das contas com a IA liberada, separados por vírgula)
 on:
   workflow_dispatch:
   push:
@@ -28,5 +30,10 @@ jobs:
           workingDirectory: worker
           secrets: |
             FIVE_DOLLAR_KEY
+            GEMINI_KEY
+            IA_EMAILS
         env:
           FIVE_DOLLAR_KEY: ${{ secrets.FIVE_DOLLAR_KEY }}
+          # IA: sem estes dois segredos a publicação segue normal e a aba IA aparece como desligada
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY || 'x' }}
+          IA_EMAILS: ${{ secrets.IA_EMAILS || 'x' }}

@@ -19,7 +19,7 @@ permissions:
 jobs:
   atualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -81,6 +81,22 @@ jobs:
         timeout-minutes: 5
         run: python3 baixar_escudos.py
 
+      # Elencos dos times que jogam nos próximos 3 dias (jogadores, gols, assistências e minutos): a aba Escalações e a
+      # IA abrem com tudo pronto. A pasta fica guardada entre as execuções: só busca de novo quem jogou. De madrugada
+      # tem mais tempo; o que não couber numa rodada fica para a próxima. Se falhar, o site busca na hora, como antes.
+      - name: Guardar os elencos entre as execuções
+        uses: actions/cache@v4
+        with:
+          path: estatisticas-futebol/elencos
+          key: elencos-v1-${{ github.run_id }}
+          restore-keys: elencos-v1-
+
+      - name: Elencos dos próximos jogos
+        if: github.event_name != 'push'
+        continue-on-error: true
+        timeout-minutes: 16
+        run: python3 baixar_elencos.py
+
       # Números extras de pré-jogo (ataques, ataques perigosos, 1º tempo) pela 5DollarFootballAPI.
       # A chave fica no segredo FIVE_DOLLAR_KEY; sem ela, o passo não faz nada. Se falhar, o site segue normal.
       - name: Números extras (5DollarFootballAPI)
@@ -96,6 +112,7 @@ jobs:
           mkdir -p _site
           cp index.html estilo.css app.js motor.js config.js contas.js aovivo.js _site/
           if [ -d escudos ]; then cp -r escudos _site/; fi
+          if [ -d elencos ]; then cp -r elencos _site/; fi
           for f in teste.html app-teste.js aovivo-teste.js estilo-teste.css motor-teste.js dados5.js cache5.json extra5d.js cache5d.json odds_casas.json titulares5.json manifest.webmanifest sw.js icone-192.png icone-512.png icone-mascara-512.png icone-apple-180.png; do if [ -f "$f" ]; then cp "$f" _site/; fi; done
           # código compactado (esbuild): ~26% menos para baixar e mais rápido para o celular ler. O repositório fica
           # com o código legível; só a cópia publicada é compactada. Se a ferramenta falhar, publica sem compactar.
