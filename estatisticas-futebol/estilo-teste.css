@@ -1677,6 +1677,10 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .an-desemp-tab td small { display: block; font-size: 11px; color: var(--tinta-3); }
 .an-desemp-tab td.esq i { font-style: normal; }
 .an-desemp-vazio { margin: 0 0 10px; }
+@media (max-width: 560px) { .an-desemp-tab th, .an-desemp-tab td { padding-left: 4px; padding-right: 4px; } .an-desemp-tab td.esq { white-space: normal; } .an-desemp-tab td small { white-space: normal; } }
+.an-teste { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--linha); opacity: .85; }
+.an-teste p { margin: 2px 0 0; }
+.an-selo-teste { font-size: 11.5px; font-weight: 600; color: var(--tinta-3); border: 1px dashed var(--linha); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
 
 /* ---------- Escalações: provável do 365Scores, ideal do ScanBall, desfalques e posições */
 .esc-vis { display: flex; flex-wrap: wrap; width: max-content; max-width: 100%; margin: 0 auto 8px; }

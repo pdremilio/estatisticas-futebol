@@ -229,7 +229,7 @@ export function passosFecho(met, fl, pl, e, nf, lim) {
       if (g0 && g0[0] <= J.b1Fim) {
         if (meu(g0)) P("ok", "✅", "feche no green", `gol do ${nf} aos ${mm(g0)}`);
         else P("stop", "❌", "feche a posição", `a zebra marcou aos ${mm(g0)}`);
-      } else if (m >= J.b1Fim) P("tempo", "⏱️", "hora de sair", `0x0 aos ${J.b1Fim}': saída por tempo (depois disso o ritmo costuma cair)`);
+      } else if (m >= J.b1Fim) P("tempo", "⏱️", "fim da janela principal", `0x0 aos ${J.b1Fim}': o ritmo costuma cair agora. Se o ${nf} voltar a pressionar, dá para entrar de novo até o intervalo`);
     }
   } else if (met === "fav2") {
     if (e.f === "1") return out;

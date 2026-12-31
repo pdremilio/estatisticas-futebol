@@ -6,7 +6,7 @@
  * - jogo que ainda não começou é trocado pela indicação mais nova (odds e escalações mudam ao longo do dia).
  * Assim dá para conferir depois, com ✅/❌, como cada método se saiu — e medir o acerto de semanas e meses.
  *
- *   POST /an  {dia, jogos: {k: {c, i, d, h, a}}, m: {metodo: [{k, pos, nota, odd, fl, pl, ct, lim, ent, fim, oj, tot, tags}]}}
+ *   POST /an  {dia, v (versão da regra), jogos: {k: {c, i, d, h, a}}, m: {metodo: [{k, pos, nota, odd, fl, pl, ct, lim, ent, fim, oj, tot, tags}]}}
  *   GET  /an?d=AAAA-MM-DD            um dia
  *   GET  /an?de=AAAA-MM-DD&ate=...   vários dias (até 62), para o desempenho dos métodos
  */
@@ -15,7 +15,7 @@ const DIA = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_CORPO = 120000, MAX_POR_METODO = 12, MAX_TAGS = 9, GUARDA_DIAS = 400;
 const txt = (s, n) => String(s == null ? "" : s).slice(0, n);
 
-function limparItem(x, jogos) {
+function limparItem(x, jogos, v) {
   if (!x || typeof x !== "object" || !jogos[x.k]) return null;
   const o = { k: txt(x.k, 40), pos: Math.max(0, Math.min(99, Number(x.pos) || 0)), nota: Math.max(0, Math.min(100, Math.round(Number(x.nota) || 0))) };
   if (Number(x.odd) > 1 && Number(x.odd) < 100) o.odd = Math.round(Number(x.odd) * 100) / 100;
@@ -26,6 +26,7 @@ function limparItem(x, jogos) {
   for (const c of ["lim", "ent", "fim"]) if (Number(x[c]) >= 1 && Number(x[c]) <= 90) o[c] = Math.round(Number(x[c]));
   if (Number(x.oj) > 1 && Number(x.oj) < 100) o.oj = Math.round(Number(x.oj) * 10) / 10;
   if (Number(x.tot) > 0 && Number(x.tot) < 15) o.tot = Math.round(Number(x.tot) * 100) / 100;
+  if (v > 1) o.v = v; // regra da Análise com que a indicação foi feita (sem v = 1, período de testes)
   if (Array.isArray(x.tags)) o.tags = x.tags.slice(0, MAX_TAGS).filter(Array.isArray).map((t) => [txt(t[0], 6), txt(t[1], 200)].concat(t[2] ? [txt(t[2], 10)] : []));
   return o;
 }
@@ -62,14 +63,17 @@ export class Analises {
     for (const [k, j] of Object.entries(b.jogos).slice(0, 300)) { const x = limparJogo(j); if (x) novosJogos[txt(k, 40)] = x; }
     const chave = "an:" + b.dia;
     const velho = (await this.storage.get(chave)) || { jogos: {}, m: {} };
+    // site aberto há tempo, com a regra antiga, não apaga as indicações da regra nova
+    const v = Math.max(1, Math.min(99, Math.round(Number(b.v) || 1)));
+    if ((velho.v || 1) > v) return { ok: 1, guardados: 0, antiga: 1 };
     const agora = Date.now();
     const comecou = (k) => { const j = velho.jogos[k] || novosJogos[k]; return !!j && Date.parse(j.d) <= agora; };
-    const out = { jogos: {}, m: {}, em: new Date().toISOString() };
+    const out = { v, jogos: {}, m: {}, em: new Date().toISOString() };
     for (const met of METODOS) {
       const ficam = (velho.m[met] || []).filter((x) => comecou(x.k));         // congelados (jogo já começou)
       const vistos = new Set(ficam.map((x) => x.k));
       const novos = (Array.isArray(b.m[met]) ? b.m[met] : []).slice(0, MAX_POR_METODO)
-        .map((x) => limparItem(x, novosJogos)).filter((x) => x && !vistos.has(x.k) && !comecou(x.k));
+        .map((x) => limparItem(x, novosJogos, v)).filter((x) => x && !vistos.has(x.k) && !comecou(x.k));
       out.m[met] = ficam.concat(novos);
       for (const x of out.m[met]) out.jogos[x.k] = comecou(x.k) ? velho.jogos[x.k] || novosJogos[x.k] : novosJogos[x.k];
     }
