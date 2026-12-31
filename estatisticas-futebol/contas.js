@@ -7,7 +7,7 @@
   const C = window.SB_CONFIG || {};
   const ATIVO = !!(C.url && C.anonKey);
   const URL_SITE = location.origin + location.pathname;
-  const CHAVES_SYNC = ["favoritos", "fav_times", "fav_ligas", "filtros_lista", "filtro_lista", "rk_ordem", "rk_n", "ordem", "ocultar", "tema", "comp", "avisos_cfg", "pv_filtro", "fav_grupos", "fav_gjogos"];
+  const CHAVES_SYNC = ["favoritos", "fav_times", "fav_ligas", "filtros_lista", "filtro_lista", "rk_ordem", "rk_n", "ordem", "ocultar", "tema", "comp", "avisos_cfg", "pv_filtro", "fav_grupos", "fav_gjogos", "ia_conv"];
   const CONJUNTOS = ["favoritos", "fav_times", "fav_ligas"];
   const K_SESSAO = "sb_sessao", K_BASE = "sb_sync_base";
 
@@ -104,9 +104,11 @@
   }
 
   // ------------------------------------------------------------ sincronização das preferências
+  // conversas da IA: só as desta conta (outra pessoa pode ter usado este aparelho)
+  const soMinhas = (v) => (v && typeof v === "object" && sessao && sessao.user ? Object.fromEntries(Object.entries(v).filter(([, x]) => x && x.u === String(sessao.user.email || "").toLowerCase())) : null);
   function coletar() {
     const d = {};
-    for (const k of CHAVES_SYNC) { const v = lerLS("ef_" + k); if (v != null) d[k] = v; }
+    for (const k of CHAVES_SYNC) { let v = lerLS("ef_" + k); if (k === "ia_conv") v = soMinhas(v); if (v != null) d[k] = v; }
     return d;
   }
   // cada preferência vira uma lista de itens (chave -> valor), para comparar item por item
@@ -117,11 +119,13 @@
     else if (k === "fav_grupos") { for (const g of Array.isArray(v) ? v : []) if (g && g.id != null) m.set(String(g.id), g); }
     else if (k === "filtros_lista") { for (const f of Array.isArray(v) ? v : []) if (f && f.nome) m.set(f.nome, f); }
     else if (k === "fav_gjogos") { for (const [jk, ids] of Object.entries(v || {})) for (const id of ids || []) m.set(jk + "\u0001" + id, [jk, id]); }
+    else if (k === "ia_conv") { for (const [jk, x] of Object.entries(v || {})) if (x) m.set(jk, x); }
     else m.set("", v);
     return m;
   };
   const deItens = (k, m) => {
     if (k === "fav_gjogos") { const o = {}; for (const [jk, id] of m.values()) (o[jk] = o[jk] || []).push(id); return o; }
+    if (k === "ia_conv") return Object.fromEntries(m);
     return CONJUNTOS.includes(k) || k === "fav_grupos" || k === "filtros_lista" ? [...m.values()] : m.get("");
   };
   const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -135,11 +139,12 @@
       for (const c of new Set([...R.keys(), ...L.keys()])) {
         const tr = R.has(c), tl = L.has(c), tb = !!B && B.has(c);
         if (tb && tr !== tl && c !== "") continue; // estava nos dois e um lado tirou
-        if (tr && tl) out.set(c, B && !igual(L.get(c), B.get(c)) ? L.get(c) : R.get(c)); // mudou aqui: vale o daqui
+        if (tr && tl && k === "ia_conv") out.set(c, (L.get(c).t || 0) > (R.get(c).t || 0) ? L.get(c) : R.get(c)); // vale a conversa mais nova
+        else if (tr && tl) out.set(c, B && !igual(L.get(c), B.get(c)) ? L.get(c) : R.get(c)); // mudou aqui: vale o daqui
         else out.set(c, tr ? R.get(c) : L.get(c));
       }
       if (out.size) r[k] = deItens(k, out);
-      else if (r[k] != null) r[k] = k === "fav_gjogos" ? {} : [];
+      else if (r[k] != null) r[k] = k === "fav_gjogos" || k === "ia_conv" ? {} : [];
     }
     return r;
   }
