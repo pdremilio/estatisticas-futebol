@@ -624,7 +624,19 @@
       p.vv.elenco = p.vv.elenco || {};
       if (p.vv.elenco[l] !== sm.e) { p.vv.elenco[l] = sm.e; mudou = true; }
     }
+    if (mudou) corrigirGoleiros(p);
     return mudou;
+  }
+
+  // a ESPN às vezes troca o jogador por um xará de outra posição (ex.: o atacante Marko Ilic, do Brisbane, com a ficha de um
+  // goleiro sérvio). Quem está como goleiro mas começou jogos em outra posição fica com a posição em que jogou de verdade
+  const PT_ESPN = { ZAG: "CD", DEF: "D", LD: "RB", LE: "LB", "ALA-D": "RWB", "ALA-E": "LWB", VOL: "DM", MC: "CM", MEIO: "M", MD: "RM", ME: "LM", MEI: "AM", "MEI-D": "AM-R", "MEI-E": "AM-L", PD: "RW", PE: "LW", SA: "RCF", CA: "CF", ATA: "F" };
+  function corrigirGoleiros(p) {
+    for (const l of ["h", "a"]) {
+      const e = p.vv && p.vv.elenco && p.vv.elenco[l], t = p.vv && p.vv.tit5 && p.vv.tit5[l];
+      if (!e || !e.jog || !t || !t.p) continue;
+      for (const [id, s] of Object.entries(e.jog)) { const x = t.p[id], pos = x && PT_ESPN[x[3]]; if (pos && /^G/i.test(s.pos || "")) s.pos = pos; }
+    }
   }
 
   // minutos jogados na temporada: a ESPN só dá por atleta e por competição (1 consulta cada), então só busca com a
@@ -2161,6 +2173,7 @@
     if (!p.vv.tid) p.vv.tid = { h: String(p.h), a: String(p.a) };
     const [t] = await Promise.all([carregarTitulares(), atualizarElencos(p).catch(() => false)]);
     if (t && t.times) p.vv.tit5 = { h: t.times[String(p.h)] || null, a: t.times[String(p.a)] || null };
+    corrigirGoleiros(p);
     redesenhar();
     atualizarMinutos(p).catch(() => {});
     return true;
