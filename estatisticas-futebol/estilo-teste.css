@@ -1985,6 +1985,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .ia-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ia-acoes { display: flex; gap: 14px; }
 .ia-msgs { display: flex; flex-direction: column; gap: 10px; max-height: min(56vh, 560px); overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.ia-geral .ia-msgs { max-height: 72vh; }
 .ia-vazio { color: var(--tinta-2); margin: 10px 0 2px; }
 .ia-msg { max-width: 92%; padding: 10px 14px; border-radius: 14px; background: var(--superficie-2); border: 1px solid var(--linha); line-height: 1.5; overflow-wrap: anywhere; }
 .ia-msg p { margin: 0 0 8px; } .ia-msg p:last-child, .ia-msg ul:last-child { margin-bottom: 0; }
