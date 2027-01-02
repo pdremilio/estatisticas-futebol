@@ -1287,15 +1287,32 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 /* novidades da versão (aparece uma vez depois de atualizar; também ao tocar no selo "beta" do topo) */
 .marca .versao { cursor: pointer; }
 .novidades-fundo { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: rgba(5, 12, 10, .55); backdrop-filter: blur(2px); }
-.novidades { width: min(480px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; padding: 20px 20px 16px; border-radius: 14px; background: var(--superficie); color: var(--tinta); border: 1px solid var(--linha); box-shadow: 0 20px 60px rgba(0,0,0,.4); }
-.novidades-selo { margin: 0 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--casa); }
-.novidades h2 { margin: 0 0 12px; font-size: 20px; }
-.novidades ul { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
-.novidades li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; align-items: start; font-size: 14px; line-height: 1.4; }
-.novidades .nov-ic { font-size: 18px; line-height: 1.2; text-align: center; }
-.novidades .nov-ok { width: 100%; justify-content: center; }
+.novidades { width: min(430px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 16px 18px 18px; border-radius: 16px; background: var(--superficie); color: var(--tinta); border: 1px solid var(--linha); box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+.novidades:focus { outline: none; }
+.nov-topo { display: flex; align-items: center; gap: 10px; min-height: 32px; margin-bottom: 10px; }
+.novidades-selo { margin: 0 auto 0 0; font-size: 13px; font-weight: 700; color: var(--casa); }
+.nov-conta { font-size: 13px; color: var(--tinta-3); font-variant-numeric: tabular-nums; }
+.nov-topo .link { min-height: 32px; padding: 0 4px; }
+.nov-cartao { min-height: 358px; }
+.nov-cartao h2 { margin: 16px 0 6px; font-size: 20px; line-height: 1.25; }
+.nov-cartao > p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--tinta-2); }
+.nov-ir { display: inline-block; margin-top: 10px; font-weight: 600; font-size: 14px; }
+.nov-foto { height: 190px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 14px; border-radius: 12px; background: var(--superficie-2); border: 1px solid var(--linha); font-size: 13px; line-height: 1.4; }
+.nov-foto p { margin: 0; }
+.nov-pontos { display: flex; justify-content: center; gap: 6px; margin: 14px 0; } .nov-pontos[hidden] { display: none; }
+.nov-pontos i { width: 7px; height: 7px; border-radius: 99px; background: var(--linha); transition: width .2s; } .nov-pontos i.on { width: 20px; background: var(--casa); }
+.nov-botoes { display: flex; gap: 8px; } .nov-botoes .botao-q { flex: 1; justify-content: center; min-height: 44px; } .nov-botoes [hidden], .nov-topo [hidden] { display: none; }
+.nov-cartao.vem-d { animation: nov-d .22s ease-out; } .nov-cartao.vem-e { animation: nov-e .22s ease-out; }
+@keyframes nov-d { from { opacity: 0; transform: translateX(24px); } } @keyframes nov-e { from { opacity: 0; transform: translateX(-24px); } }
+@media (prefers-reduced-motion: reduce) { .nov-cartao.vem-d, .nov-cartao.vem-e { animation: none; } }
+.nf-menu { display: flex; justify-content: center; gap: 16px; font-weight: 700; font-size: 14px; color: var(--tinta-3); border-bottom: 1px solid var(--linha); } .nf-menu span { padding: 2px 2px 7px; } .nf-menu .on { color: var(--tinta); border-bottom: 3px solid var(--cartao); margin-bottom: -1px; }
+.nf-chat { display: grid; gap: 8px; } .nf-eu { justify-self: end; max-width: 90%; padding: 7px 11px; border-radius: 12px 12px 4px 12px; background: var(--casa-suave); }
+.nf-ia { justify-self: start; display: grid; gap: 5px; max-width: 96%; padding: 9px 12px; border-radius: 12px 12px 12px 4px; background: var(--superficie); border: 1px solid var(--linha); } .nf-ia .ia-link { font-style: normal; font-size: 11.5px; color: var(--casa); }
+.nf-hora { text-align: center; font-size: 11.5px; color: var(--tinta-3); } .nf-fora { font-size: 12px; color: var(--tinta-3); }
+.nf-lados { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .nf-lados div { display: grid; gap: 3px; padding: 10px 12px; border-radius: 10px; background: var(--superficie); border: 1px solid var(--linha); } .nf-lados small { color: var(--tinta-3); } .nf-lados b { font-size: 15px; } .nf-lados span { font-size: 12px; color: var(--tinta-2); } .nf-centro { text-align: center; }
+.nf-met { display: grid; gap: 8px; } .nf-met p { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: var(--superficie); border: 1px solid var(--linha); } .nf-met span { font-size: 12px; font-weight: 600; color: var(--tinta-3); } .nf-met .sim { color: var(--casa); }
+.nf-cartoes { position: relative; height: 130px; } .nf-cartoes i { position: absolute; left: 50%; top: 8px; width: 120px; height: 112px; margin-left: -60px; border-radius: 12px; background: linear-gradient(var(--casa-suave) 0 46%, transparent 46%) 10px 10px / calc(100% - 20px) calc(100% - 20px) no-repeat, var(--superficie); border: 1px solid var(--linha); } .nf-cartoes i:nth-child(1) { transform: translateX(-78px) scale(.84); opacity: .55; } .nf-cartoes i:nth-child(2) { transform: translateX(78px) scale(.84); opacity: .55; } .nf-cartoes i:nth-child(3) { box-shadow: var(--sombra); }
 .aviso-versao.aviso-ok { padding: 10px 16px; }
-.novidades li b { display: block; }
 
 /* ---------- painel Ao vivo em LISTA (uma linha por jogo) */
 
@@ -1968,6 +1985,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .ia-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ia-acoes { display: flex; gap: 14px; }
 .ia-msgs { display: flex; flex-direction: column; gap: 10px; max-height: min(56vh, 560px); overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.ia-geral .ia-msgs { max-height: 72vh; }
 .ia-vazio { color: var(--tinta-2); margin: 10px 0 2px; }
 .ia-msg { max-width: 92%; padding: 10px 14px; border-radius: 14px; background: var(--superficie-2); border: 1px solid var(--linha); line-height: 1.5; overflow-wrap: anywhere; }
 .ia-msg p { margin: 0 0 8px; } .ia-msg p:last-child, .ia-msg ul:last-child { margin-bottom: 0; }
@@ -1996,6 +2014,7 @@ html.modo-radar, .modo-radar body { height: 100%; margin: 0; overflow: hidden; b
 .ia-cota.em-uso { border-color: var(--casa); } .ia-cota.zerada b { color: var(--tinta-3); }
 .ia-barra { display: block; height: 4px; border-radius: 4px; background: var(--linha); overflow: hidden; } .ia-barra i { display: block; height: 100%; background: var(--casa); }
 .ia-hora { align-self: center; margin: 4px 0 0; font-size: 12px; color: var(--tinta-3); }
+.ia-link { white-space: nowrap; font-size: 12.5px; font-weight: 600; padding: 1px 8px; border: 1px solid var(--linha); border-radius: 999px; background: var(--superficie); text-decoration: none; }
 .ia-gasto { font-size: 12.5px; color: var(--tinta-3); }
 .ia-porta h3 { margin: 0 0 6px; } .ia-porta p { margin: 0 0 12px; } .ia-limite { margin: 6px 0 0; font-size: 12px; }
 .odds-col { display: grid; gap: 14px; align-content: start; min-width: 0; }

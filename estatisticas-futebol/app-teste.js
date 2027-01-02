@@ -5363,7 +5363,7 @@
   function iaEscalacao(p, l, D) {
     const e = p.vv && p.vv.esc && p.vv.esc[l], tem = e && e.jog && e.jog.filter((j) => j.tit).length >= 7, x = tem ? e : provavel365(p, l, D) || escalacaoIdeal(p, l, D);
     if (!x || !x.jog || !x.jog.length) return ["- Escalação: o site ainda não tem nem a oficial nem a provável"];
-    const po = tem ? posicoesPT(e) : new Map(), pos = (j) => j.sig || (po.get(j) || {}).sig || posEspnPT(j.pos) || "?", t = (j) => { const s = temporadaDe(p, l, j), a = []; if (s && s.jg) a.push(`${s.jg} jogos`); if (s && s.g) a.push(`${s.g} ${s.g > 1 ? "gols" : "gol"}`); if (s && s.a) a.push(`${s.a} assist.`); return `${j.n} (${pos(j)}${a.length ? ", " + a.join(", ") : ""}${tem && j.sai ? ", JÁ SAIU" : ""}${tem && j.g ? `, ${j.g} gol(s) hoje` : ""}${tem && j.am ? ", amarelado" : ""}${tem && j.vm ? ", EXPULSO" : ""})`; };
+    const po = tem ? posicoesPT(e) : new Map(), pos = (j) => j.sig || (po.get(j) || {}).sig || posEspnPT(j.pos) || "?", t = (j) => { const s = temporadaDe(p, l, j), a = []; if (s && s.jg) a.push(`${s.jg} ${s.jg > 1 ? "jogos" : "jogo"}`); if (s && s.g) a.push(`${s.g} ${s.g > 1 ? "gols" : "gol"}`); if (s && s.a) a.push(`${s.a} assist.`); return `${j.n} (${pos(j)}${a.length ? ", " + a.join(", ") : ""}${tem && j.sai ? ", JÁ SAIU" : ""}${tem && j.g ? `, fez ${j.g} ${j.g > 1 ? "gols" : "gol"} hoje` : ""}${tem && j.am ? ", amarelado" : ""}${tem && j.vm ? ", EXPULSO" : ""})`; };
     const tit = x.jog.filter((j) => j.tit !== false), out = [`- Escalação ${tem ? "OFICIAL" : x.prov365 ? "PROVÁVEL do 365Scores (palpite, ainda não é a oficial)" : "PROVÁVEL do ScanBall (quem mais tem jogado, ainda não é a oficial)"}, formação ${x.form || "não informada"}: ${tit.map(t).join("; ")}`];
     if (tem) { const ent = e.jog.filter((j) => !j.tit && j.ent), bc = e.jog.filter((j) => !j.tit && !j.ent); if (ent.length) out.push(`- Entraram durante o jogo: ${ent.map(t).join("; ")}`); if (bc.length) out.push(`- No banco: ${bc.map(t).join("; ")}`); }
     return out;
@@ -5723,7 +5723,7 @@ Regras:
   const IA_METS = ["back1", "fav2", "over", "lay10"];
   // métodos que a pergunta pede; sem nenhum, os três principais
   function iaMetodos(C) {
-    const acha = (t0) => { const t = semAcento(t0), o = []; if (/back|favorit|primeiro tempo|1o? tempo|1º tempo/.test(t) && !/^(?=.*(2o? tempo|2º tempo|segundo tempo))(?!.*(primeiro|1o? tempo|1º)).*$/.test(t)) o.push("back1"); if (/2o? tempo|2º tempo|segundo tempo/.test(t)) o.push("fav2"); if (/over ?limit|limite|gol no fim|gol no final|fim de jogo|reta final|depois dos 75/.test(t)) o.push("over"); if (/\blay\b|1 ?x ?0|0 ?x ?1|1 a 0|0 a 1|placar exato/.test(t)) o.push("lay10"); return o; };
+    const acha = (t0) => { const t = semAcento(t0), o = []; if (/back|favorit|primeiro tempo|primeiro e (o )?segundo|1o? tempo|1º tempo/.test(t) && !/^(?=.*(2o? tempo|2º tempo|segundo tempo))(?!.*(primeiro|1o? tempo|1º)).*$/.test(t)) o.push("back1"); if (/2o? tempo|2º tempo|segundo tempo/.test(t)) o.push("fav2"); if (/over ?limit|limite|gol no fim|gol no final|fim de jogo|reta final|depois dos 75/.test(t)) o.push("over"); if (/\blay\b.*zebra|zebra.*\blay\b|remontada/.test(t) && !o.includes("fav2")) o.push("fav2"); else if (/\blay\b(?!.*zebra)|\b1 ?x ?0\b|\b0 ?x ?1\b|\b1 a 0\b|\b0 a 1\b|placar exato/.test(t)) o.push("lay10"); return o; };
     // "e amanhã?", "tem mais?", "fala do segundo": continua no método da pergunta anterior; pergunta aberta leva os três
     const eu = C.msgs.filter((m) => m.de === "eu"), segue = (t) => /^(e|mas|ok|entao|so)\b|\bmais\b(?! de)|outros?|outras?|mesm|dess[ea]s?|ess[ea]s?\b|\bdel[ea]s?\b|segundo jogo|primeiro jogo|terceiro/.test(semAcento(t).trim());
     for (let i = eu.length - 1; i >= 0 && i >= eu.length - 5; i--) { const o = acha(eu[i].txt); if (o.length) return o; if (!segue(eu[i].txt)) break; }
@@ -5736,7 +5736,7 @@ Regras:
     if (/\bhoje\b|\bagora\b|esta noite|hoje a noite/.test(t)) d(0);
     if (/anteontem/.test(t)) d(-2); else if (/\bontem\b/.test(t)) d(-1);
     if (/depois de amanha/.test(t)) d(2); else if (/\bamanha\b/.test(t)) d(1);
-    ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"].forEach((nm, i) => { if (new RegExp(`\\b${nm}(-feira)?\\b`).test(t) && !new RegExp(`\\b${nm} (divisao|liga|rodada|opcao)`).test(t)) d((i - sem + 7) % 7); });
+    ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"].forEach((nm, i) => { if (new RegExp(`\\b${nm}(-feira)?\\b`).test(t) && !new RegExp(`\\b${nm} (divisao|liga|rodada|opcao|resposta|pergunta|lista|vez|parte|colocad|metade|fase)`).test(t)) d((i - sem + 7) % 7); });
     if (/fim de semana|final de semana/.test(t)) { if (sem === 0) d(0); else { d(6 - sem); d(7 - sem); } }
     if (/proximos dias/.test(t)) { d(0); d(1); d(2); }
     for (const m of t.matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)) { const a = new Date(), x = new Date(a.getFullYear(), Number(m[2]) - 1, Number(m[1])); if (x - a < -180 * 864e5) x.setFullYear(x.getFullYear() + 1); out.add(chaveDia(x)); }
