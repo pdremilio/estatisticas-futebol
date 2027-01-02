@@ -18,7 +18,7 @@ export const COTA = { a: 10, r: 250, v: 250 };
 // [modelo, de qual cota sai]: a = avançada, r = rápida, v = reserva
 const MODELOS = { rapida: [["gemini-3.5-flash-lite", "r"], ["gemini-3.1-flash-lite", "v"]], avancada: [["gemini-3.8-flash", "a"], ["gemini-3.6-flash", "a"]] };
 const TODOS = [...MODELOS.rapida, ...MODELOS.avancada];
-const MAX_CORPO = 120000;
+const MAX_CORPO = 400000; // só para barrar pedido quebrado: a maior ficha de um sábado cheio fica bem abaixo
 
 const partesLA = (d) => Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
 export const diaIA = (d = new Date()) => { const p = partesLA(d); return `${p.year}-${p.month}-${p.day}`; };
@@ -63,7 +63,7 @@ async function pedir(env, modelo, corpo) {
   for (let t = 0; ; t++) {
     let r = null;
     try {
-      r = await fetch(`${env.GEMINI_BASE || GEMINI}${modelo}:generateContent`, { method: "POST", signal: AbortSignal.timeout(40000), headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_KEY }, body: JSON.stringify(corpo) });
+      r = await fetch(`${env.GEMINI_BASE || GEMINI}${modelo}:generateContent`, { method: "POST", signal: AbortSignal.timeout(90000), headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_KEY }, body: JSON.stringify(corpo) });
     } catch (e) { return { st: 0, j: {} }; }
     if ((r.status === 500 || r.status === 503) && t === 0) { await new Promise((ok) => setTimeout(ok, 1200)); continue; }
     return { st: r.status, j: await r.json().catch(() => ({})) };
@@ -93,7 +93,7 @@ export async function rotaIA(req, env, contar) {
   for (const [modelo, cota] of opcoes) {
     // a 2ª ida (ou a única, com 1 crédito sobrando) sai sem ferramentas: a IA tem que responder
     const ultima = fase === 2 || uso[cota] < 2;
-    const corpo = { systemInstruction: { parts: [{ text: b.sistema }] }, contents: b.contents, generationConfig: { maxOutputTokens: 4096 } };
+    const corpo = { systemInstruction: { parts: [{ text: b.sistema }] }, contents: b.contents, generationConfig: { maxOutputTokens: 16384 } };
     if (Array.isArray(b.ferramentas)) { corpo.tools = b.ferramentas; if (ultima) corpo.toolConfig = { functionCallingConfig: { mode: "NONE" } }; }
     ult = await pedir(env, modelo, corpo);
     if (ult.st === 200) {
