@@ -52,6 +52,24 @@ function tipoEvento(nome) {
   return "";
 }
 
+// escalação oficial? Quando é, o 365Scores manda status "Confirmado" e a marca isProbable some (não vem como false)
+const confirmada = (lu) => !!lu && !lu.isProbable && /^\s*confirm/i.test(lu.status || "");
+// posição de cada jogador no 365Scores -> sigla do site (formation.id; sem ela, o setor)
+const POS_365 = { 1: "GOL", 3: "LE", 4: "VOL", 5: "ZAG", 6: "LD", 7: "ME", 8: "MC", 9: "MEI", 11: "PE", 12: "CA", 14: "PD" };
+const SETOR_365 = { 1: "GOL", 2: "DEF", 3: "MEIO", 4: "ATA" };
+function sigla365(m) {
+  const f = m.formation || {}, n = String(f.name || "").toLowerCase();
+  if (POS_365[f.id]) return POS_365[f.id];
+  if (/ala dir/.test(n)) return "ALA-D";
+  if (/ala esq/.test(n)) return "ALA-E";
+  if (/meia dir/.test(n)) return "MD";
+  if (/segundo ata/.test(n)) return "SA";
+  return SETOR_365[(m.position || {}).id] || "";
+}
+// números do jogador no jogo que interessam ao site (type do 365Scores -> nome curto)
+const EST_365 = { 30: "m", 27: "g", 26: "a", 3: "ch", 4: "cg", 76: "xg", 46: "pd", 36: "gp", 23: "df", 35: "gs", 54: "dr" };
+const numDe = (v) => { const x = String(v == null ? "" : v).replace(",", ".").match(/\d+(?:\.\d+)?/); return x ? Number(x[0]) : null; };
+
 export class Jogos365 {
   constructor(storage) { this.st = storage; this.dias = new Map(); this.mem = new Map(); }
 
@@ -109,6 +127,62 @@ export class Jogos365 {
     return res;
   }
 
+  // ---------- quem está em campo, posição e NOTA de cada jogador (GET /notas?d=início&h=mandante&a=visitante)
+  // Resposta: { ok, id, st, em, lados: { h: L, a: L } }   st: 2 por começar, 3 rolando, 4 encerrado
+  //   L = { form, conf, j: [{ n nome, c curto, n2 camisa, t titular, s posição, ln linha, ld lado (0-100), nt nota, top melhor em campo,
+  //         e: { m min., g, a, ch, cg, xg, pd passes decisivos, gp grandes chances perdidas, df defesas, gs sofridos, dr dribles },
+  //         en: [minuto, quem saiu, camisa de quem saiu] }] }
+  // A nota só vai com a bola rolando ou no fim: antes do jogo o 365Scores põe no mesmo campo a média da temporada.
+  async notas(url) {
+    const d = url.searchParams.get("d") || "", h = (url.searchParams.get("h") || "").slice(0, 80), a = (url.searchParams.get("a") || "").slice(0, 80);
+    const ko = Date.parse(d), agora = Date.now();
+    if (!h || !a || isNaN(ko) || ko > agora + 3 * 3600e3) return { ok: 0, erro: "parâmetros" };
+    const id = await this.acharId(d, h, a, false);
+    if (!id) return { ok: 0, erro: "jogo não encontrado no 365Scores" };
+    const ck = "nt:" + id, velho = agora - ko > 5 * 3600e3;
+    let c = this.mem.get(ck);
+    if (!c && velho) { const g = await this.st.get(ck); if (g) { c = { em: agora, r: g }; this.mem.set(ck, c); } }
+    if (c && c.r && (velho && c.r.st === 4 || agora - c.em < (c.r.st === 3 ? 70e3 : c.r.st === 4 ? 10 * 60e3 : 3 * 60e3))) return c.r;
+    // vários aparelhos pedindo juntos: uma busca só
+    if (!this.indo) this.indo = new Map();
+    if (this.indo.has(ck)) return this.indo.get(ck);
+    const busca = (async () => {
+      const r = await json(`${S365}game/?${Q365}&gameId=${id}`, 12000), g = r && r.game;
+      if (!g) return c ? c.r : { ok: 0, erro: "365Scores não respondeu" };
+      const res = { ok: 1, id, st: g.statusGroup, em: Math.round(Date.now() / 1000), lados: this.resumirNotas(g) };
+      this.mem.set(ck, { em: Date.now(), r: res });
+      if (this.mem.size > 300) this.mem.delete(this.mem.keys().next().value);
+      if (velho && g.statusGroup === 4) await this.st.put(ck, res); // acabou faz tempo: não muda mais
+      return res;
+    })();
+    this.indo.set(ck, busca);
+    try { return await busca; } finally { this.indo.delete(ck); }
+  }
+  resumirNotas(g) {
+    const nomes = new Map((g.members || []).map((m) => [m.id, m])), jogando = g.statusGroup === 3 || g.statusGroup === 4, lados = {};
+    for (const [l, comp] of [["h", g.homeCompetitor], ["a", g.awayCompetitor]]) {
+      const lu = (comp && comp.lineups) || {}, j = [];
+      for (const m of lu.members || []) {
+        if (m.status !== 1 && m.status !== 2) continue;
+        const p = nomes.get(m.id) || {}, y = m.yardFormation || {}, x = { n: p.name || "", c: p.shortName || p.name || "", n2: p.jerseyNumber != null ? p.jerseyNumber : "", s: sigla365(m) };
+        if (!x.n) continue;
+        if (m.status === 1) { x.t = 1; x.ln = y.line || 0; x.ld = y.fieldSide != null ? y.fieldSide : 50; }
+        if (jogando) {
+          if (m.ranking > 0) x.nt = Math.round(m.ranking * 10) / 10;
+          if (m.hasHighestRanking) x.top = 1;
+          const e = {};
+          for (const q of m.stats || []) { const k = EST_365[q.type], v = k ? numDe(q.value) : null; if (v) e[k] = v; }
+          if (Object.keys(e).length) x.e = e;
+          const sb = m.status === 2 && m.substitution;
+          if (sb && sb.playerId) { const o = nomes.get(sb.playerId) || {}; x.en = [Math.round(sb.time || 0), o.name || "", o.jerseyNumber != null ? o.jerseyNumber : ""]; }
+        }
+        j.push(x);
+      }
+      lados[l] = { form: lu.formation || "", conf: confirmada(lu), j };
+    }
+    return lados;
+  }
+
   // ---------- escalação provável e desfalques ANTES do jogo (GET /des?d=início&h=mandante&a=visitante)
   // Resposta: { ok, id, st, lados: { h: L, a: L }, acerto: { n, media } }
   //   L = { form, conf, tit: [[nome, curto, num, linha, lado(0-100), posição]], banco: [[nome, curto, num]],
@@ -132,7 +206,7 @@ export class Jogos365 {
     const lados = {};
     for (const [l, comp] of [["h", g.homeCompetitor], ["a", g.awayCompetitor]]) {
       const lu = (comp && comp.lineups) || {};
-      const conf = lu.isProbable === false && !/não confirm|not confirm/i.test(lu.status || "");
+      const conf = confirmada(lu);
       const L = { form: lu.formation || "", conf, tit: [], banco: [], fora: [], duvida: [], pend: [] };
       for (const m of lu.members || []) {
         const p = nomes.get(m.id) || {}, nome = p.name || "", curto = p.shortName || nome, num = p.jerseyNumber != null ? p.jerseyNumber : "";

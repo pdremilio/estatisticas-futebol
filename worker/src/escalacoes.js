@@ -39,6 +39,8 @@ export function grupo(pos) {
   if (/^(F|CF|ST|S|LF|RF|LW|RW)(-|$)/.test(p)) return "A";
   return "";
 }
+// posição em português do titulares5.json (a que ele mais começou) -> grupo
+const GRUPO_PT = { GOL: "G", ZAG: "D", DEF: "D", LD: "D", LE: "D", "ALA-D": "D", "ALA-E": "D", VOL: "M", MC: "M", MEIO: "M", MD: "M", ME: "M", MEI: "AM", "MEI-D": "AM", "MEI-E": "AM", PD: "A", PE: "A", SA: "A", CA: "A", ATA: "A" };
 const valMin = (s) => { const m = String(s || "").match(/(\d+)(?:'?\s*\+\s*(\d+))?/); return m ? Number(m[1]) + (m[2] ? Number(m[2]) / 100 : 0) : null; };
 const conta1 = (s) => String(s || "").split("").filter((c) => c === "1").length;
 // a ESPN manda { didSub: false } para quem não foi substituído: só conta se for verdadeiro
@@ -176,15 +178,18 @@ export class Escalador {
     const arts = Object.entries(el).filter(([, v]) => v.g >= 3).sort((a, b) => b[1].g - a[1].g);
     if (arts.length && (arts.length === 1 || arts[0][1].g > arts[1][1].g) && !ids.has(arts[0][0])) r.art = { n: curto(arts[0][0], arts[0][1].n), g: arts[0][1].g, onde: onde(arts[0][0]) };
     // substituições: grupo de quem entra (elenco) e de quem sai (escalação; se ele mesmo veio do banco, elenco)
-    const grupoDe = (id) => { const j = porId.get(id); return (j && j.tit && grupo(j.pos)) || grupo((el[id] || {}).pos) || ""; };
+    // a ESPN às vezes dá ao jogador a ficha de um xará goleiro: aí vale a posição em que ele começou jogos
+    const grupoDe = (id) => { const j = porId.get(id), g = (j && j.tit && grupo(j.pos)) || grupo((el[id] || {}).pos) || "", v = g === "G" && !(j && j.tit) && t5 && t5.p && t5.p[id]; return (v && GRUPO_PT[v[3]]) || g; };
+    // goleiro entrando no lugar de jogador de linha só existe se o goleiro foi expulso; fora disso a ficha está trocada: sem posição
+    const gkFora = xi.some((j) => grupo(j.pos) === "G" && j.vm > 0), entrou = (ent, sai) => { const g = grupoDe(ent); return g === "G" && !gkFora && sai && grupoDe(sai) !== "G" ? "" : g; };
     const subs = [], vistos = new Set();
     for (const j of L.jog.filter((x) => x.ent)) {
       const tr = trocas.find((t) => t.ent === j.id);
       const sai = j.por || (tr && tr.sai) || "";
       vistos.add(j.id);
-      subs.push([valMin(tr && tr.min), curto(j.id, j.n), grupoDe(j.id), sai ? curto(sai, (el[sai] || {}).n) : "", sai ? grupoDe(sai) : ""]);
+      subs.push([valMin(tr && tr.min), curto(j.id, j.n), entrou(j.id, sai), sai ? curto(sai, (el[sai] || {}).n) : "", sai ? grupoDe(sai) : ""]);
     }
-    for (const t of trocas) if (!vistos.has(t.ent) && porId.has(t.ent)) subs.push([valMin(t.min), curto(t.ent), grupoDe(t.ent), t.sai ? curto(t.sai) : "", t.sai ? grupoDe(t.sai) : ""]);
+    for (const t of trocas) if (!vistos.has(t.ent) && porId.has(t.ent)) subs.push([valMin(t.min), curto(t.ent), entrou(t.ent, t.sai), t.sai ? curto(t.sai) : "", t.sai ? grupoDe(t.sai) : ""]);
     subs.sort((a, b) => (a[0] ?? 999) - (b[0] ?? 999));
     r.subs = subs;
     return r;
